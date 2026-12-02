@@ -39,11 +39,18 @@ function Wait-GuestUiElement([IntPtr]$Window, [string]$Name) {
   }
   return (Guest-UiElement $Window $Name)
 }
-function Guest-UiAction([IntPtr]$Window, [string]$Name, [switch]$Keyboard, [switch]$Space) {
-  $element = Wait-GuestUiElement $Window $Name
+function Set-GuestForeground([IntPtr]$Window, [string]$Action) {
   [uint32]$owner = 0
   [LauncherGuestUi]::GetWindowThreadProcessId($Window,[ref]$owner) | Out-Null
-  if ($owner -ne $guestUiProcessId -or [LauncherGuestUi]::GetForegroundWindow() -ne $Window) { throw 'Owned foreground guest window required for UI action' }
+  if ($owner -ne $guestUiProcessId) { throw ('Owned launcher window required: ' + $Action) }
+  if ([LauncherGuestUi]::GetForegroundWindow() -ne $Window) {
+    [LauncherGuestUi]::SetForegroundWindow($Window) | Out-Null
+    Wait-GuestCondition { [LauncherGuestUi]::GetForegroundWindow() -eq $Window } ('Owned launcher did not regain foreground: ' + $Action)
+  }
+}
+function Guest-UiAction([IntPtr]$Window, [string]$Name, [switch]$Keyboard, [switch]$Space) {
+  $element = Wait-GuestUiElement $Window $Name
+  Set-GuestForeground $Window $Name
   if ($Keyboard -or $Space) {
     $element.SetFocus()
     Wait-GuestCondition { [Windows.Automation.Automation]::Compare([Windows.Automation.AutomationElement]::FocusedElement,$element) } ('Native keyboard focus did not reach: ' + $Name)
@@ -59,9 +66,7 @@ function Guest-UiAction([IntPtr]$Window, [string]$Name, [switch]$Keyboard, [swit
   Start-Sleep -Milliseconds 200
 }
 function Guest-Keys([IntPtr]$Window, [string]$Keys) {
-  [uint32]$owner = 0
-  [LauncherGuestUi]::GetWindowThreadProcessId($Window,[ref]$owner) | Out-Null
-  if ($owner -ne $guestUiProcessId -or [LauncherGuestUi]::GetForegroundWindow() -ne $Window) { throw 'Owned foreground guest window required for keyboard input' }
+  Set-GuestForeground $Window 'keyboard input'
   [Windows.Forms.SendKeys]::SendWait($Keys)
 }
 function Guest-Buttons([IntPtr]$Window) {
@@ -69,7 +74,24 @@ function Guest-Buttons([IntPtr]$Window) {
     [Windows.Automation.TreeScope]::Descendants,
     (New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty),([Windows.Automation.ControlType]::Button)))
 }
-function Guest-Picker([string]$Value, [switch]$Cancel) {
+function Guest-InstanceMenu([IntPtr]$Window) {
+  $tile = Wait-GuestUiElement $Window 'Launcher Sandbox fixture'
+  $tile.SetFocus()
+  Wait-GuestCondition { [Windows.Automation.Automation]::Compare([Windows.Automation.AutomationElement]::FocusedElement,$tile) } 'Native focus did not reach the instance tile'
+  Guest-Keys $Window '+{F10}'
+}
+function Guest-OpenGeneratedConfig([IntPtr]$Window, [string]$Label) {
+  $tree = Wait-GuestUiElement $Window 'Minecraft files'
+  Set-GuestForeground $Window 'opening the fixture config'
+  $tree.SetFocus()
+  Wait-GuestCondition { [Windows.Automation.Automation]::Compare([Windows.Automation.AutomationElement]::FocusedElement,$tree) } 'Native focus did not reach the file tree'
+  Wait-GuestUiElement $Window 'config' | Out-Null
+  Guest-Keys $Window '{HOME}'
+  if ($null -eq (Guest-UiElement $Window $Label)) { Guest-Keys $Window '{RIGHT}' }
+  Wait-GuestUiElement $Window $Label | Out-Null
+  Guest-Keys $Window '{DOWN}{ENTER}'
+}
+function Guest-Picker([IntPtr]$Window, [string]$Value, [switch]$Cancel) {
   $dialog = [IntPtr]::Zero
   Wait-GuestCondition {
     $items = @([LauncherGuestUi]::Windows($guestUiProcessId,'#32770'))
@@ -91,6 +113,7 @@ function Guest-Picker([string]$Value, [switch]$Cancel) {
   $button = [LauncherGuestUi]::Control($dialog,$guestUiProcessId,$(if ($Cancel) { 2 } else { 1 }))
   [LauncherGuestUi]::ClickButton($button)
   Wait-GuestCondition { @([LauncherGuestUi]::Windows($guestUiProcessId,'#32770')).Count -eq 0 } 'Native picker did not close'
+  Set-GuestForeground $Window 'closing the file picker'
 }
 function Guest-Folder([IntPtr]$Window, [string]$Control, [string]$Expected) {
   Guest-UiAction $Window $Control
@@ -108,8 +131,7 @@ function Guest-Folder([IntPtr]$Window, [string]$Control, [string]$Expected) {
       return $false
     } ('OS folder action did not open expected directory: ' + $Control)
   } finally { [Runtime.InteropServices.Marshal]::ReleaseComObject($shell) | Out-Null }
-  [LauncherGuestUi]::SetForegroundWindow($Window) | Out-Null
-  Wait-GuestCondition { [LauncherGuestUi]::GetForegroundWindow() -eq $Window } 'Owned launcher window did not return to foreground'
+  Set-GuestForeground $Window 'closing the instance folder'
 }
 function Invoke-GuestNativeUi($Process, [IntPtr]$Window, [string]$GuestDataDirectory, $Report) {
   if ($env:USERNAME -ne 'WDAGUtilityAccount' -or $env:COMPUTERNAME -eq $marker.hostComputer -or
@@ -187,6 +209,7 @@ public static class LauncherGuestUi {
   $Report.nativeTileSelectionPattern = $tile.TryGetCurrentPattern([Windows.Automation.SelectionItemPattern]::Pattern,[ref]$tilePattern)
   if ($Report.nativeTileSelectionPattern) { Guest-UiAction $Window 'Launcher Sandbox fixture' }
   Guest-UiAction $Window 'Launcher Sandbox fixture' -Space
+  Guest-UiAction $Window 'Add-ons' -Keyboard
   Guest-UiAction $Window 'Mods' -Keyboard
   Wait-GuestUiElement $Window 'Add mods' | Out-Null
   $Report.nativeKeyboardTabActivation = $true
@@ -194,14 +217,14 @@ public static class LauncherGuestUi {
   $overlays = Join-Path $instance 'persistent-minecraft/mods'
   $active = Join-Path $instance '.minecraft/mods'
   Guest-UiAction $Window 'Add mods'
-  Guest-Picker -Cancel
+  Guest-Picker $Window -Cancel
   if ((Test-Path -LiteralPath $overlays) -and @(Get-ChildItem -LiteralPath $overlays -File).Count -ne 0) { throw 'Picker cancellation imported a mod' }
   $one = Join-Path $outputRoot 'acceptance-one.jar'
   $two = Join-Path $outputRoot 'acceptance-two.zip'
   [IO.File]::WriteAllText($one,'Generated native picker JAR fixture')
   [IO.File]::WriteAllText($two,'Generated native picker ZIP fixture')
   Guest-UiAction $Window 'Add mods'
-  Guest-Picker ('"' + $one + '" "' + $two + '"')
+  Guest-Picker $Window ('"' + $one + '" "' + $two + '"')
   Wait-GuestCondition { (Test-Path -LiteralPath (Join-Path $overlays 'acceptance-one.jar')) -and (Test-Path -LiteralPath (Join-Path $overlays 'acceptance-two.zip')) } 'Native multi-file import did not persist both mods'
   foreach ($source in @($one,$two)) {
     $name = [IO.Path]::GetFileName($source)
@@ -218,11 +241,11 @@ public static class LauncherGuestUi {
   $Report.nativeModPickerCancelMultiImportRemoveFolder = $true
   Progress 'Exercising native icon import, selection, reset and library folder dispatch'
   $beforeMenu = @(Guest-Buttons $Window | ForEach-Object { $_.Current.Name })
-  Guest-UiAction $Window 'Instance actions: Launcher Sandbox fixture'
+  Guest-InstanceMenu $Window
   $ellipsis = [char]0x2026
   $menuLabels = @('Open folder','Settings','Launch / Stop',('Copy instance' + $ellipsis),
-    ('Update pack' + $ellipsis),('Clean reinstall' + $ellipsis),'Delete instance',
-    'Change icon...','Change group...','Move earlier','Move later')
+    ('Update pack' + $ellipsis),'Check for pack updates',('Clean reinstall' + $ellipsis),
+    'Delete instance','Change icon...','Change group...')
   try {
     Wait-GuestCondition {
       $buttons = @(Guest-Buttons $Window)
@@ -241,11 +264,11 @@ public static class LauncherGuestUi {
   $Report.nativeInstanceMenuActions = $menuLabels.Count
   Guest-UiAction $Window 'Change icon...'
   Guest-UiAction $Window 'Import image...'
-  Guest-Picker -Cancel
+  Guest-Picker $Window -Cancel
   $iconLibrary = Join-Path $GuestDataDirectory 'icons'
   if (@(Get-ChildItem -LiteralPath $iconLibrary -Filter 'custom-*' -File).Count -ne 0) { throw 'Cancelled icon picker imported an image' }
   Guest-UiAction $Window 'Import image...'
-  Guest-Picker 'C:\LauncherAcceptanceInput\acceptance.png'
+  Guest-Picker $Window 'C:\LauncherAcceptanceInput\acceptance.png'
   $importedIcon = Join-Path $iconLibrary 'custom-acceptance.png'
   Wait-GuestCondition { Test-Path -LiteralPath $importedIcon } 'Native icon import did not populate the library'
   if ((Get-FileHash -LiteralPath $importedIcon).Hash -ne (Get-FileHash -LiteralPath 'C:\LauncherAcceptanceInput\acceptance.png').Hash) { throw 'Native icon import changed bytes' }
@@ -256,7 +279,7 @@ public static class LauncherGuestUi {
     $saved = Get-Content -LiteralPath $instanceSettings -Raw | ConvertFrom-Json
     return $saved.custom_icon -and (Get-FileHash -LiteralPath (Join-Path $instance $saved.custom_icon)).Hash -eq (Get-FileHash -LiteralPath $importedIcon).Hash
   } 'Native icon selection did not persist the selected image'
-  Guest-UiAction $Window 'Instance actions: Launcher Sandbox fixture'
+  Guest-InstanceMenu $Window
   Guest-UiAction $Window 'Change icon...'
   Guest-UiAction $Window 'Reset icon' -Keyboard
   Wait-GuestCondition { $null -eq (Get-Content -LiteralPath $instanceSettings -Raw | ConvertFrom-Json).custom_icon } 'Native reset did not clear the selected custom icon'
@@ -278,8 +301,7 @@ public static class LauncherGuestUi {
   New-Item -Path $association -Force | Out-Null
   Set-Item -LiteralPath $association -Value ('"' + (Join-Path $env:WINDIR 'System32/WindowsPowerShell/v1.0/powershell.exe') + '" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\LauncherAcceptanceInput\editor.ps1" "%1"')
   Guest-UiAction $Window 'Files' -Keyboard
-  Guest-UiAction $Window '> config'
-  Guest-UiAction $Window ' acceptance.cfg'
+  Guest-OpenGeneratedConfig $Window 'acceptance.cfg'
   Guest-UiAction $Window 'External editor'
   $gameFile = Join-Path $instance '.minecraft/config/acceptance.cfg'
   $overlay = Join-Path $instance 'persistent-minecraft/config/acceptance.cfg'
@@ -313,13 +335,12 @@ public static class LauncherGuestUi {
   [LauncherGuestUi]::SetForegroundWindow($Window) | Out-Null
   Wait-GuestCondition { [LauncherGuestUi]::GetForegroundWindow() -eq $Window } 'Owned launcher did not regain foreground'
   Guest-UiAction $Window 'Reload / discard draft'
-  Guest-UiAction $Window 'Pop out'
+  Guest-UiAction $Window 'Pop out file editor'
   Wait-GuestCondition { @([LauncherGuestUi]::Windows($guestUiProcessId,'Zed::Window')).Count -eq 2 } 'Native separate editor window did not appear'
   $editorWindow = @([LauncherGuestUi]::Windows($guestUiProcessId,'Zed::Window') | Where-Object { $_ -ne $Window })[0]
   [LauncherGuestUi]::SetForegroundWindow($Window) | Out-Null
   Wait-GuestCondition { [LauncherGuestUi]::GetForegroundWindow() -eq $Window } 'Owned launcher did not regain foreground after editor popout'
-  Guest-UiAction $Window '> config'
-  Guest-UiAction $Window ' acceptance.cfg  (persistent)'
+  Guest-OpenGeneratedConfig $Window 'acceptance.cfg, persistent override'
   Wait-GuestCondition { [LauncherGuestUi]::GetForegroundWindow() -eq $editorWindow } 'Repeated file open did not foreground its existing editor'
   if (@([LauncherGuestUi]::Windows($guestUiProcessId,'Zed::Window')).Count -ne 2) { throw 'Repeated editor open created a duplicate' }
   [LauncherGuestUi]::PostMessage($editorWindow,0x0010,[IntPtr]::Zero,[IntPtr]::Zero) | Out-Null
@@ -328,7 +349,7 @@ public static class LauncherGuestUi {
   $Report.nativeEditorRepeatFocusAndIndependentClose = $true
   [LauncherGuestUi]::SetForegroundWindow($Window) | Out-Null
   Wait-GuestCondition { [LauncherGuestUi]::GetForegroundWindow() -eq $Window } 'Owned launcher did not regain foreground after editor close'
-  Guest-UiAction $Window ' acceptance.cfg  (persistent)'
+  Guest-OpenGeneratedConfig $Window 'acceptance.cfg, persistent override'
   Guest-UiAction $Window 'Remove override'
   Wait-GuestCondition { -not (Test-Path -LiteralPath $overlay) } 'Native override removal failed'
   [IO.File]::WriteAllText($gameFile,'Generated edit after intentional override removal')
@@ -367,9 +388,9 @@ public static class LauncherGuestUi {
   if (-not $originalPreset) { $originalPreset = 'industrialis' }
   Guest-UiAction $Window 'Launcher preferences' -Space
   Guest-UiAction $Window 'Java' -Keyboard
-  Wait-GuestUiElement $Window 'Refresh Java installations' | Out-Null
+  Wait-GuestUiElement $Window 'Refresh runtimes' | Out-Null
   Guest-UiAction $Window 'Browse...' -Keyboard
-  Guest-Picker -Cancel
+  Guest-Picker $Window -Cancel
   Guest-UiAction $Window 'Appearance' -Keyboard
   Guest-UiAction $Window 'Midnight' -Space
   Wait-GuestCondition { (Get-Content -LiteralPath $settingsPath -Raw | ConvertFrom-Json).theme_preset -eq 'midnight' } 'Space did not save the selected theme'
@@ -428,7 +449,7 @@ public static class LauncherGuestUi {
   Wait-GuestUiElement $Window 'Group name' | Out-Null
   Guest-Keys $Window '{ESC}'
   Guest-UiAction $Window 'Delete group KeyboardGroup' -Space
-  Guest-UiAction $Window 'Save' -Keyboard
+  Guest-UiAction $Window 'Delete' -Keyboard
   Wait-GuestCondition { $null -eq (Guest-UiElement $Window 'Collapse group KeyboardGroup') } 'Keyboard group deletion did not remove the empty group'
   $Report.nativeKeyboardDistinctAccountAndGroupControls = $true
   $Report.nativeKeyboardTabShiftTabModalEscapeEnter = $true

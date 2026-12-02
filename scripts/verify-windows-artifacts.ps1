@@ -1,7 +1,8 @@
 param(
   [string]$AppDirectory = (Join-Path $PSScriptRoot '../apps/launcher'),
   [ValidateSet('preview', 'nightly', 'stable')][string]$Channel = 'preview',
-  [string]$ArtifactDirectory
+  [string]$ArtifactDirectory,
+  [switch]$Signed
 )
 $ErrorActionPreference = 'Stop'
 $appRoot = (Resolve-Path -LiteralPath $AppDirectory).Path
@@ -19,6 +20,7 @@ $installerName = switch ($Channel) {
 $installer = Join-Path $artifactRoot $installerName
 $portable = Join-Path $artifactRoot 'IndustrialisLauncher-windows-x64.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+$executableHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
 $archive = [System.IO.Compression.ZipFile]::OpenRead($portable)
 try {
   $expectedNames = @('industrialis.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_NOTICES.txt')
@@ -27,12 +29,29 @@ try {
     throw 'Portable archive has missing, duplicate or unexpected entries'
   }
   foreach ($name in @('industrialis.exe', 'LICENSE')) {
+    if ($Signed -and $name -eq 'industrialis.exe') {
+      $signedLauncher = Join-Path ([System.IO.Path]::GetTempPath()) "$([Guid]::NewGuid()).exe"
+      try {
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry($name), $signedLauncher)
+        & (Join-Path $PSScriptRoot 'sign-windows-artifact.ps1') $signedLauncher -VerifyOnly
+        $null = & node (Join-Path $PSScriptRoot 'windows-runtime.mjs') $binary $signedLauncher
+        if ($LASTEXITCODE -ne 0) { throw 'Signed portable launcher does not match its build input' }
+        $executableHash = (Get-FileHash -LiteralPath $signedLauncher -Algorithm SHA256).Hash
+      } finally {
+        if (Test-Path -LiteralPath $signedLauncher) { Remove-Item -LiteralPath $signedLauncher }
+      }
+      continue
+    }
     $stream = $archive.GetEntry($name).Open()
     $hasher = [System.Security.Cryptography.SHA256]::Create()
     try { $actualHash = ([BitConverter]::ToString($hasher.ComputeHash($stream))).Replace('-', '') }
     finally { $stream.Dispose(); $hasher.Dispose() }
-    $reference = if ($name -eq 'industrialis.exe') { $binary } else { Join-Path $appRoot 'LICENSE' }
-    if ($actualHash -ne (Get-FileHash -LiteralPath $reference -Algorithm SHA256).Hash) {
+    $referenceHash = if ($name -eq 'industrialis.exe') {
+      $executableHash
+    } else {
+      (Get-FileHash -LiteralPath (Join-Path $appRoot 'LICENSE') -Algorithm SHA256).Hash
+    }
+    if ($actualHash -ne $referenceHash) {
       throw "Portable $name does not match its build input"
     }
   }
@@ -49,11 +68,12 @@ if ($metadata.ProductVersion -ne $expectedVersion -or $metadata.FileVersion -ne 
 }
 $installerMetadata = (Get-Item -LiteralPath $installer).VersionInfo
 if ($installerMetadata.FileVersion -ne $expectedVersion) { throw 'Installer version differs from the package version' }
+if ($Signed) { & (Join-Path $PSScriptRoot 'sign-windows-artifact.ps1') $installer -VerifyOnly }
 $report = [ordered]@{
   version = $expectedVersion
   channel = $Channel
   portableEntries = $actualNames
-  executableSha256 = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
+  executableSha256 = $executableHash
   installerSha256 = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash
   portableSha256 = (Get-FileHash -LiteralPath $portable -Algorithm SHA256).Hash
   completeArtworkNotice = $true

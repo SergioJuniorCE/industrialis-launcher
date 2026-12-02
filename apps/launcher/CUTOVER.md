@@ -153,6 +153,10 @@ historical source for reference.
 
 ## Follow-up acceptance (accepted for 0.4.0)
 
+The [0.7.0 acceptance record](MIGRATION_TRACKER.md#2026-12-02-published-070-follow-up-acceptance)
+adds release-artifact checks and separates the verified scenarios from checks
+that still require credentials or a specific desktop.
+
 1. **Existing accounts and providers (F16–F19, F25, F36).** On each supported OS,
    open an existing account and cloud configuration without reauthentication.
    Verify token refresh and usable credentials before testing fresh sign-in.

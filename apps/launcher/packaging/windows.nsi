@@ -12,6 +12,9 @@ Unicode true
 !ifndef OUTFILE
   !error "OUTFILE is required"
 !endif
+!ifdef SIGN_WINDOWS_ARTIFACT
+  !uninstfinalize 'powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File "${SIGN_WINDOWS_ARTIFACT}" "%1"' = 0
+!endif
 
 ; Current product identity.
 !define APP_REGKEY "Software\Industrialis\Launcher"

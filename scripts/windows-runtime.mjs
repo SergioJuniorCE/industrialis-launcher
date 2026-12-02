@@ -76,6 +76,32 @@ export function verifyWindowsRuntime(bytes) {
   return imports;
 }
 
+// Compare a linked PE32+ executable with its signed copy. Authenticode updates
+// the checksum and security directory and appends the aligned certificate table.
+export function verifyWindowsSigningEffect(unsigned, signed) {
+  verifyWindowsRuntime(unsigned);
+  const optional = unsigned.readUInt32LE(0x3c) + 24;
+  const checksum = optional + 64;
+  const securityDirectory = optional + 112 + 4 * 8;
+  const directoryEnd = securityDirectory + 8;
+  const certificateOffset = Math.ceil(unsigned.length / 8) * 8;
+  if (
+    unsigned.readUInt32LE(optional + 108) < 5 ||
+    unsigned.readBigUInt64LE(securityDirectory) !== 0n ||
+    signed.length <= certificateOffset ||
+    signed.readUInt32LE(securityDirectory) !== certificateOffset ||
+    signed.readUInt32LE(securityDirectory + 4) !== signed.length - certificateOffset ||
+    !signed.subarray(0, checksum).equals(unsigned.subarray(0, checksum)) ||
+    !signed.subarray(checksum + 4, securityDirectory).equals(unsigned.subarray(checksum + 4, securityDirectory)) ||
+    !signed.subarray(directoryEnd, unsigned.length).equals(unsigned.subarray(directoryEnd)) ||
+    !signed.subarray(unsigned.length, certificateOffset).every((byte) => byte === 0)
+  ) {
+    throw new Error("Signed launcher differs from its build input outside the Authenticode signature fields");
+  }
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  console.log(JSON.stringify({ imports: verifyWindowsRuntime(await readFile(process.argv[2])), externalMsvcRuntime: false }));
+  const binary = await readFile(process.argv[2]);
+  if (process.argv[3]) verifyWindowsSigningEffect(binary, await readFile(process.argv[3]));
+  console.log(JSON.stringify({ imports: verifyWindowsRuntime(binary), externalMsvcRuntime: false }));
 }

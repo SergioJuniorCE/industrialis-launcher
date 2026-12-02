@@ -155,6 +155,32 @@ cargo run -p industrialis-app
 cargo test --workspace
 ```
 
+## Signing release packages
+
+The packager accepts signing credentials from the build machine. The hosted
+release workflow still produces unsigned Windows and ad-hoc-signed macOS
+packages until publisher credentials are configured. Use a fresh output
+directory when building signed artifacts locally.
+
+- **Windows x64.** Set `INDUSTRIALIS_WINDOWS_SIGNER` to the absolute path of a
+  local PowerShell script. The script receives one executable path and signs it
+  in place with the publisher's Authenticode credential and a trusted timestamp.
+  Run `node scripts/build-launcher.mjs --channel stable --out <directory>` from
+  the repository root. The packager checks the launcher, the generated NSIS
+  uninstaller and the installer, and requires a valid, timestamped signature on
+  each. Run `powershell -NoProfile -ExecutionPolicy RemoteSigned -File
+scripts/verify-windows-artifacts.ps1 -Channel stable -ArtifactDirectory
+<directory> -Signed` to verify the ZIP
+  and installer before distribution. [Microsoft SignTool documentation](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool)
+- **macOS arm64.** Install the Developer ID Application identity and private
+  key in the build machine's Keychain. Use `xcrun notarytool store-credentials`
+  to configure an Apple notary credential profile on that machine. Set
+  `INDUSTRIALIS_MACOS_SIGN_IDENTITY` to the signing identity and
+  `INDUSTRIALIS_MACOS_NOTARY_PROFILE` to the profile name. Run the same stable
+  packaging command from the repository root. It signs the app with hardened
+  runtime, signs the DMG, waits for Apple to accept it, and staples and validates
+  the ticket before exporting the DMG. [Apple notarization documentation](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
 ## Development rendering performance
 
 The dev profile optimizes `gpui-pre` while keeping launcher code unoptimized
