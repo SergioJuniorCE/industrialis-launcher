@@ -1026,6 +1026,7 @@ impl LauncherRoot {
         on_confirm: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        let confirm_selector = confirm_label.to_owned();
         div()
             .w_full()
             .flex()
@@ -1043,11 +1044,14 @@ impl LauncherRoot {
                 ),
             )
             .child(
-                crate::ui::btn(&self.theme, confirm_label, confirm).on_click(cx.listener(
-                    move |this: &mut Self, _event: &gpui::ClickEvent, _window: &mut Window, cx| {
-                        on_confirm(this, cx)
-                    },
-                )),
+                crate::ui::btn(&self.theme, confirm_label, confirm)
+                    .debug_selector(move || format!("dialog-confirm:{confirm_selector}").into())
+                    .on_click(cx.listener(
+                        move |this: &mut Self,
+                              _event: &gpui::ClickEvent,
+                              _window: &mut Window,
+                              cx| { on_confirm(this, cx) },
+                    )),
             )
     }
 

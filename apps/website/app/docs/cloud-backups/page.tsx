@@ -33,7 +33,7 @@ const setupSteps = [
   },
   {
     title: "Connect the launcher",
-    body: "Open Launcher Settings → Backups, paste the client ID, choose Save ID, then Connect. Finish consent in the browser that opens.",
+    body: "Open Launcher Settings → Backups, paste the client ID, choose Save ID, then Connect. In the browser, sign in with the Google account where you want to store your backups.",
   },
   {
     title: "Enable each instance",
@@ -72,7 +72,8 @@ export default function CloudBackupsGuidePage() {
           <p className="font-mono text-xs uppercase tracking-widest text-accent">Cloud backup guide</p>
           <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-4xl">Connect Google Drive to your launcher.</h1>
           <p className="mt-4 text-base leading-relaxed text-muted-foreground">
-            Google Drive is the first available provider. Setup takes a Google Cloud project and a Desktop app OAuth client ID; no client secret is required.
+            The launcher uploads backups directly to your connected Google Drive account. Each user currently supplies a Desktop app OAuth client ID from a
+            Google Cloud project with the Drive API enabled. The client ID identifies the launcher to Google.
           </p>
         </div>
 

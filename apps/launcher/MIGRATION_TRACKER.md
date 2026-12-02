@@ -114,7 +114,7 @@ Launcher now exposes Info, Settings, Logs, Files and Mods for an instance.
       Repaired 2026-10-12: persistent Easy/Advanced tabs, syntax highlighting, readable editor surfaces and a visible focused Find bar. Earlier checks did not cover large lists or the missing search presentation; new regressions and isolated native dark/light checks cover both. Physical/platform acceptance remains F20/F38.
 
       **Accept:** edit a scalar and list in Easy mode, edit raw text, save both game
-                                                                              file and overlay, restart, then update the pack and verify the override survives.
+                                                                                      file and overlay, restart, then update the pack and verify the override survives.
 
 - [x] **F03 — P1 · Done · Open a file in the OS editor.**
       Verified 2026-10-11: the installed Windows app dispatches the default editor, observes its actual atomic save and mirrors the bytes into the original overlay. Native override removal stops mirroring and does not recreate the removed override after another external edit. Shutdown/maintenance guards pass in backend tests; recorded actual GTNH pack maintenance preserves paired config overrides. Physical and other-platform editor behavior remains F38.
@@ -125,7 +125,7 @@ Launcher now exposes Info, Settings, Logs, Files and Mods for an instance.
       Verified 2026-10-11: the installed app opens a native editor window, repeated file opening foregrounds that same window without a duplicate, and normal editor close leaves the launcher and saved override intact. Launcher multi-window paired saves, independent close/reuse, shared drafts and launch-time detached-draft saves pass. Physical and other-platform lifecycle checks remain F31/F38.
 
       **Accept:** pop out a file, focus the existing matching window on repeat,
-                                                                              synchronize edits, and close either window without losing saved data.
+                                                                                      synchronize edits, and close either window without losing saved data.
 
 - [x] **F05 — P1 · Done · Custom-mod management.**
       Verified 2026-10-11: actual installed native picker Cancel and two-file .jar/.zip import pass byte checks in game/overlay copies; confirmed removal retains the other custom mod and pack-owned file. The OS folder action opens the original persistent mods directory. Launcher/backend disk reload, failed removal and running/busy guards pass; real GTNH copy/update/reinstall preservation is recorded below.
@@ -170,10 +170,10 @@ Reference: [App.tsx](https://github.com/SergioJuniorCE/industrialis-launcher/blo
       Verified: complete searchable catalogs and All/Stable/Beta filters serve install and maintenance. Launcher tests exercise filtering, unavailable variants and selections beyond the former eight-row limit. Error/reload controls remain reachable. Actual supported Java 8/17+ archives install in expendable instances.
 
       **Accept:** select any supported catalog version, search/filter releases, see
-                                                                              available Java variants, reject unavailable variants before installation, and
-                                                                              retry a failed catalog fetch. The maintenance picker already has a full list
-                                                                              and archive-availability checks; do not replace that with the limited picker.
-                                                                              Actual 2.9.0-RC-2 Java 8/17+ and 2.8.4 Java 17+ archive installation passes in expendable instances.
+                                                                                      available Java variants, reject unavailable variants before installation, and
+                                                                                      retry a failed catalog fetch. The maintenance picker already has a full list
+                                                                                      and archive-availability checks; do not replace that with the limited picker.
+                                                                                      Actual 2.9.0-RC-2 Java 8/17+ and 2.8.4 Java 17+ archive installation passes in expendable instances.
 
 - [x] **F12 — P1 · Done · Pack update status.**
       Updated 2026-10-12: one shared catalog checks at startup and every hour. Manual checks live in the instance context menu; ordinary library/detail check buttons are removed. Unknown/current status is informational; available updates open the matching maintenance workflow. The root owns the polling task and duplicate starts/in-flight requests are guarded. Fake-clock tests verify the hourly boundaries, repeated ticks and cancellation; actual native menu dispatch passes in dark/light. Failed checks retain cached versions and cannot turn unknown status into Up to date. Real catalogs and maintenance were exercised in the earlier GTNH acceptance fixtures.
@@ -214,31 +214,31 @@ Backup services, provider and durable manager now have reachable Launcher workfl
       Implemented: OAuth PKCE loopback authorization, encrypted refresh-token reuse, paginated Drive folder operations and resumable uploads are implemented. Actual Electron 43.3.0/Rust Windows DPAPI, isolated Linux GNOME Secret Service and native KWallet 6 interoperability pass in both directions with the original generated key unchanged. The native Linux regression caught and fixed libsecret unloading between calls. macOS Keychain support compiles; CBC vectors match independent Node crypto. Live Google and Keychain acceptance remain open; older KWallet versions are not certified by the KWallet 6 fixture.
 
       **Accept:** connect,
-                                                                              restart, refresh, disconnect and handle denied/expired authorization without
-                                                                              exposing credentials or falsely displaying Connected.
+                                                                                      restart, refresh, disconnect and handle denied/expired authorization without
+                                                                                      exposing credentials or falsely displaying Connected.
 
 - [ ] **F17 — P1 · Verify · Manual backup management.**
       Implemented: Local/cloud lists, manifest-last verified uploads, verified collision-safe restores into the existing backups folder, confirmed cloud deletion, folder actions and transfer errors/progress are reachable in Launcher. Synthetic integrity/collision/failure tests pass. Live Drive transfer acceptance remains open.
 
       **Accept:** upload/download a real archive byte-for-byte, reject a corrupt
-                                                                              remote artifact, handle an interrupted upload and delete only the selected
-                                                                              snapshot. Electron's Restore action downloads an archive into the backups
-                                                                              directory; it does not unpack or replace a running world's saves.
+                                                                                      remote artifact, handle an interrupted upload and delete only the selected
+                                                                                      snapshot. Electron's Restore action downloads an archive into the backups
+                                                                                      directory; it does not unpack or replace a running world's saves.
 
 - [x] **F18 — P1 · Done · Automatic backup manager.**
       Implemented: Automatic settling/deduplication, original backup-state.json queue, retry/backoff/restart recovery, manual retry/scan, deletion tombstones and cloud-only retention are implemented. At most two instances upload concurrently; same-instance retention is serialized. Settling, bounded concurrency, durable delivery and empty-progress completion regressions pass.
 
       **Accept:** new completed archives upload automatically, partial files do not,
-                                                                              failures survive restart and can retry, deleted snapshots do not reappear, and
-                                                                              retention never deletes local archives.
+                                                                                      failures survive restart and can retry, deleted snapshots do not reappear, and
+                                                                                      retention never deletes local archives.
 
 - [x] **F19 — P1 · Done · Backup controls and health.**
       Verified: global/per-instance policy, inheritance and retention edits round-trip through native launcher fields into the original settings files without losing extensions. The panel reads existing archives; manager tests cover queued/failed/retried/healthy progress. Retry/scan, transfer progress and the local OAuth setup guide are reachable. Actual Google authorization/transfers remain independently gated by F16/F17.
 
       **Accept:** enable/disable one instance, inherit/override retention, observe
-                                                                              queued/failed/healthy states and transfer progress, retry, and open the guide.
-                                                                              Planned provider cards in Electron are not implementations: SFTP or other
-                                                                              providers need not be invented to complete this port.
+                                                                                      queued/failed/healthy states and transfer progress, retry, and open the guide.
+                                                                                      Planned provider cards in Electron are not implementations: SFTP or other
+                                                                                      providers need not be invented to complete this port.
 
 ### Input and settings features
 
@@ -273,8 +273,8 @@ Reference: [Launcher input](crates/app/src/input.rs),
       Verified: an Electron-shaped custom preset loads, edits/saves all supported tokens and overrides, reloads from disk and can be selected again. Launcher pointer reset/delete/fallback preserves unknown root/token/override fields. Platform rendering remains in F38 and visual matching in UI_PARITY.
 
       **Accept:** load an Electron custom preset, edit/save it and its overrides,
-                                                                              restart and select it again, then reset/delete safely. Visual matching can wait;
-                                                                              preserve user-authored settings now (F25).
+                                                                                      restart and select it again, then reset/delete safely. Visual matching can wait;
+                                                                                      preserve user-authored settings now (F25).
 
 ### Persistence, process lifetime, and desktop behavior
 
@@ -2025,3 +2025,62 @@ profile-persistence and 53 core tests. No real Prism installation was written to
 macOS, Linux, and Flatpak detection paths are implemented but were not exercised
 on those platforms; real Prism profiles and assigning a version from the live
 catalog remain platform/live verification.
+
+## 2026-12-02 published 0.7.0 follow-up acceptance
+
+- **F26, F31–F33, F39, Windows published update.** Windows Sandbox x64 build
+  10.0.26100.0 installed the published 0.6.0 setup
+  (`e86fab09bfc1a88b2a0d6601767be9612bd28b5d206cfa8a69b25072040790a1`).
+  The running launcher offered 0.7.0 on Stable, downloaded the published
+  setup (`2b537f9d855957fcc53d9cddb2ee48fc2551b8f20af0b91db8a70fc5e1553d7d`),
+  closed normally, and restarted the exact executable from the matching 0.7.0
+  portable build (`bf34453ef4a7aab2818039fbe1943a362de5a8c97c90900075575a44e4c049b0`).
+  The fixture retained the launcher settings and the seeded instance settings
+  values, including unknown fields, as well as seven byte-identical profile
+  files covering accounts, groups, configuration, mods, and a save. Instance
+  size is cached in `instance.json` on startup, so the acceptance check compares
+  its saved settings as JSON. Protocol relaunch restored and foregrounded the
+  same owner. Native keyboard activation, mod multi-file selection and cancel,
+  all ten instance context-menu actions, and icon import, selection and reset
+  passed. In a separate Sandbox run,
+  the published 0.7.0 installer rejected an unwritable readiness path with
+  exit code 1, leaving the existing launcher running and its executable and
+  checked profile files intact. A normal close and uninstall then preserved all
+  ten post-boot profile files and removed the installer-owned protocol handler.
+  The isolated NSIS test also passed interrupted handoff and successful restart.
+  The [Windows release job](https://github.com/SergioJuniorCE/industrialis-launcher/actions/runs/46077182936/job/140767539518)
+  also passed the updater busy, pending settings, and close guards. This used
+  generated profile data on one OS build. Physical installation, IME,
+  screen-reader checks, and an older Windows baseline remain open.
+- **F31, F32, F38, Linux manual update.** On Debian 13 x86_64 in a disposable
+  Podman container with software-rendered X11, the actual 0.6.0 and 0.7.0
+  archives matched their published SHA-256 digests
+  (`49e44f32c5e977831e3210de50e9564ea58da442c4c013dbfee24d60ddd97e4e` and
+  `3a424a25da878f0b9be016e6ca2c94ab087a5569b3fce744dfe3a33bc0be02b4`).
+  Both versions opened a native window, restored the same minimized owner on
+  direct relaunch, and exited normally. Replacing the application directory
+  preserved the same XDG profile, an unknown settings field, and the exact
+  bytes of five generated instance files covering a save, mod, configuration,
+  and instance metadata. Physical Wayland, IME, and assistive technology checks
+  remain open.
+- **F31, F32, F38, macOS.** The published arm64 disk images for 0.6.0 and 0.7.0
+  matched their published SHA-256 digests
+  (`e2191faf28392b437e6557bedf8cf036bab086eaf5b6b36cd6e3d454df4ce428` and
+  `4307518c4621781a3724d88144839b3858d35117782d7306423cb6cbba1fee16`). The
+  [0.7.0 macOS release job](https://github.com/SergioJuniorCE/industrialis-launcher/actions/runs/46077182936/job/140767539584)
+  built and tested the backend and core and packaged the launcher. Manual
+  replacement, window close versus Dock Quit, and physical acceptance still
+  need an arm64 Mac.
+- **F32, F33, signing.** The release packager can use a configured Authenticode
+  signer for the Windows launcher, setup, and uninstaller. It can also use a
+  Developer ID Application identity and a notarization profile for the macOS
+  disk image. Local tests checked the NSIS hook, rejected a signer that returned
+  an unsigned file, and verified the unsigned packaging path. Actual signed
+  distribution still requires publisher signing identities and CI provisioning.
+  See [signing release packages](README.md#signing-release-packages).
+- **F25, F36, Google Drive.** Seven backup and four Drive fixture tests passed,
+  and the live acceptance example compiled. An empty disposable profile stopped
+  at the missing Desktop OAuth client ID check. Live upload, interrupted upload
+  recovery, byte-for-byte restore, retention, and deletion remain open pending
+  a configured client ID and consent from a test Google account. The launcher
+  uploads directly into the Drive of the account that authorized it.

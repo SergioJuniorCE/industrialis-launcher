@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { verifyWindowsRuntime, windowsPackageEnvironment } from "./windows-runtime.mjs";
+import { verifyWindowsRuntime, verifyWindowsSigningEffect, windowsPackageEnvironment } from "./windows-runtime.mjs";
 
 function executable(dependency, delay = false) {
   const bytes = Buffer.alloc(1024);
@@ -44,4 +44,23 @@ test("Windows package flags retain existing flags and enable static CRT last", (
   const result = windowsPackageEnvironment(original);
   assert.equal(result.CARGO_ENCODED_RUSTFLAGS, "-C\x1ftarget-feature=-crt-static\x1f-C\x1ftarget-feature=+crt-static");
   assert.equal(original.CARGO_ENCODED_RUSTFLAGS, "-C\x1ftarget-feature=-crt-static");
+});
+
+test("signed Windows launcher may differ from the build only in Authenticode fields", () => {
+  const unsigned = Buffer.concat([executable("KERNEL32.dll"), Buffer.from([1, 2, 3])]);
+  const certificateOffset = 1032;
+  const securityDirectory = 0x98 + 112 + 4 * 8;
+  const signed = Buffer.alloc(certificateOffset + 16);
+  unsigned.copy(signed);
+  signed.writeUInt32LE(0x12345678, 0x98 + 64);
+  signed.writeUInt32LE(certificateOffset, securityDirectory);
+  signed.writeUInt32LE(16, securityDirectory + 4);
+  verifyWindowsSigningEffect(unsigned, signed);
+
+  for (const offset of [640, unsigned.length, securityDirectory, securityDirectory + 4]) {
+    const changed = Buffer.from(signed);
+    changed[offset] ^= 1;
+    assert.throws(() => verifyWindowsSigningEffect(unsigned, changed), /outside the Authenticode signature fields/);
+  }
+  assert.throws(() => verifyWindowsSigningEffect(unsigned, unsigned), /outside the Authenticode signature fields/);
 });

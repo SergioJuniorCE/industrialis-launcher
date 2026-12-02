@@ -113,6 +113,48 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn group_dialog_confirm_button_matches_dialog_action(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["a"]);
+        let (window, root) = fixture.open(cx, |_| {});
+        for (kind, expected, unexpected) in [
+            (
+                GroupDialogKind::Create,
+                "dialog-confirm:Save",
+                "dialog-confirm:Delete",
+            ),
+            (
+                GroupDialogKind::Rename("Main".into()),
+                "dialog-confirm:Save",
+                "dialog-confirm:Delete",
+            ),
+            (
+                GroupDialogKind::Assign("a".into()),
+                "dialog-confirm:Save",
+                "dialog-confirm:Delete",
+            ),
+            (
+                GroupDialogKind::Delete("Main".into()),
+                "dialog-confirm:Delete",
+                "dialog-confirm:Save",
+            ),
+        ] {
+            root.update(cx, |v, cx| v.open_group_dialog(kind, cx));
+            cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            assert!(
+                visual.debug_bounds(expected).is_some(),
+                "expected confirm button {expected}"
+            );
+            assert!(
+                visual.debug_bounds(unexpected).is_none(),
+                "unexpected confirm button {unexpected}"
+            );
+        }
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
     async fn group_context_rename_and_create_use_the_selected_group_without_collapsing(
         cx: &mut TestAppContext,
     ) {
@@ -784,13 +826,17 @@ impl LauncherRoot {
         if let Some(error) = &dialog.error {
             body = body.child(error.clone());
         }
+        let (confirm_label, confirm_variant) = match &dialog.kind {
+            GroupDialogKind::Delete(_) => ("Delete", ButtonVariant::Danger),
+            _ => ("Save", ButtonVariant::Primary),
+        };
         let footer = if self.groups_ui.busy {
             div().child("Saving groups...")
         } else {
             self.dialog_footer(
                 "Cancel",
-                "Delete",
-                ButtonVariant::Primary,
+                confirm_label,
+                confirm_variant,
                 |v, cx| v.submit_group_dialog(cx),
                 cx,
             )

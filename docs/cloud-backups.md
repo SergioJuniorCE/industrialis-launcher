@@ -8,10 +8,14 @@ This guide was last checked against Google's documentation on 2026-08-22.
 
 ## Google Drive setup
 
-Each user currently supplies their own Google Cloud OAuth client ID. You need a
-Google Cloud project, the Google Drive API, and a **Desktop app** OAuth client.
-You do not need a service account, API key, OAuth client secret, or downloaded
-credentials JSON file.
+The launcher uploads backups directly to the Google Drive account you sign in
+with when you connect. The Google Cloud OAuth client ID identifies the launcher
+on Google's consent screen. The account that grants access determines where the
+backups are stored.
+
+Each user currently supplies their own **Desktop app** OAuth client ID from a
+Google Cloud project with the Drive API enabled. You do not need a service
+account, API key, OAuth client secret, or downloaded credentials JSON file.
 
 ### 1. Create or select a Google Cloud project
 
@@ -85,8 +89,9 @@ and [OAuth client guidance](https://support.google.com/cloud/answer/15549257).
 3. Paste the Google OAuth Desktop app **Client ID** into the Google Drive card.
 4. Select **Save ID**.
 5. Select **Connect**.
-6. In the browser window, sign in with an account allowed by the OAuth
-   audience. If the app is in Testing, use an account listed as a test user.
+6. In the browser window, sign in with the Google account where you want to
+   store backups. If the app is in Testing, use an account listed as a test
+   user.
 7. Review the requested Drive access and approve it. The browser should report
    that Google Drive is connected and can then be closed.
 8. For each Minecraft instance to protect, open **Instance Settings > General**

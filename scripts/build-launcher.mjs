@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readCargoVersion, validateVersion } from "./launcher-version.mjs";
 import { collectDistributionNotices } from "./notices.mjs";
-import { verifyWindowsRuntime, windowsPackageEnvironment } from "./windows-runtime.mjs";
+import { verifyWindowsRuntime, verifyWindowsSigningEffect, windowsPackageEnvironment } from "./windows-runtime.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = path.join(repo, "apps/launcher");
@@ -34,6 +34,18 @@ for (let i = 0; i < args.length; i++) {
   if (!["--skip-build", "--replacement"].includes(args[i])) i++;
 }
 const out = path.resolve(option("--out") ?? path.join(app, "dist"));
+const windowsSigner = process.platform === "win32" ? process.env.INDUSTRIALIS_WINDOWS_SIGNER : undefined;
+const macIdentity = process.platform === "darwin" ? process.env.INDUSTRIALIS_MACOS_SIGN_IDENTITY : undefined;
+const macNotaryProfile = process.platform === "darwin" ? process.env.INDUSTRIALIS_MACOS_NOTARY_PROFILE : undefined;
+if (Boolean(macIdentity) !== Boolean(macNotaryProfile)) {
+  throw new Error("Set INDUSTRIALIS_MACOS_SIGN_IDENTITY and INDUSTRIALIS_MACOS_NOTARY_PROFILE together");
+}
+if (
+  windowsSigner &&
+  (!path.isAbsolute(windowsSigner) || path.extname(windowsSigner).toLowerCase() !== ".ps1" || !(await stat(windowsSigner, { throwIfNoEntry: false }))?.isFile())
+) {
+  throw new Error("INDUSTRIALIS_WINDOWS_SIGNER must be the absolute path to a PowerShell signer script");
+}
 const version = validateVersion(JSON.parse(await readFile(path.join(app, "package.json"), "utf8")).version);
 const cargo = await readFile(path.join(app, "crates/app/Cargo.toml"), "utf8");
 if (readCargoVersion(cargo) !== version) throw new Error("Cargo/package versions differ; run launcher-version.mjs");
@@ -77,63 +89,91 @@ await writeFile(notices, await collectDistributionNotices(metadata, app));
 const license = path.join(app, "LICENSE");
 const ps = (s) => `'${s.replaceAll("'", "''")}'`;
 if (process.platform === "win32") {
+  const signingScript = path.join(repo, "scripts/sign-windows-artifact.ps1");
+  function sign(artifact) {
+    run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", signingScript, artifact]);
+  }
+  const packagedBinary = windowsSigner ? path.join(staging, "industrialis.exe") : binary;
+  if (windowsSigner) {
+    await copyFile(binary, packagedBinary);
+    sign(packagedBinary);
+    verifyWindowsSigningEffect(await readFile(binary), await readFile(packagedBinary));
+  }
+  const portableName = "IndustrialisLauncher-windows-x64.zip";
+  const portableArchive = path.join(windowsSigner ? staging : out, portableName);
   if (target !== "installer") {
     const portable = path.join(staging, "portable");
     await mkdir(portable);
-    await copyFile(binary, path.join(portable, "industrialis.exe"));
+    await copyFile(packagedBinary, path.join(portable, "industrialis.exe"));
     await copyFile(notices, path.join(portable, "THIRD_PARTY_NOTICES.txt"));
     await copyFile(license, path.join(portable, "LICENSE"));
     await writeFile(
       path.join(portable, "README.txt"),
       `Industrialis Launcher ${version}\r\nPortable builds use manual launcher updates. Instances/settings use the normal app-data directory.\r\n`,
     );
-    run("powershell.exe", [
-      "-NoProfile",
-      "-Command",
-      `Compress-Archive -Path ${ps(path.join(portable, "*"))} -DestinationPath ${ps(path.join(out, "IndustrialisLauncher-windows-x64.zip"))} -Force`,
-    ]);
+    run("powershell.exe", ["-NoProfile", "-Command", `Compress-Archive -Path ${ps(path.join(portable, "*"))} -DestinationPath ${ps(portableArchive)} -Force`]);
   }
   if (target !== "portable") {
     const compiler = path.resolve(
       option("--makensis") ?? process.env.MAKENSIS ?? path.join(process.env["ProgramFiles(x86)"] ?? "C:/Program Files (x86)", "NSIS/makensis.exe"),
     );
+    const installer = path.join(windowsSigner ? staging : out, windowsInstaller);
     run(compiler, [
       "/V3",
       `/DAPPVERSION=${version}`,
-      `/DBINARY=${binary}`,
-      `/DOUTFILE=${path.join(out, windowsInstaller)}`,
+      `/DBINARY=${packagedBinary}`,
+      `/DOUTFILE=${installer}`,
       `/DICONFILE=${path.join(app, "crates/app/assets/icon.ico")}`,
       `/DNOTICEFILE=${notices}`,
       `/DLICENSEFILE=${license}`,
+      ...(windowsSigner ? [`/DSIGN_WINDOWS_ARTIFACT=${signingScript}`] : []),
       ...(replacement ? ["/DREGISTER_PROTOCOL"] : []),
       path.join(app, "packaging/windows.nsi"),
     ]);
+    if (windowsSigner) {
+      sign(installer);
+      await copyFile(installer, path.join(out, windowsInstaller));
+    }
   }
+  if (windowsSigner && target !== "installer") await copyFile(portableArchive, path.join(out, portableName));
 } else if (process.platform === "darwin") {
-  const bundle = path.join(staging, "Industrialis Launcher.app/Contents");
-  await mkdir(path.join(bundle, "MacOS"), { recursive: true });
-  await mkdir(path.join(bundle, "Resources"));
-  await copyFile(binary, path.join(bundle, "MacOS/industrialis"));
-  run("chmod", ["+x", path.join(bundle, "MacOS/industrialis")]);
-  await copyFile(path.join(app, "crates/app/assets/icon.icns"), path.join(bundle, "Resources/icon.icns"));
-  await copyFile(notices, path.join(bundle, "Resources/THIRD_PARTY_NOTICES.txt"));
-  await copyFile(license, path.join(bundle, "Resources/LICENSE"));
+  const distribution = path.join(staging, "macos");
+  const bundle = path.join(distribution, "Industrialis Launcher.app");
+  const contents = path.join(bundle, "Contents");
+  await mkdir(path.join(contents, "MacOS"), { recursive: true });
+  await mkdir(path.join(contents, "Resources"));
+  await copyFile(binary, path.join(contents, "MacOS/industrialis"));
+  run("chmod", ["+x", path.join(contents, "MacOS/industrialis")]);
+  await copyFile(path.join(app, "crates/app/assets/icon.icns"), path.join(contents, "Resources/icon.icns"));
+  await copyFile(notices, path.join(contents, "Resources/THIRD_PARTY_NOTICES.txt"));
+  await copyFile(license, path.join(contents, "Resources/LICENSE"));
+  await copyFile(notices, path.join(distribution, "THIRD_PARTY_NOTICES.txt"));
   await writeFile(
-    path.join(bundle, "Info.plist"),
+    path.join(contents, "Info.plist"),
     `<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.industrialis.launcher</string><key>CFBundleName</key><string>Industrialis Launcher</string><key>CFBundleExecutable</key><string>industrialis</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleIconFile</key><string>icon.icns</string><key>CFBundleShortVersionString</key><string>${version}</string><key>CFBundleVersion</key><string>${version}</string><key>NSHighResolutionCapable</key><true/>${replacement ? "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Industrialis Launcher</string><key>CFBundleURLSchemes</key><array><string>industrialislauncher</string></array></dict></array>" : ""}</dict></plist>\n`,
   );
-  run("codesign", ["--force", "--deep", "--sign", "-", path.dirname(bundle)]);
-  run("hdiutil", [
-    "create",
-    "-volname",
-    "Industrialis Launcher",
-    "-srcfolder",
-    staging,
-    "-ov",
-    "-format",
-    "UDZO",
-    path.join(out, "IndustrialisLauncher-macos-arm64.dmg"),
-  ]);
+  if (macIdentity) {
+    run("codesign", ["--force", "--sign", macIdentity, "--options", "runtime", "--timestamp", bundle]);
+    run("codesign", ["--verify", "--strict", "--verbose=2", bundle]);
+  } else {
+    run("codesign", ["--force", "--deep", "--sign", "-", bundle]);
+  }
+  const imageName = "IndustrialisLauncher-macos-arm64.dmg";
+  const image = path.join(macIdentity ? staging : out, imageName);
+  run("hdiutil", ["create", "-volname", "Industrialis Launcher", "-srcfolder", distribution, "-ov", "-format", "UDZO", image]);
+  if (macIdentity) {
+    run("codesign", ["--sign", macIdentity, "--timestamp", "--identifier", "com.industrialis.launcher.disk-image", image]);
+    run("codesign", ["--verify", "--strict", "--verbose=2", image]);
+    const result = JSON.parse(
+      execFileSync("xcrun", ["notarytool", "submit", image, "--keychain-profile", macNotaryProfile, "--wait", "--output-format", "json"], { encoding: "utf8" }),
+    );
+    if (result.status !== "Accepted") {
+      throw new Error(`Apple notarization returned ${result.status} for submission ${result.id}`);
+    }
+    run("xcrun", ["stapler", "staple", image]);
+    run("xcrun", ["stapler", "validate", image]);
+    await copyFile(image, path.join(out, imageName));
+  }
 } else {
   const folder = path.join(staging, "industrialis-launcher");
   await mkdir(folder);
