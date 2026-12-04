@@ -236,13 +236,50 @@ fn merge_user_tree(
             continue;
         }
         let destination = instance.join(".minecraft").join(rel).join(relative);
+        let relative_config =
+            (rel == "config").then(|| relative.to_string_lossy().replace('\\', "/"));
+        if relative_config.as_deref() == Some(PACK_VERSION_LABEL) {
+            continue;
+        }
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::copy(entry.path(), &destination)?;
+        if relative_config.as_deref() == Some(PACK_VERSION_CONFIG) && destination.is_file() {
+            let pack = std::fs::read_to_string(&destination)?;
+            let user = String::from_utf8_lossy(&user);
+            std::fs::write(&destination, with_pack_version_line(&user, &pack))?;
+        } else {
+            std::fs::copy(entry.path(), &destination)?;
+        }
         restored += 1;
     }
     Ok(restored)
+}
+
+// The in-game pack version comes from these files; they must always match the
+// installed pack, even when the user's copy of the config is restored.
+const PACK_VERSION_LABEL: &str = "txloader/load/mainmenu/version.txt";
+const PACK_VERSION_CONFIG: &str = "GTNewHorizons/dreamcraft.cfg";
+const PACK_VERSION_KEY: &str = "S:ModPackVersion=";
+
+/// The user's config with its `ModPackVersion` line taken from the pack's copy.
+fn with_pack_version_line(user: &str, pack: &str) -> String {
+    let Some(pack_line) = pack
+        .lines()
+        .find(|l| l.trim_start().starts_with(PACK_VERSION_KEY))
+    else {
+        return user.to_string();
+    };
+    user.split_inclusive('\n')
+        .map(|line| {
+            if line.trim_start().starts_with(PACK_VERSION_KEY) {
+                let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
+                format!("{}{ending}", pack_line.trim_end_matches('\r'))
+            } else {
+                line.to_string()
+            }
+        })
+        .collect()
 }
 
 /// Mirrors `wipeInstanceForReinstall`: delete everything except `preserve`.
@@ -445,6 +482,51 @@ mod tests {
                 .await
                 .unwrap(),
             "user value"
+        );
+    }
+
+    #[tokio::test]
+    async fn restored_configs_keep_the_new_pack_version() {
+        let root = temp_instance("config-version");
+        let previous = root.join("previous/.minecraft/config");
+        let instance = root.join("instance/.minecraft/config");
+        for dir in [&previous, &instance] {
+            tokio::fs::create_dir_all(dir.join("GTNewHorizons"))
+                .await
+                .unwrap();
+            tokio::fs::create_dir_all(dir.join("txloader/load/mainmenu"))
+                .await
+                .unwrap();
+        }
+        let cfg = "GTNewHorizons/dreamcraft.cfg";
+        let label = "txloader/load/mainmenu/version.txt";
+        for (path, contents) in [
+            (
+                previous.join(cfg),
+                "a {\r\n    B:Tweak=true\r\n    S:ModPackVersion=2.9.0\r\n}\r\n",
+            ),
+            (previous.join(label), "GTNH 2.9.0"),
+            (
+                instance.join(cfg),
+                "a {\r\n    B:Tweak=false\r\n    S:ModPackVersion=2.9.2\r\n}\r\n",
+            ),
+            (instance.join(label), "GTNH 2.9.2"),
+        ] {
+            tokio::fs::write(path, contents).await.unwrap();
+        }
+        // No previous pack: every user file is kept, except the version markers.
+        restore_modified_configs(&root.join("instance"), &root.join("previous"), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::fs::read_to_string(instance.join(cfg)).await.unwrap(),
+            "a {\r\n    B:Tweak=true\r\n    S:ModPackVersion=2.9.2\r\n}\r\n"
+        );
+        assert_eq!(
+            tokio::fs::read_to_string(instance.join(label))
+                .await
+                .unwrap(),
+            "GTNH 2.9.2"
         );
     }
 }

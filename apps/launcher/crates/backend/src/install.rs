@@ -616,6 +616,10 @@ async fn reinstall_core(
     // Staging lives outside the instance so the rollback swap cannot remove it.
     let staging_parent = paths.base().join("maintenance-staging").join(id);
     tokio::fs::create_dir_all(&staging_parent).await?;
+    if operation == "update-pack" {
+        let previous = load_instance_settings(paths, id).await?;
+        cache_previous_pack(paths, &ctx, &previous, &staging_parent).await;
+    }
     let staging = download_and_extract_to_staging(
         paths,
         &ctx,
@@ -640,6 +644,37 @@ async fn reinstall_core(
         remove_if_exists(&staging_parent).await?;
     }
     result
+}
+
+/// Updates compare the user's configs against the pack they were installed
+/// from. Without that baseline every old config would win over the new pack's,
+/// so re-download the previous pack when it has aged out of the cache.
+async fn cache_previous_pack(
+    paths: &LauncherPaths,
+    ctx: &ProgressCtx,
+    previous: &InstanceSettings,
+    staging_parent: &Path,
+) {
+    let (version, java_type) = (&previous.pack_version, &previous.pack_java_type);
+    if version.is_empty() || find_cached_pack(paths, version, java_type).await.is_some() {
+        return;
+    }
+    ctx.progress("downloading", 0.0, |p| {
+        p.log_line = Some(format!(
+            "Fetching pack {version} to compare your configs against"
+        ))
+    });
+    let parent = staging_parent.join("previous-pack");
+    if let Err(error) =
+        download_and_extract_to_staging(paths, ctx, version, java_type, &parent, "baseline").await
+    {
+        ctx.progress("downloading", 0.0, |p| {
+            p.log_line = Some(format!(
+                "Pack {version} is unavailable ({error:#}); every config file will be kept"
+            ))
+        });
+    }
+    let _ = remove_if_exists(&parent).await;
 }
 
 async fn apply_reinstall_staging(
@@ -670,10 +705,15 @@ async fn apply_reinstall_staging(
     let previous_settings = load_instance_settings(paths, id).await?;
     let previous_pack = if operation == "update-pack" && !previous_settings.pack_version.is_empty()
     {
-            find_cached_pack(paths, &previous_settings.pack_version, java_type).await
-        } else {
-            None
-        };
+        find_cached_pack(
+            paths,
+            &previous_settings.pack_version,
+            &previous_settings.pack_java_type,
+        )
+        .await
+    } else {
+        None
+    };
     let disabled = disabled_identities(&previous_settings.disabled_mods);
     let stage = if operation == "update-pack" {
         "updating"
@@ -843,6 +883,7 @@ pub async fn install_update_as_new_instance(
     let staging_parent = paths.base().join("maintenance-staging").join(&new_id);
     let result = async {
         tokio::fs::create_dir_all(&staging_parent).await?;
+        cache_previous_pack(paths, &ctx, &source_settings, &staging_parent).await;
         let staging = download_and_extract_to_staging(
             paths,
             &ctx,
