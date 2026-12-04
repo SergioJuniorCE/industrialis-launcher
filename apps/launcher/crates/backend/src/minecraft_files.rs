@@ -198,6 +198,82 @@ pub async fn read_file(paths: &LauncherPaths, id: &str, rel: &str) -> anyhow::Re
     })
     .await?
 }
+fn enforce_pack_version_ownership(
+    paths: &LauncherPaths,
+    id: &str,
+    rel: &str,
+    game: &Path,
+    raw: &[u8],
+) -> anyhow::Result<Vec<u8>> {
+    let instance = paths.instance_dir(id)?;
+    let target_root = instance.join(".minecraft");
+    let config_root = target_root.join("config");
+    let rel_slash = rel.replace('\\', "/");
+    let config_rel = if let Some(rest) = rel_slash.strip_prefix("config/") {
+        Some(rest)
+    } else if rel_slash
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("config/"))
+        && crate::migration::is_dir_case_insensitive(&target_root)
+    {
+        Some(&rel_slash[7..])
+    } else {
+        None
+    };
+    let Some(config_rel) = config_rel else {
+        return Ok(raw.to_vec());
+    };
+    let mut case_cache = std::collections::HashMap::new();
+    if crate::migration::matches_config_path_in_tree(
+        &config_root,
+        config_rel,
+        crate::migration::PACK_VERSION_LABEL,
+        &mut case_cache,
+    ) {
+        anyhow::bail!("version.txt is managed by the modpack and cannot be edited");
+    }
+    let markers = crate::migration::load_pack_version_markers_sync(&instance);
+    if crate::migration::matches_config_path_in_tree(
+        &config_root,
+        config_rel,
+        crate::migration::PACK_VERSION_CONFIG,
+        &mut case_cache,
+    ) {
+        if let Some(pack_ref) = markers
+            .as_ref()
+            .and_then(|m| m.dreamcraft_version_ref.as_deref())
+        {
+            return Ok(crate::migration::merge_pack_version_config(raw, pack_ref));
+        }
+        if game.is_file() {
+            let live = std::fs::read(game)?;
+            return Ok(crate::migration::merge_pack_version_config(raw, &live));
+        }
+    }
+    if crate::migration::matches_config_path_in_tree(
+        &config_root,
+        config_rel,
+        crate::migration::COREMOD_VERSION_PROPERTIES,
+        &mut case_cache,
+    ) {
+        if let Some(pack_ref) = markers
+            .as_ref()
+            .and_then(|m| m.coremod_version_ref.as_deref())
+        {
+            return Ok(crate::migration::merge_coremod_version_properties(
+                raw, pack_ref,
+            ));
+        }
+        if game.is_file() {
+            let live = std::fs::read(game)?;
+            return Ok(crate::migration::merge_coremod_version_properties(
+                raw, &live,
+            ));
+        }
+    }
+    Ok(raw.to_vec())
+}
+
 fn write_pair(
     paths: &LauncherPaths,
     id: &str,
@@ -210,6 +286,8 @@ fn write_pair(
     if let Some(expected) = expected {
         ensure!(read_bounded(&game, MAX_READ_BYTES)? == expected.as_bytes(), "The file changed outside this editor. Reload it before saving; your draft has been kept.");
     }
+    let effective = enforce_pack_version_ownership(paths, id, rel, &game, raw)?;
+    let raw = effective.as_slice();
     if persist {
         let overlay = scoped(paths, id, "persistent-minecraft", rel, true)?;
         let old = match std::fs::read(&overlay) {

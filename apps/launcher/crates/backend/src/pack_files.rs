@@ -12,7 +12,9 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::fs_utils::{copy_tree, exists, remove_if_exists};
-use crate::pack_cache::{copy_cached_pack_to_staging, lookup_pack_cache, store_pack_cache};
+use crate::pack_cache::{
+    canonical_pack_java_type, lookup_and_copy_cached_pack, store_pack_cache,
+};
 use crate::pack_prep::{flatten_nested_pack, persistent_custom_mods_dir};
 use crate::paths::{sanitize_name, LauncherPaths};
 
@@ -65,7 +67,7 @@ pub async fn fetch_gtnh_versions(
 }
 
 pub fn resolve_pack_download_url(version: &GtnhVersion, java_type: &str) -> String {
-    if java_type == "java8" {
+    if canonical_pack_java_type(java_type).unwrap_or("java17+") == "java8" {
         version.mmc.java8_url.clone()
     } else {
         version.mmc.java17_2x_url.clone()
@@ -669,6 +671,20 @@ pub async fn install_staging_contents(
     Ok(())
 }
 
+fn prefixed_progress_ctx(ctx: &ProgressCtx, prefix: &'static str) -> ProgressCtx {
+    let emit = ctx.emit.clone();
+    ProgressCtx {
+        emit: Arc::new(move |mut progress| {
+            if let Some(line) = progress.log_line.take() {
+                progress.log_line = Some(format!("{prefix}{line}"));
+            }
+            emit(progress);
+        }),
+        operation: ctx.operation.clone(),
+        id: ctx.id.clone(),
+    }
+}
+
 /// Mirrors `downloadAndExtractToStaging` (cache → download → extract → cache).
 /// Returns the staging dir. `staging_parent` is the instance dir for
 /// installs/updates, or the `.update-preview` dir for previews.
@@ -680,36 +696,79 @@ pub async fn download_and_extract_to_staging(
     staging_parent: &Path,
     operation: &str,
 ) -> Result<PathBuf, anyhow::Error> {
-    ctx.progress("downloading", 0.0, |p| {
-        p.log_line = Some("Fetching the GTNH pack catalog…".to_string())
-    });
-    let versions = fetch_gtnh_versions().await?;
+    download_and_extract_to_staging_with_catalog(
+        paths,
+        ctx,
+        None,
+        pack_version,
+        java_type,
+        staging_parent,
+        operation,
+    )
+    .await
+}
+
+pub(crate) async fn download_and_extract_to_staging_with_catalog(
+    paths: &LauncherPaths,
+    ctx: &ProgressCtx,
+    catalog: Option<&std::collections::HashMap<String, GtnhVersion>>,
+    pack_version: &str,
+    java_type: &str,
+    staging_parent: &Path,
+    operation: &str,
+) -> Result<PathBuf, anyhow::Error> {
+    let java_type = canonical_pack_java_type(java_type).unwrap_or("java17+");
+    let is_baseline = operation == "baseline";
+    let label = if is_baseline { "baseline pack" } else { "pack" };
+    let owned_catalog;
+    let versions = match catalog {
+        Some(versions) => versions,
+        None => {
+            ctx.progress("downloading", 0.0, |p| {
+                p.log_line = Some(if is_baseline {
+                    format!("Fetching the GTNH pack catalog for baseline {pack_version}…")
+                } else {
+                    "Fetching the GTNH pack catalog…".to_string()
+                })
+            });
+            owned_catalog = fetch_gtnh_versions().await?;
+            &owned_catalog
+        }
+    };
     let version = versions
         .get(pack_version)
         .ok_or_else(|| anyhow::anyhow!("pack version not found"))?;
     let url = resolve_pack_download_url(version, java_type);
+    if url.trim().is_empty() {
+        anyhow::bail!("pack download URL is unavailable for {pack_version} ({java_type})");
+    }
     ctx.progress("downloading", 0.0, |p| {
-        p.log_line = Some(format!("Resolved pack {pack_version} ({java_type})"))
+        p.log_line = Some(format!("Resolved {label} {pack_version} ({java_type})"))
     });
     let staging = staging_parent.join("staging");
-    let cached = match lookup_pack_cache(paths, pack_version, java_type, &url).await {
-        Ok(cached) => cached,
+    let cache_hit = match lookup_and_copy_cached_pack(paths, pack_version, java_type, &url, &staging)
+        .await
+    {
+        Ok(hit) => hit,
         Err(error) => {
-            ctx.progress("cached", 0.0, |p| {
+            ctx.progress("downloading", 0.0, |p| {
                 p.log_line = Some(format!("Local pack cache is unavailable: {error:#}"))
             });
-            None
+            false
         }
     };
-    if let Some(cached) = cached {
+    if cache_hit {
         ctx.progress("cached", 1.0, |p| {
             p.log_line = Some(format!(
-                "Using cached pack {pack_version} ({java_type}) — skipping download"
+                "Using cached {label} {pack_version} ({java_type}) — skipping download"
             ))
         });
-        copy_cached_pack_to_staging(&cached, &staging).await?;
         ctx.progress("extracting", 1.0, |p| {
-            p.log_line = Some("Cached pack ready".to_string())
+            p.log_line = Some(if is_baseline {
+                format!("Cached baseline pack {pack_version} ready")
+            } else {
+                "Cached pack ready".to_string()
+            })
         });
         if operation == "update-pack" {
             ctx.progress("updating", 0.55, |p| {
@@ -727,18 +786,37 @@ pub async fn download_and_extract_to_staging(
     ));
     remove_if_exists(&staging).await?;
     tokio::fs::create_dir_all(&staging).await?;
-    download_file(ctx, &url, &zip_path).await?;
-    if let Err(error) = extract_pack_zip(ctx, &zip_path, &staging).await {
+    let transfer_ctx = if is_baseline {
+        prefixed_progress_ctx(ctx, "Baseline: ")
+    } else {
+        ctx.clone()
+    };
+    download_file(&transfer_ctx, &url, &zip_path).await?;
+    if let Err(error) = extract_pack_zip(&transfer_ctx, &zip_path, &staging).await {
         let _ = tokio::fs::remove_file(&zip_path).await;
         return Err(error);
     }
     flatten_nested_pack(&staging).await?;
+    // Validate the extracted manifest before publishing to the cache so a
+    // corrupt or manifest-less archive is never poisoned into the pack cache.
+    let manifest_bytes = tokio::fs::read(staging.join("mmc-pack.json"))
+        .await
+        .map_err(|e| anyhow::anyhow!("Pack archive is missing mmc-pack.json: {e}"))?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
+        .map_err(|e| anyhow::anyhow!("Pack archive has invalid mmc-pack.json: {e}"))?;
+    if !manifest.is_object() {
+        anyhow::bail!("Pack archive manifest is invalid");
+    }
     // The cache is an optimization; a full disk must not discard a good pack.
     match store_pack_cache(paths, pack_version, java_type, &url, &staging).await {
         Ok(()) => ctx.progress("extracting", 1.0, |p| {
-            p.log_line = Some(format!("Pack {pack_version} cached for future installs"))
+            p.log_line = Some(if is_baseline {
+                format!("Baseline pack {pack_version} cached for future updates")
+            } else {
+                format!("Pack {pack_version} cached for future installs")
+            })
         }),
-        Err(error) => ctx.progress("cached", 0.0, |p| {
+        Err(error) => ctx.progress("extracting", 1.0, |p| {
             p.log_line = Some(format!("Pack cache could not be updated: {error:#}"))
         }),
     }

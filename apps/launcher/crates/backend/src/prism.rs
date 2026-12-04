@@ -732,7 +732,10 @@ pub async fn import_instance(
     );
     let staged = async {
         copy_tree_cancellable(&item.source_dir, &staging, &emit, &id, &cancel).await?;
-        let settings = imported_settings(item, &cfg, &id);
+        let mut settings = imported_settings(item, &cfg, &id);
+        if let Some(detected_java) = crate::pack_prep::infer_instance_java_type(&staging).await {
+            settings.pack_java_type = detected_java.to_string();
+        }
         write_json(
             &staging.join("instance.json"),
             &serde_json::to_value(&settings)?,
