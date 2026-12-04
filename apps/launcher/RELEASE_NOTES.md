@@ -1,12 +1,15 @@
 <!-- industrialis-launcher-release-v1 -->
 
-# Industrialis Launcher 0.7.0
+# Industrialis Launcher 0.7.1
 
-This release refreshes the native launcher with a graphite-and-amber Industrialis theme, clearer navigation, and more compact instance details.
+This patch release fixes stale pack configs and version labels after updating older instances, hardens pack-cache concurrency and nested-instance updates, and polishes Windows packaging and dialogs.
 
-- Instance cards center the pack icon and overlay update and progress badges. Hover for the right-click hint, or press Shift+F10 on a focused card for the same menu.
-- The Info tab groups pack version, play time, Java, memory, and other instance details in a two-column layout.
-- Accounts, Settings, Add-ons, and Processes use updated layouts and controls.
+## Fixes
+
+- Pack updates now re-download the previous pack as a baseline when it has aged out of the 30-day cache, preventing untouched configs such as `microblocks.cfg` from staying on an older pack version and breaking multiplayer connections.
+- Pack-owned version markers (`version.txt`, `GTNewHorizons/dreamcraft.cfg`, and `DreamCoreMod.properties`) and `microblocks.cfg` registries stay synchronized with the installed pack across updates, reinstalls, editor saves, and launches while preserving user edits.
+- Update baseline snapshots, concurrent pack-cache writes, nested-instance world backups, and update-as-new instance reservations are hardened against races and fallback losses.
+- Windows packaging now supports Authenticode signing and rejects delay-loaded external MSVC runtimes, and group dialog confirm buttons match their action.
 
 ## Downloads
 
