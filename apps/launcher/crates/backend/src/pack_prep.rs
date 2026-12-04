@@ -211,14 +211,80 @@ pub async fn apply_persistent_custom_mods_excluding(
     Ok(restored)
 }
 
+fn strip_config_prefix(rel: &str, case_insensitive: bool) -> Option<&str> {
+    if case_insensitive {
+        let prefix = rel.get(..7)?;
+        prefix.eq_ignore_ascii_case("config/").then(|| &rel[7..])
+    } else {
+        rel.strip_prefix("config/")
+    }
+}
+
+fn resolve_overlay_target(
+    target_root: &Path,
+    canonical_config: &str,
+    fallback: &Path,
+    case_insensitive: bool,
+) -> PathBuf {
+    if case_insensitive {
+        let canonical = target_root.join("config").join(canonical_config);
+        if canonical.is_file() {
+            return canonical;
+        }
+    }
+    fallback.to_path_buf()
+}
+
+/// Remove any persistent override for the pack-owned main menu version label so
+/// updates and clean reinstalls do not retain a stale `version.txt` overlay.
+pub(crate) async fn prune_persistent_pack_version_label(
+    instance: &Path,
+) -> Result<(), anyhow::Error> {
+    let overlay = persistent_minecraft_dir(instance);
+    if !exists(&overlay).await {
+        return Ok(());
+    }
+    let case_insensitive = crate::migration::is_dir_case_insensitive(&minecraft_game_dir(instance));
+    let mut stack = vec![overlay.clone()];
+    while let Some(dir) = stack.pop() {
+        let mut entries = tokio::fs::read_dir(&dir).await?;
+        while let Some(entry) = entries.next_entry().await? {
+            let child = entry.path();
+            let rel = child
+                .strip_prefix(&overlay)
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_default();
+            let meta = tokio::fs::symlink_metadata(&child).await?;
+            if meta.is_dir() {
+                if rel == "mods" || is_overlay_excluded(&format!("{rel}/")) {
+                    continue;
+                }
+                stack.push(child);
+            } else if strip_config_prefix(&rel, case_insensitive).is_some_and(|cfg| {
+                crate::migration::matches_config_path(
+                    cfg,
+                    crate::migration::PACK_VERSION_LABEL,
+                    case_insensitive,
+                )
+            }) {
+                let _ = tokio::fs::remove_file(&child).await;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Copy the persistent-minecraft overlay into `.minecraft`, skipping `mods`
-/// and the excluded prefixes. Mirrors `applyPersistentMinecraft`.
+/// and the excluded prefixes. Pack-owned version markers and microblock
+/// registries are merged rather than clobbered so editor saves cannot undo
+/// pack updates across restarts. Mirrors `applyPersistentMinecraft`.
 pub async fn apply_persistent_minecraft(instance: &Path) -> Result<(), anyhow::Error> {
     let overlay = persistent_minecraft_dir(instance);
     if !exists(&overlay).await {
         return Ok(());
     }
     let target_root = minecraft_game_dir(instance);
+    let case_insensitive = crate::migration::is_dir_case_insensitive(&target_root);
     let mut stack = vec![overlay.clone()];
     while let Some(dir) = stack.pop() {
         let mut entries = tokio::fs::read_dir(&dir).await?;
@@ -235,11 +301,68 @@ pub async fn apply_persistent_minecraft(instance: &Path) -> Result<(), anyhow::E
                 }
                 stack.push(child);
             } else if !is_overlay_excluded(&rel) {
-                let target = target_root.join(&rel);
-                if let Some(parent) = target.parent() {
+                let fallback_target = target_root.join(&rel);
+                if let Some(config_rel) = strip_config_prefix(&rel, case_insensitive) {
+                    if crate::migration::matches_config_path(
+                        config_rel,
+                        crate::migration::PACK_VERSION_LABEL,
+                        case_insensitive,
+                    ) {
+                        // The pack owns `version.txt`; never restore a stale
+                        // persistent label over or into the game tree.
+                        continue;
+                    }
+                    if crate::migration::matches_config_path(
+                        config_rel,
+                        crate::migration::PACK_VERSION_CONFIG,
+                        case_insensitive,
+                    ) {
+                        let target = resolve_overlay_target(
+                            &target_root,
+                            crate::migration::PACK_VERSION_CONFIG,
+                            &fallback_target,
+                            case_insensitive,
+                        );
+                        if !exists(&target).await {
+                            continue;
+                        }
+                        let user = tokio::fs::read(&child).await?;
+                        let pack = tokio::fs::read(&target).await?;
+                        let merged = crate::migration::merge_pack_version_config(&user, &pack);
+                        tokio::fs::write(&target, &merged).await?;
+                        if merged != user {
+                            let _ = tokio::fs::write(&child, &merged).await;
+                        }
+                        continue;
+                    }
+                    if crate::migration::matches_config_path(
+                        config_rel,
+                        crate::migration::MICROBLOCKS_CONFIG,
+                        case_insensitive,
+                    ) {
+                        let target = resolve_overlay_target(
+                            &target_root,
+                            crate::migration::MICROBLOCKS_CONFIG,
+                            &fallback_target,
+                            case_insensitive,
+                        );
+                        if exists(&target).await {
+                            let user = tokio::fs::read(&child).await?;
+                            let pack = tokio::fs::read(&target).await?;
+                            let merged =
+                                crate::migration::merge_microblocks_config(&user, &pack, None);
+                            tokio::fs::write(&target, &merged).await?;
+                            if merged != user {
+                                let _ = tokio::fs::write(&child, &merged).await;
+                            }
+                            continue;
+                        }
+                    }
+                }
+                if let Some(parent) = fallback_target.parent() {
                     tokio::fs::create_dir_all(parent).await?;
                 }
-                tokio::fs::copy(&child, &target).await?;
+                tokio::fs::copy(&child, &fallback_target).await?;
             }
         }
     }
@@ -335,5 +458,95 @@ mod tests {
         assert!(game.join("config").join("c.cfg").exists());
         // `saves/` is overlay-excluded; `mods/` is restored by the mods pass only.
         assert!(!game.join("saves").exists());
+    }
+
+    #[tokio::test]
+    async fn persistent_overlays_preserve_pack_version_and_microblocks_across_launches() {
+        let instance = temp_instance("overlay-pack-version");
+        let persistent = instance.join("persistent-minecraft/config");
+        let game = instance.join(".minecraft/config");
+        for dir in [&persistent, &game] {
+            tokio::fs::create_dir_all(dir.join("GTNewHorizons"))
+                .await
+                .unwrap();
+            tokio::fs::create_dir_all(dir.join("txloader/load/mainmenu"))
+                .await
+                .unwrap();
+        }
+        // Stale 2.9.0 persistent editor saves.
+        tokio::fs::write(
+            persistent.join("GTNewHorizons/dreamcraft.cfg"),
+            "general {\r\n    B:UserEdit=true\r\n    S:ModPackVersion=2.9.0\r\n}\r\n",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            persistent.join("txloader/load/mainmenu/version.txt"),
+            "GTNH 2.9.0",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            persistent.join("microblocks.cfg"),
+            "\"minecraft:stone\":0\n\"mymod:custom\":0\n",
+        )
+        .await
+        .unwrap();
+
+        // Fresh 2.9.2 pack files.
+        tokio::fs::write(
+            game.join("GTNewHorizons/dreamcraft.cfg"),
+            "general {\r\n    B:UserEdit=false\r\n    S:ModPackVersion=2.9.2\r\n}\r\n",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            game.join("txloader/load/mainmenu/version.txt"),
+            "GTNH 2.9.2",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            game.join("microblocks.cfg"),
+            "\"minecraft:stone\":0\n\"etfuturum:black_glazed_terracotta\"\n",
+        )
+        .await
+        .unwrap();
+
+        // Simulate update apply + subsequent launch re-apply.
+        prune_persistent_pack_version_label(&instance)
+            .await
+            .unwrap();
+        apply_persistent_minecraft(&instance).await.unwrap();
+        apply_persistent_minecraft(&instance).await.unwrap();
+
+        assert_eq!(
+            tokio::fs::read_to_string(game.join("GTNewHorizons/dreamcraft.cfg"))
+                .await
+                .unwrap(),
+            "general {\r\n    B:UserEdit=true\r\n    S:ModPackVersion=2.9.2\r\n}\r\n"
+        );
+        // Persistent copy was synced too so future launches stay on 2.9.2.
+        assert_eq!(
+            tokio::fs::read_to_string(persistent.join("GTNewHorizons/dreamcraft.cfg"))
+                .await
+                .unwrap(),
+            "general {\r\n    B:UserEdit=true\r\n    S:ModPackVersion=2.9.2\r\n}\r\n"
+        );
+        assert_eq!(
+            tokio::fs::read_to_string(game.join("txloader/load/mainmenu/version.txt"))
+                .await
+                .unwrap(),
+            "GTNH 2.9.2"
+        );
+        assert!(!persistent
+            .join("txloader/load/mainmenu/version.txt")
+            .exists());
+        let microblocks = tokio::fs::read_to_string(game.join("microblocks.cfg"))
+            .await
+            .unwrap();
+        assert!(microblocks.contains("\"etfuturum:black_glazed_terracotta\""));
+        assert!(microblocks.contains("\"mymod:custom\":0"));
+        let _ = std::fs::remove_dir_all(&instance);
     }
 }
