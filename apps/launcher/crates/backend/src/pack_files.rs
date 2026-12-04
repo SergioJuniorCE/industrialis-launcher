@@ -797,6 +797,16 @@ pub(crate) async fn download_and_extract_to_staging_with_catalog(
         return Err(error);
     }
     flatten_nested_pack(&staging).await?;
+    // Validate the extracted manifest before publishing to the cache so a
+    // corrupt or manifest-less archive is never poisoned into the pack cache.
+    let manifest_bytes = tokio::fs::read(staging.join("mmc-pack.json"))
+        .await
+        .map_err(|e| anyhow::anyhow!("Pack archive is missing mmc-pack.json: {e}"))?;
+    let manifest: serde_json::Value = serde_json::from_slice(&manifest_bytes)
+        .map_err(|e| anyhow::anyhow!("Pack archive has invalid mmc-pack.json: {e}"))?;
+    if !manifest.is_object() {
+        anyhow::bail!("Pack archive manifest is invalid");
+    }
     // The cache is an optimization; a full disk must not discard a good pack.
     match store_pack_cache(paths, pack_version, java_type, &url, &staging).await {
         Ok(()) => ctx.progress("extracting", 1.0, |p| {

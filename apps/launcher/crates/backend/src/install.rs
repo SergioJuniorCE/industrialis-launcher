@@ -17,7 +17,8 @@ use crate::icons::{install_default_instance_icon, resolve_icon_path};
 use crate::instances::{known_instance_ids, load_instances};
 use crate::launch::is_already_running;
 use crate::migration::{
-    restore_modified_configs, restore_player_data_from_instance, PRESERVE_DIR_NAME,
+    restore_modified_configs, restore_player_data_from_instance_options,
+    save_pack_version_markers, PRESERVE_DIR_NAME,
 };
 use crate::mod_toggles::{apply_disabled_mods, disabled_identities};
 use crate::pack_cache::{
@@ -29,9 +30,9 @@ use crate::pack_files::{
     remove_custom_mods_except, GtnhVersion, ProgressCtx, UpdateModPreview,
 };
 use crate::pack_prep::{
-    apply_persistent_custom_mods_excluding, apply_persistent_minecraft, flatten_nested_pack,
-    minecraft_game_dir, persistent_custom_mods_dir, prepare_instance_configs,
-    prune_persistent_pack_version_label,
+    apply_persistent_custom_mods_excluding, apply_persistent_minecraft_with_baseline,
+    flatten_nested_pack, infer_instance_java_type, minecraft_game_dir, persistent_custom_mods_dir,
+    prepare_instance_configs, prune_persistent_pack_version_label, resolve_pack_root,
 };
 use crate::paths::{sanitize_name, validate_instance_id, LauncherPaths};
 use crate::settings::{load_instance_settings, save_instance_settings};
@@ -162,7 +163,8 @@ async fn backup_worlds_before_update(
     stage: &str,
 ) -> Result<Option<PathBuf>, anyhow::Error> {
     let instance = paths.instance_dir(id)?;
-    let saves = minecraft_game_dir(&instance).join("saves");
+    let pack_root = resolve_pack_root(&instance).await;
+    let saves = minecraft_game_dir(&pack_root).join("saves");
     if !exists(&saves).await {
         return Ok(None);
     }
@@ -323,6 +325,7 @@ pub async fn recover_interrupted_maintenance(
     paths: &LauncherPaths,
 ) -> Result<Vec<String>, anyhow::Error> {
     crate::mod_toggles::recover_interrupted_disables_all(paths).await?;
+    let _ = crate::pack_cache::cleanup_stale_tmp(paths).await;
     let root = rollback_root(paths);
     if !exists(&root).await {
         return Ok(Vec::new());
@@ -460,6 +463,7 @@ pub async fn download_install(
         remove_if_exists(&staging).await?;
         flatten_nested_pack(&instance).await?;
         prepare_instance_configs(&instance, true).await?;
+        save_pack_version_markers(&instance).await?;
         let custom_icon = install_default_instance_icon(&instance).await?;
         let mut settings = InstanceSettings::default();
         let trimmed_name = name.unwrap_or_default().trim();
@@ -634,57 +638,22 @@ fn resolve_target_java_type(
         .unwrap_or("java17+")
 }
 
-/// Inspect installed pack metadata (`mmc-pack.json`, `patches/`, and
-/// `.minecraft/mods/`) to distinguish Java 8 vs Java 17+ packs when
-/// `instance.json` lacks a valid `pack_java_type`.
-async fn infer_instance_java_type(instance: &Path) -> Option<&'static str> {
-    let mmc_pack = instance.join("mmc-pack.json");
-    let raw = tokio::fs::read(&mmc_pack).await.ok()?;
-    let doc: serde_json::Value = serde_json::from_slice(&raw).ok()?;
-    let components = doc.get("components").and_then(|v| v.as_array())?;
-    if components.is_empty() {
-        return None;
-    }
-    for component in components {
-        for key in ["uid", "cachedName"] {
-            if let Some(value) = component.get(key).and_then(|v| v.as_str()) {
-                let lower = value.to_ascii_lowercase();
-                if lower.contains("lwjgl3") || lower.contains("lwjgl3ify") {
-                    return Some("java17+");
-                }
-            }
-        }
-    }
-    let patches = instance.join("patches");
-    if let Ok(mut entries) = tokio::fs::read_dir(&patches).await {
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if name.contains("lwjgl3") {
-                return Some("java17+");
-            }
-        }
-    }
-    let mods = minecraft_game_dir(instance).join("mods");
-    if let Ok(mut entries) = tokio::fs::read_dir(&mods).await {
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if name.contains("lwjgl3ify") {
-                return Some("java17+");
-            }
-        }
-    }
-    Some("java8")
-}
-
-/// Resolve the installed pack's canonical Java variant. Respects an explicit
-/// valid `pack_java_type` in `instance.json`, falls back to inspecting
-/// installed MultiMC metadata for legacy or empty values, and returns `None`
-/// when provenance cannot be determined reliably.
+/// Resolve the installed pack's canonical Java variant. For imported instances,
+/// prefers verified installed metadata over catalog defaults; otherwise
+/// respects an explicit valid `pack_java_type` in `instance.json`, falls back
+/// to inspecting installed MultiMC metadata, and returns `None` when provenance
+/// cannot be determined reliably.
 async fn resolve_previous_java_type(
     paths: &LauncherPaths,
     id: &str,
-    _settings: &InstanceSettings,
+    settings: &InstanceSettings,
 ) -> Option<&'static str> {
+    let instance = paths.instance_dir(id).ok()?;
+    if settings.imported {
+        if let Some(detected) = infer_instance_java_type(&instance).await {
+            return Some(detected);
+        }
+    }
     if let Ok(settings_path) = paths.settings_path(id) {
         if let Some(raw) = crate::fs_utils::read_json_value(&settings_path).await {
             if let Some(explicit) = raw.get("pack_java_type").and_then(|v| v.as_str()) {
@@ -694,7 +663,6 @@ async fn resolve_previous_java_type(
             }
         }
     }
-    let instance = paths.instance_dir(id).ok()?;
     infer_instance_java_type(&instance).await
 }
 
@@ -824,10 +792,31 @@ async fn acquire_update_packs(
     let baseline_root = staging_parent.join("previous-pack");
     let baseline_dir = baseline_root.join("baseline");
 
-    // Same-pack update or repair: acquire once and build the baseline directly
-    // from the extracted target staging.
+    // Same-pack update or repair: snapshot any cached previous artifact first
+    // so a republished URL cannot replace the installed baseline before
+    // comparison. On a cold cache, acquire once and reuse target staging.
     if !prev_version.is_empty() && prev_version == target_version && prev_java == Some(target_java)
     {
+        let cached_baseline = match snapshot_cached_pack_configs(
+            paths,
+            prev_version,
+            target_java,
+            &baseline_dir,
+        )
+        .await
+        {
+            Ok(true) => match prepare_instance_configs(&baseline_dir, true).await {
+                Ok(()) => {
+                    let _ = remove_if_exists(&baseline_dir.join("config")).await;
+                    Some(baseline_dir.clone())
+                }
+                Err(_) => {
+                    let _ = remove_if_exists(&baseline_dir).await;
+                    None
+                }
+            },
+            _ => None,
+        };
         let staging = download_and_extract_to_staging_with_catalog(
             paths,
             ctx,
@@ -838,16 +827,19 @@ async fn acquire_update_packs(
             operation,
         )
         .await?;
-        let baseline = match prepare_baseline_snapshot(&staging, &baseline_dir).await {
-            Ok(()) => Some(baseline_dir),
-            Err(error) => {
-                ctx.progress("downloading", 0.0, |p| {
-                    p.log_line = Some(format!(
-                        "Warning: could not prepare baseline from pack {prev_version} ({error:#}); keeping user configs"
-                    ))
-                });
-                None
-            }
+        let baseline = match cached_baseline {
+            Some(existing) => Some(existing),
+            None => match prepare_baseline_snapshot(&staging, &baseline_dir).await {
+                Ok(()) => Some(baseline_dir),
+                Err(error) => {
+                    ctx.progress("downloading", 0.0, |p| {
+                        p.log_line = Some(format!(
+                            "Warning: could not prepare baseline from pack {prev_version} ({error:#}); keeping user configs"
+                        ))
+                    });
+                    None
+                }
+            },
         };
         return Ok((staging, baseline));
     }
@@ -1066,13 +1058,19 @@ async fn apply_reinstall_staging(
         });
         flatten_nested_pack(&instance).await?;
         prepare_instance_configs(&instance, true).await?;
+        save_pack_version_markers(&instance).await?;
         ctx.progress(stage, 0.62, |p| {
             p.log_line = Some("Pack layout normalized and configs seeded".to_string())
         });
         ctx.progress(stage, 0.68, |p| {
             p.log_line = Some("Restoring saves, options, and launcher data…".to_string())
         });
-        restore_player_data_from_instance(&instance, rollback.previous()).await?;
+        restore_player_data_from_instance_options(
+            &instance,
+            rollback.previous(),
+            operation != "update-pack",
+        )
+        .await?;
         ctx.progress(stage, 0.74, |p| {
             p.log_line = Some("Player data restored".to_string())
         });
@@ -1111,7 +1109,7 @@ async fn apply_reinstall_staging(
         });
         apply_persistent_custom_mods_excluding(&instance, &disabled).await?;
         prune_persistent_pack_version_label(&instance).await?;
-        apply_persistent_minecraft(&instance).await?;
+        apply_persistent_minecraft_with_baseline(&instance, previous_pack).await?;
         ctx.progress(stage, 0.92, |p| {
             p.log_line = Some("Applying disabled-mod state…".to_string())
         });
@@ -1205,9 +1203,9 @@ pub(crate) async fn install_update_as_new_instance_with_catalog(
     let source_settings = load_instance_settings(paths, &source_id).await?;
     let previous_java = resolve_previous_java_type(paths, &source_id, &source_settings).await;
     let java_type = resolve_target_java_type(java_type, previous_java, &source_settings);
-    let (new_id, new_name) =
-        unused_update_instance(paths, &source_settings, &source_id, pack_version, &known).await?;
-    let _new_lease = crate::instance_guard::reserve_instances(paths, &[&new_id])?;
+    let (new_id, new_name, _new_lease) =
+        claim_unused_update_instance(paths, &source_settings, &source_id, pack_version, &known)
+            .await?;
     tokio::fs::create_dir_all(paths.instances_dir()).await?;
     let instance = paths.instance_dir(&new_id)?;
     tokio::fs::create_dir(&instance)
@@ -1284,13 +1282,13 @@ pub(crate) async fn install_update_as_new_instance_with_catalog(
 /// Derive a display name and unused instance id for the new-version instance:
 /// `GTNH 2.8.4` becomes `GTNH 2.9.0` when the name already carries the old
 /// version, otherwise the new version is appended.
-async fn unused_update_instance(
+async fn claim_unused_update_instance(
     paths: &LauncherPaths,
     source_settings: &InstanceSettings,
     source_id: &str,
     pack_version: &str,
     known: &HashSet<String>,
-) -> Result<(String, String), anyhow::Error> {
+) -> Result<(String, String, crate::instance_guard::InstanceLease), anyhow::Error> {
     let trimmed = source_settings.name.trim();
     let source_name = if trimmed.is_empty() {
         source_id
@@ -1314,10 +1312,28 @@ async fn unused_update_instance(
             && !known.contains(&candidate)
             && !tokio::fs::try_exists(paths.instance_dir(&candidate)?).await?
         {
-            return Ok((candidate, new_name));
+            if let Ok(lease) = crate::instance_guard::reserve_instances(paths, &[&candidate]) {
+                if !tokio::fs::try_exists(paths.instance_dir(&candidate)?).await? {
+                    return Ok((candidate, new_name, lease));
+                }
+            }
         }
     }
     anyhow::bail!("Could not find an available instance name for {pack_version}")
+}
+
+#[cfg(test)]
+async fn unused_update_instance(
+    paths: &LauncherPaths,
+    source_settings: &InstanceSettings,
+    source_id: &str,
+    pack_version: &str,
+    known: &HashSet<String>,
+) -> Result<(String, String), anyhow::Error> {
+    let (id, name, _lease) =
+        claim_unused_update_instance(paths, source_settings, source_id, pack_version, known)
+            .await?;
+    Ok((id, name))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1352,11 +1368,12 @@ async fn apply_new_instance_staging(
     install_staging_contents(staging, &instance).await?;
     flatten_nested_pack(&instance).await?;
     prepare_instance_configs(&instance, true).await?;
+    save_pack_version_markers(&instance).await?;
 
     ctx.progress("updating", 0.55, |p| {
         p.log_line = Some("Copying saves, configs, and launcher data…".to_string())
     });
-    restore_player_data_from_instance(&instance, &source).await?;
+    restore_player_data_from_instance_options(&instance, &source, false).await?;
     let restored = restore_modified_configs(&instance, &source, previous_pack).await?;
     ctx.progress("updating", 0.70, |p| {
         p.log_line = Some(if previous_pack.is_some() {
@@ -1376,7 +1393,7 @@ async fn apply_new_instance_staging(
     }
     apply_persistent_custom_mods_excluding(&instance, &disabled).await?;
     prune_persistent_pack_version_label(&instance).await?;
-    apply_persistent_minecraft(&instance).await?;
+    apply_persistent_minecraft_with_baseline(&instance, previous_pack).await?;
     let disabled_count = apply_disabled_mods(&instance, &source_settings.disabled_mods).await?;
     ctx.progress("updating", 0.86, |p| {
         p.log_line = Some(if disabled_count > 0 {
@@ -1405,13 +1422,23 @@ async fn apply_new_instance_staging(
 
     // Inheriting the source group is a convenience; a failure here must not
     // discard an otherwise complete instance.
-    let known = known_instance_ids(paths).await?;
-    if known.contains(new_id) && known.contains(source_id) {
-        let group = crate::groups::get_instance_group(paths, source_id, &known)
-            .await
-            .unwrap_or_default();
-        if !group.is_empty() {
-            let _ = set_instance_group(paths, new_id, &group, &known).await;
+    match known_instance_ids(paths).await {
+        Ok(known) => {
+            if known.contains(new_id) && known.contains(source_id) {
+                let group = crate::groups::get_instance_group(paths, source_id, &known)
+                    .await
+                    .unwrap_or_default();
+                if !group.is_empty() {
+                    let _ = set_instance_group(paths, new_id, &group, &known).await;
+                }
+            }
+        }
+        Err(error) => {
+            ctx.progress("updating", 0.96, |p| {
+                p.log_line = Some(format!(
+                    "Warning: could not inherit source group: {error:#}"
+                ))
+            });
         }
     }
     ctx.progress("updating", 0.99, |p| {
@@ -1481,7 +1508,7 @@ mod tests {
     use crate::icons::{install_default_instance_icon, resolve_icon_path};
     use crate::instances::known_instance_ids;
     use crate::pack_files::install_staging_contents;
-    use crate::pack_prep::prepare_instance_configs;
+    use crate::pack_prep::{apply_persistent_minecraft, prepare_instance_configs};
     use std::collections::HashSet;
 
     fn temp_paths(name: &str) -> LauncherPaths {
@@ -2317,9 +2344,22 @@ mod tests {
                     match listener.accept() {
                         Ok((mut socket, _)) => {
                             let _ = socket.set_nonblocking(false);
-                            let mut buf = [0u8; 4096];
-                            let n = std::io::Read::read(&mut socket, &mut buf).unwrap_or(0);
-                            let req_str = String::from_utf8_lossy(&buf[..n]);
+                            let _ = socket.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+                            let _ = socket.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+                            let mut request = Vec::new();
+                            let mut buf = [0u8; 1024];
+                            while request.len() < 16_384 {
+                                match std::io::Read::read(&mut socket, &mut buf) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(n) => {
+                                        request.extend_from_slice(&buf[..n]);
+                                        if request.windows(4).any(|w| w == b"\r\n\r\n") {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            let req_str = String::from_utf8_lossy(&request);
                             let path = req_str
                                 .lines()
                                 .next()
@@ -2863,6 +2903,285 @@ mod tests {
         assert!(rollback.join("original.txt").exists());
         assert!(instance.join("in-progress.txt").exists());
         drop(_lease);
+        let _ = std::fs::remove_dir_all(paths.base());
+    }
+
+    #[tokio::test]
+    async fn nested_instance_update_backs_up_and_restores_worlds() {
+        let old_zip = build_pack_zip(&[
+            ("mmc-pack.json", b"{}"),
+            (".minecraft/config/a.cfg", b"old"),
+        ]);
+        let new_zip = build_pack_zip(&[
+            ("mmc-pack.json", b"{}"),
+            (".minecraft/config/a.cfg", b"new"),
+        ]);
+        let server = PackServer::start(HashMap::from([
+            ("/2.9.0.zip".to_string(), old_zip),
+            ("/2.9.2.zip".to_string(), new_zip),
+        ]));
+        let catalog = HashMap::from([
+            (
+                "2.9.0".to_string(),
+                test_catalog_entry(String::new(), server.url("/2.9.0.zip")),
+            ),
+            (
+                "2.9.2".to_string(),
+                test_catalog_entry(String::new(), server.url("/2.9.2.zip")),
+            ),
+        ]);
+
+        let paths = temp_paths("nested-worlds");
+        let instance = paths.instance_dir("gtnh").unwrap();
+        let nested = instance.join("GTNH-2.9.0");
+        tokio::fs::create_dir_all(nested.join(".minecraft/saves/myworld"))
+            .await
+            .unwrap();
+        tokio::fs::write(nested.join("mmc-pack.json"), "{}")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            nested.join(".minecraft/saves/myworld/level.dat"),
+            "precious-world",
+        )
+        .await
+        .unwrap();
+        let settings = InstanceSettings {
+            name: "GTNH".into(),
+            pack_version: "2.9.0".into(),
+            pack_java_type: "java17+".into(),
+            ..InstanceSettings::default()
+        };
+        save_instance_settings(&paths, "gtnh", &settings)
+            .await
+            .unwrap();
+
+        let outcome = update_instance_with_catalog(
+            &paths,
+            "gtnh",
+            "2.9.2",
+            Some("java17+"),
+            &[],
+            std::sync::Arc::new(|_| {}),
+            Some(&catalog),
+        )
+        .await
+        .unwrap();
+
+        let backup = outcome.backup.expect("nested worlds must be backed up");
+        assert_eq!(
+            tokio::fs::read_to_string(backup.join("saves/myworld/level.dat"))
+                .await
+                .unwrap(),
+            "precious-world"
+        );
+        assert_eq!(
+            tokio::fs::read_to_string(instance.join(".minecraft/saves/myworld/level.dat"))
+                .await
+                .unwrap(),
+            "precious-world"
+        );
+        let _ = std::fs::remove_dir_all(paths.base());
+    }
+
+    #[tokio::test]
+    async fn editor_saves_and_launch_overlays_enforce_version_markers_and_drop_retired_microblocks()
+    {
+        let old_zip = build_pack_zip(&[
+            ("mmc-pack.json", b"{}"),
+            (
+                ".minecraft/config/GTNewHorizons/dreamcraft.cfg",
+                b"general {\n    B:UserTweak=false\n    S:ModPackVersion=2.9.0\n}\n",
+            ),
+            (
+                ".minecraft/config/txloader/load/mainmenu/version.txt",
+                b"GTNH 2.9.0",
+            ),
+            (
+                ".minecraft/config/DreamCoreMod.properties",
+                b"displayedModpackVersion=2.9.0\notherProp=1\n",
+            ),
+            (
+                ".minecraft/config/microblocks.cfg",
+                b"\"oldmod:retired\":0\n\"minecraft:stone\":0\n",
+            ),
+            (".minecraft/config/tectech.cfg", b"old-tectech"),
+        ]);
+        let new_zip = build_pack_zip(&[
+            ("mmc-pack.json", b"{}"),
+            (
+                ".minecraft/config/GTNewHorizons/dreamcraft.cfg",
+                b"general {\n    B:UserTweak=false\n    S:ModPackVersion=2.9.2\n}\n",
+            ),
+            (
+                ".minecraft/config/txloader/load/mainmenu/version.txt",
+                b"GTNH 2.9.2",
+            ),
+            (
+                ".minecraft/config/DreamCoreMod.properties",
+                b"displayedModpackVersion=2.9.2\notherProp=1\n",
+            ),
+            (
+                ".minecraft/config/microblocks.cfg",
+                b"\"minecraft:stone\":0\n\"etfuturum:black_glazed_terracotta\"\n",
+            ),
+            (".minecraft/config/tectech.cfg", b"new-tectech"),
+        ]);
+        let server = PackServer::start(HashMap::from([
+            ("/2.9.0.zip".to_string(), old_zip),
+            ("/2.9.2.zip".to_string(), new_zip),
+        ]));
+        let catalog = HashMap::from([
+            (
+                "2.9.0".to_string(),
+                test_catalog_entry(String::new(), server.url("/2.9.0.zip")),
+            ),
+            (
+                "2.9.2".to_string(),
+                test_catalog_entry(String::new(), server.url("/2.9.2.zip")),
+            ),
+        ]);
+
+        let paths = temp_paths("markers-and-microblocks");
+        let instance = paths.instance_dir("gtnh").unwrap();
+        for dir in [
+            instance.join(".minecraft/config/GTNewHorizons"),
+            instance.join(".minecraft/config/txloader/load/mainmenu"),
+            instance.join("persistent-minecraft/config"),
+        ] {
+            tokio::fs::create_dir_all(dir).await.unwrap();
+        }
+        tokio::fs::write(instance.join("mmc-pack.json"), "{}")
+            .await
+            .unwrap();
+        tokio::fs::write(
+            instance.join(".minecraft/config/GTNewHorizons/dreamcraft.cfg"),
+            "general {\n    B:UserTweak=false\n    S:ModPackVersion=2.9.0\n}\n",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            instance.join(".minecraft/config/txloader/load/mainmenu/version.txt"),
+            "GTNH 2.9.0",
+        )
+        .await
+        .unwrap();
+        tokio::fs::write(
+            instance.join(".minecraft/config/DreamCoreMod.properties"),
+            "# runtime header\ndisplayedModpackVersion=2.9.0\notherProp=2\n",
+        )
+        .await
+        .unwrap();
+        // Persistent microblocks has retired old-pack entry + custom user entry.
+        let mb = "\"oldmod:retired\":0\n\"minecraft:stone\":0\n\"mymod:custom\":0\n";
+        tokio::fs::write(instance.join(".minecraft/config/microblocks.cfg"), mb)
+            .await
+            .unwrap();
+        tokio::fs::write(
+            instance.join("persistent-minecraft/config/microblocks.cfg"),
+            mb,
+        )
+        .await
+        .unwrap();
+        // Untouched tectech.cfg (a PRESERVE_CONFIGS entry) should update to 2.9.2.
+        tokio::fs::write(
+            instance.join(".minecraft/config/tectech.cfg"),
+            "old-tectech",
+        )
+        .await
+        .unwrap();
+        let settings = InstanceSettings {
+            name: "GTNH".into(),
+            pack_version: "2.9.0".into(),
+            pack_java_type: "java17+".into(),
+            ..InstanceSettings::default()
+        };
+        save_instance_settings(&paths, "gtnh", &settings)
+            .await
+            .unwrap();
+
+        update_instance_with_catalog(
+            &paths,
+            "gtnh",
+            "2.9.2",
+            Some("java17+"),
+            &[],
+            std::sync::Arc::new(|_| {}),
+            Some(&catalog),
+        )
+        .await
+        .unwrap();
+
+        // Untouched PRESERVE_CONFIGS entry updated to new pack default.
+        assert_eq!(
+            tokio::fs::read_to_string(instance.join(".minecraft/config/tectech.cfg"))
+                .await
+                .unwrap(),
+            "new-tectech"
+        );
+        // CoreMod display version updated while user's otherProp=2 survived.
+        let coremod =
+            tokio::fs::read_to_string(instance.join(".minecraft/config/DreamCoreMod.properties"))
+                .await
+                .unwrap();
+        assert!(coremod.contains("displayedModpackVersion=2.9.2"));
+        assert!(coremod.contains("otherProp=2"));
+
+        // Persistent microblocks dropped retired old-pack entry and kept custom entry.
+        let live_mb = tokio::fs::read_to_string(instance.join(".minecraft/config/microblocks.cfg"))
+            .await
+            .unwrap();
+        assert!(live_mb.contains("\"etfuturum:black_glazed_terracotta\""));
+        assert!(live_mb.contains("\"mymod:custom\":0"));
+        assert!(!live_mb.contains("\"oldmod:retired\":0"));
+
+        // Editor save cannot edit version.txt and cannot downgrade ModPackVersion.
+        assert!(crate::minecraft_files::write_file(
+            &paths,
+            "gtnh",
+            "config/txloader/load/mainmenu/version.txt",
+            "GTNH 2.9.0".into(),
+            true,
+            None,
+        )
+        .await
+        .is_err());
+        crate::minecraft_files::write_file(
+            &paths,
+            "gtnh",
+            "config/GTNewHorizons/dreamcraft.cfg",
+            "general {\n    B:UserTweak=true\n    S:ModPackVersion=2.9.0\n}\n".into(),
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            tokio::fs::read_to_string(
+                instance.join(".minecraft/config/GTNewHorizons/dreamcraft.cfg")
+            )
+            .await
+            .unwrap(),
+            "general {\n    B:UserTweak=true\n    S:ModPackVersion=2.9.2\n}\n"
+        );
+
+        // Even if live files were tampered externally, launch-time overlay replay
+        // heals them from the immutable pack markers snapshot.
+        tokio::fs::write(
+            instance.join(".minecraft/config/txloader/load/mainmenu/version.txt"),
+            "TAMPERED",
+        )
+        .await
+        .unwrap();
+        apply_persistent_minecraft(&instance).await.unwrap();
+        assert_eq!(
+            tokio::fs::read_to_string(
+                instance.join(".minecraft/config/txloader/load/mainmenu/version.txt")
+            )
+            .await
+            .unwrap(),
+            "GTNH 2.9.2"
+        );
         let _ = std::fs::remove_dir_all(paths.base());
     }
 }

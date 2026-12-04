@@ -2,10 +2,10 @@
 //! and persistent-overlay restores. Ports the corresponding helpers from
 //! `pack.ts` / `minecraft-files.ts` (full install/update flows arrive later).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::fs_utils::{copy_tree, exists};
+use crate::fs_utils::{copy_tree, exists, write_atomic};
 
 pub fn persistent_custom_mods_dir(instance: &Path) -> PathBuf {
     instance.join("persistent-minecraft").join("mods")
@@ -153,7 +153,90 @@ async fn visit_copy(from: &Path, to: &Path, overwrite: bool) -> Result<(), anyho
     Ok(())
 }
 
+/// Resolve the effective pack root inside an instance directory: `<instance>`
+/// when `mmc-pack.json` lives at the root, or the first sorted child directory
+/// containing `mmc-pack.json` for legacy nested layouts.
+pub(crate) fn resolve_pack_root_sync(instance: &Path) -> PathBuf {
+    if instance.join("mmc-pack.json").exists() {
+        return instance.to_path_buf();
+    }
+    let Ok(entries) = std::fs::read_dir(instance) else {
+        return instance.to_path_buf();
+    };
+    let mut candidates = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if std::fs::symlink_metadata(&path)
+            .map(|m| m.is_dir())
+            .unwrap_or(false)
+            && path.join("mmc-pack.json").exists()
+        {
+            candidates.push(path);
+        }
+    }
+    candidates.sort();
+    candidates
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| instance.to_path_buf())
+}
+
+pub(crate) async fn resolve_pack_root(instance: &Path) -> PathBuf {
+    let instance = instance.to_path_buf();
+    tokio::task::spawn_blocking(move || resolve_pack_root_sync(&instance))
+        .await
+        .unwrap_or_default()
+}
+
+/// Inspect installed pack metadata (`mmc-pack.json`, `patches/`, and
+/// `.minecraft/mods/`) to distinguish Java 8 vs Java 17+ packs. Checks
+/// `patches/` and `mods/` even when `mmc-pack.json` is absent or empty, and
+/// returns `None` when evidence is inconclusive.
+pub(crate) async fn infer_instance_java_type(instance: &Path) -> Option<&'static str> {
+    let root = resolve_pack_root(instance).await;
+    let mut has_manifest_components = false;
+    if let Ok(raw) = tokio::fs::read(root.join("mmc-pack.json")).await {
+        if let Ok(doc) = serde_json::from_slice::<serde_json::Value>(&raw) {
+            if let Some(components) = doc.get("components").and_then(|v| v.as_array()) {
+                if !components.is_empty() {
+                    has_manifest_components = true;
+                    for component in components {
+                        for key in ["uid", "cachedName"] {
+                            if let Some(value) = component.get(key).and_then(|v| v.as_str()) {
+                                let lower = value.to_ascii_lowercase();
+                                if lower.contains("lwjgl3") || lower.contains("lwjgl3ify") {
+                                    return Some("java17+");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let patches = root.join("patches");
+    if let Ok(mut entries) = tokio::fs::read_dir(&patches).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.contains("lwjgl3") {
+                return Some("java17+");
+            }
+        }
+    }
+    let mods = minecraft_game_dir(&root).join("mods");
+    if let Ok(mut entries) = tokio::fs::read_dir(&mods).await {
+        while let Ok(Some(entry)) = entries.next_entry().await {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name.contains("lwjgl3ify") {
+                return Some("java17+");
+            }
+        }
+    }
+    has_manifest_components.then_some("java8")
+}
+
 /// Mirrors `prepareInstanceConfigs` (config seed + gadomancy tweak).
+/// Preserves arbitrary non-UTF-8 bytes when rewriting `gadomancy.cfg`.
 pub async fn prepare_instance_configs(
     instance: &Path,
     overwrite: bool,
@@ -162,12 +245,17 @@ pub async fn prepare_instance_configs(
     for rel in ["config/gadomancy.cfg", ".minecraft/config/gadomancy.cfg"] {
         let target = instance.join(rel);
         if exists(&target).await {
-            let content = tokio::fs::read_to_string(&target).await?;
-            tokio::fs::write(
-                &target,
-                content.replace("B:ancientStoneRecipes=false", "B:ancientStoneRecipes=true"),
-            )
-            .await?;
+            let content = tokio::fs::read(&target).await?;
+            let updated = crate::migration::replace_bytes(
+                &content,
+                b"B:ancientStoneRecipes=false",
+                b"B:ancientStoneRecipes=true",
+            );
+            if updated != content {
+                let target_clone = target.clone();
+                tokio::task::spawn_blocking(move || write_atomic(&target_clone, &updated))
+                    .await??;
+            }
         }
     }
     Ok(())
@@ -211,28 +299,45 @@ pub async fn apply_persistent_custom_mods_excluding(
     Ok(restored)
 }
 
-fn strip_config_prefix(rel: &str, case_insensitive: bool) -> Option<&str> {
-    if case_insensitive {
-        let prefix = rel.get(..7)?;
-        prefix.eq_ignore_ascii_case("config/").then(|| &rel[7..])
+fn strip_config_prefix_in_tree<'a>(
+    target_root: &Path,
+    rel: &'a str,
+    cache: &mut HashMap<PathBuf, bool>,
+) -> Option<&'a str> {
+    if let Some(rest) = rel.strip_prefix("config/") {
+        return Some(rest);
+    }
+    let prefix = rel.get(..7)?;
+    if prefix.eq_ignore_ascii_case("config/") {
+        let root_insensitive = *cache
+            .entry(target_root.to_path_buf())
+            .or_insert_with(|| crate::migration::is_dir_case_insensitive(target_root));
+        if root_insensitive {
+            return Some(&rel[7..]);
+        }
+    }
+    None
+}
+
+fn resolve_overlay_target(target_root: &Path, canonical_config: &str, fallback: &Path) -> PathBuf {
+    let canonical = target_root.join("config").join(canonical_config);
+    if canonical.is_file() {
+        canonical
     } else {
-        rel.strip_prefix("config/")
+        fallback.to_path_buf()
     }
 }
 
-fn resolve_overlay_target(
-    target_root: &Path,
-    canonical_config: &str,
-    fallback: &Path,
-    case_insensitive: bool,
-) -> PathBuf {
-    if case_insensitive {
-        let canonical = target_root.join("config").join(canonical_config);
-        if canonical.is_file() {
-            return canonical;
+fn write_if_changed_atomic(target: &Path, bytes: &[u8]) -> Result<(), anyhow::Error> {
+    if let Ok(meta) = std::fs::symlink_metadata(target) {
+        if meta.file_type().is_symlink() {
+            anyhow::bail!("refusing to overwrite symlink {}", target.display());
         }
     }
-    fallback.to_path_buf()
+    if target.is_file() && std::fs::read(target)? == bytes {
+        return Ok(());
+    }
+    write_atomic(target, bytes)
 }
 
 /// Remove any persistent override for the pack-owned main menu version label so
@@ -240,38 +345,42 @@ fn resolve_overlay_target(
 pub(crate) async fn prune_persistent_pack_version_label(
     instance: &Path,
 ) -> Result<(), anyhow::Error> {
-    let overlay = persistent_minecraft_dir(instance);
-    if !exists(&overlay).await {
-        return Ok(());
-    }
-    let case_insensitive = crate::migration::is_dir_case_insensitive(&minecraft_game_dir(instance));
-    let mut stack = vec![overlay.clone()];
-    while let Some(dir) = stack.pop() {
-        let mut entries = tokio::fs::read_dir(&dir).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            let child = entry.path();
-            let rel = child
+    let instance = instance.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let overlay = persistent_minecraft_dir(&instance);
+        if !overlay.is_dir() {
+            return Ok(());
+        }
+        let target_root = minecraft_game_dir(&instance);
+        let config_root = target_root.join("config");
+        let mut case_cache: HashMap<PathBuf, bool> = HashMap::new();
+        for entry in walkdir::WalkDir::new(&overlay).follow_links(false) {
+            let entry = entry?;
+            if entry.file_type().is_symlink() || !entry.file_type().is_file() {
+                continue;
+            }
+            let rel = entry
+                .path()
                 .strip_prefix(&overlay)
                 .map(|p| p.to_string_lossy().replace('\\', "/"))
                 .unwrap_or_default();
-            let meta = tokio::fs::symlink_metadata(&child).await?;
-            if meta.is_dir() {
-                if rel == "mods" || is_overlay_excluded(&format!("{rel}/")) {
-                    continue;
-                }
-                stack.push(child);
-            } else if strip_config_prefix(&rel, case_insensitive).is_some_and(|cfg| {
-                crate::migration::matches_config_path(
+            if rel == "mods" || is_overlay_excluded(&rel) {
+                continue;
+            }
+            if strip_config_prefix_in_tree(&target_root, &rel, &mut case_cache).is_some_and(|cfg| {
+                crate::migration::matches_config_path_in_tree(
+                    &config_root,
                     cfg,
                     crate::migration::PACK_VERSION_LABEL,
-                    case_insensitive,
+                    &mut case_cache,
                 )
             }) {
-                let _ = tokio::fs::remove_file(&child).await;
+                let _ = std::fs::remove_file(entry.path());
             }
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .await?
 }
 
 /// Copy the persistent-minecraft overlay into `.minecraft`, skipping `mods`
@@ -279,94 +388,207 @@ pub(crate) async fn prune_persistent_pack_version_label(
 /// registries are merged rather than clobbered so editor saves cannot undo
 /// pack updates across restarts. Mirrors `applyPersistentMinecraft`.
 pub async fn apply_persistent_minecraft(instance: &Path) -> Result<(), anyhow::Error> {
-    let overlay = persistent_minecraft_dir(instance);
-    if !exists(&overlay).await {
-        return Ok(());
-    }
-    let target_root = minecraft_game_dir(instance);
-    let case_insensitive = crate::migration::is_dir_case_insensitive(&target_root);
-    let mut stack = vec![overlay.clone()];
-    while let Some(dir) = stack.pop() {
-        let mut entries = tokio::fs::read_dir(&dir).await?;
-        while let Some(entry) = entries.next_entry().await? {
-            let child = entry.path();
-            let rel = child
-                .strip_prefix(&overlay)
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-                .unwrap_or_default();
-            let meta = tokio::fs::symlink_metadata(&child).await?;
-            if meta.is_dir() {
-                if rel == "mods" || is_overlay_excluded(&format!("{rel}/")) {
-                    continue;
+    apply_persistent_minecraft_with_baseline(instance, None).await
+}
+
+/// Same as [`apply_persistent_minecraft`], but accepts the previous pack's
+/// prepared baseline during updates so retired microblock entries in
+/// `persistent-minecraft/config/microblocks.cfg` are dropped rather than
+/// resurrected.
+pub(crate) async fn apply_persistent_minecraft_with_baseline(
+    instance: &Path,
+    previous_baseline: Option<&Path>,
+) -> Result<(), anyhow::Error> {
+    let instance = instance.to_path_buf();
+    let previous_baseline = previous_baseline.map(Path::to_path_buf);
+    tokio::task::spawn_blocking(move || {
+        let target_root = minecraft_game_dir(&instance);
+        let config_root = target_root.join("config");
+        let markers = crate::migration::load_pack_version_markers_sync(&instance);
+
+        // Heal live pack-owned version markers from the immutable snapshot even
+        // when no persistent overlay exists (e.g. if live files were edited
+        // outside or before save-time enforcement).
+        if let Some(markers) = &markers {
+            if let Some(label_bytes) = &markers.version_label {
+                let label_path = config_root.join(crate::migration::PACK_VERSION_LABEL);
+                if label_path.is_file() {
+                    write_if_changed_atomic(&label_path, label_bytes)?;
                 }
-                stack.push(child);
-            } else if !is_overlay_excluded(&rel) {
-                let fallback_target = target_root.join(&rel);
-                if let Some(config_rel) = strip_config_prefix(&rel, case_insensitive) {
-                    if crate::migration::matches_config_path(
-                        config_rel,
-                        crate::migration::PACK_VERSION_LABEL,
-                        case_insensitive,
-                    ) {
-                        // The pack owns `version.txt`; never restore a stale
-                        // persistent label over or into the game tree.
-                        continue;
-                    }
-                    if crate::migration::matches_config_path(
-                        config_rel,
-                        crate::migration::PACK_VERSION_CONFIG,
-                        case_insensitive,
-                    ) {
-                        let target = resolve_overlay_target(
-                            &target_root,
-                            crate::migration::PACK_VERSION_CONFIG,
-                            &fallback_target,
-                            case_insensitive,
-                        );
-                        if !exists(&target).await {
-                            continue;
-                        }
-                        let user = tokio::fs::read(&child).await?;
-                        let pack = tokio::fs::read(&target).await?;
-                        let merged = crate::migration::merge_pack_version_config(&user, &pack);
-                        tokio::fs::write(&target, &merged).await?;
-                        if merged != user {
-                            let _ = tokio::fs::write(&child, &merged).await;
-                        }
-                        continue;
-                    }
-                    if crate::migration::matches_config_path(
-                        config_rel,
-                        crate::migration::MICROBLOCKS_CONFIG,
-                        case_insensitive,
-                    ) {
-                        let target = resolve_overlay_target(
-                            &target_root,
-                            crate::migration::MICROBLOCKS_CONFIG,
-                            &fallback_target,
-                            case_insensitive,
-                        );
-                        if exists(&target).await {
-                            let user = tokio::fs::read(&child).await?;
-                            let pack = tokio::fs::read(&target).await?;
-                            let merged =
-                                crate::migration::merge_microblocks_config(&user, &pack, None);
-                            tokio::fs::write(&target, &merged).await?;
-                            if merged != user {
-                                let _ = tokio::fs::write(&child, &merged).await;
-                            }
-                            continue;
-                        }
-                    }
+            }
+            if let Some(ref_dreamcraft) = &markers.dreamcraft_version_ref {
+                let cfg_path = config_root.join(crate::migration::PACK_VERSION_CONFIG);
+                if cfg_path.is_file() {
+                    let live = std::fs::read(&cfg_path)?;
+                    let healed = crate::migration::merge_pack_version_config(&live, ref_dreamcraft);
+                    write_if_changed_atomic(&cfg_path, &healed)?;
                 }
-                if let Some(parent) = fallback_target.parent() {
-                    tokio::fs::create_dir_all(parent).await?;
+            }
+            if let Some(ref_coremod) = &markers.coremod_version_ref {
+                let props_path = config_root.join(crate::migration::COREMOD_VERSION_PROPERTIES);
+                if props_path.is_file() {
+                    let live = std::fs::read(&props_path)?;
+                    let healed =
+                        crate::migration::merge_coremod_version_properties(&live, ref_coremod);
+                    write_if_changed_atomic(&props_path, &healed)?;
                 }
-                tokio::fs::copy(&child, &fallback_target).await?;
             }
         }
-    }
-    Ok(())
+
+        let overlay = persistent_minecraft_dir(&instance);
+        if !overlay.is_dir() {
+            return Ok(());
+        }
+
+        let mut case_cache: HashMap<PathBuf, bool> = HashMap::new();
+        let baseline_microblocks = match previous_baseline.as_deref() {
+            Some(base) => crate::migration::read_baseline_file(
+                base,
+                "config",
+                Path::new(crate::migration::MICROBLOCKS_CONFIG),
+                &mut case_cache,
+            )?,
+            None => None,
+        };
+
+        let mut files: Vec<(String, PathBuf)> = Vec::new();
+        let mut stack = vec![overlay.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir)? {
+                let entry = entry?;
+                let child = entry.path();
+                let meta = std::fs::symlink_metadata(&child)?;
+                if meta.file_type().is_symlink() {
+                    continue;
+                }
+                let rel = child
+                    .strip_prefix(&overlay)
+                    .map(|p| p.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_default();
+                if meta.is_dir() {
+                    if rel == "mods" || is_overlay_excluded(&format!("{rel}/")) {
+                        continue;
+                    }
+                    stack.push(child);
+                } else if meta.is_file() && !is_overlay_excluded(&rel) {
+                    files.push((rel, child));
+                }
+            }
+        }
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+
+        for (rel, child) in files {
+            let fallback_target = target_root.join(&rel);
+            if let Some(config_rel) = strip_config_prefix_in_tree(&target_root, &rel, &mut case_cache)
+            {
+                if crate::migration::matches_config_path_in_tree(
+                    &config_root,
+                    config_rel,
+                    crate::migration::PACK_VERSION_LABEL,
+                    &mut case_cache,
+                ) {
+                    continue;
+                }
+                if crate::migration::matches_config_path_in_tree(
+                    &config_root,
+                    config_rel,
+                    crate::migration::PACK_VERSION_CONFIG,
+                    &mut case_cache,
+                ) {
+                    let target = resolve_overlay_target(
+                        &target_root,
+                        crate::migration::PACK_VERSION_CONFIG,
+                        &fallback_target,
+                    );
+                    if !target.is_file() {
+                        continue;
+                    }
+                    let user = std::fs::read(&child)?;
+                    let pack_ref = markers
+                        .as_ref()
+                        .and_then(|m| m.dreamcraft_version_ref.as_deref());
+                    let live_pack;
+                    let pack_bytes = match pack_ref {
+                        Some(r) => r,
+                        None => {
+                            live_pack = std::fs::read(&target)?;
+                            &live_pack
+                        }
+                    };
+                    let merged = crate::migration::merge_pack_version_config(&user, pack_bytes);
+                    write_if_changed_atomic(&target, &merged)?;
+                    if merged != user {
+                        let _ = write_if_changed_atomic(&child, &merged);
+                    }
+                    continue;
+                }
+                if crate::migration::matches_config_path_in_tree(
+                    &config_root,
+                    config_rel,
+                    crate::migration::COREMOD_VERSION_PROPERTIES,
+                    &mut case_cache,
+                ) {
+                    let target = resolve_overlay_target(
+                        &target_root,
+                        crate::migration::COREMOD_VERSION_PROPERTIES,
+                        &fallback_target,
+                    );
+                    if !target.is_file() {
+                        continue;
+                    }
+                    let user = std::fs::read(&child)?;
+                    let pack_ref = markers
+                        .as_ref()
+                        .and_then(|m| m.coremod_version_ref.as_deref());
+                    let live_pack;
+                    let pack_bytes = match pack_ref {
+                        Some(r) => r,
+                        None => {
+                            live_pack = std::fs::read(&target)?;
+                            &live_pack
+                        }
+                    };
+                    let merged =
+                        crate::migration::merge_coremod_version_properties(&user, pack_bytes);
+                    write_if_changed_atomic(&target, &merged)?;
+                    if merged != user {
+                        let _ = write_if_changed_atomic(&child, &merged);
+                    }
+                    continue;
+                }
+                if crate::migration::matches_config_path_in_tree(
+                    &config_root,
+                    config_rel,
+                    crate::migration::MICROBLOCKS_CONFIG,
+                    &mut case_cache,
+                ) {
+                    let target = resolve_overlay_target(
+                        &target_root,
+                        crate::migration::MICROBLOCKS_CONFIG,
+                        &fallback_target,
+                    );
+                    if target.is_file() {
+                        let user = std::fs::read(&child)?;
+                        let pack = std::fs::read(&target)?;
+                        let merged = crate::migration::merge_microblocks_config(
+                            &user,
+                            &pack,
+                            baseline_microblocks.as_deref(),
+                        );
+                        write_if_changed_atomic(&target, &merged)?;
+                        if merged != user {
+                            let _ = write_if_changed_atomic(&child, &merged);
+                        }
+                        continue;
+                    }
+                }
+            }
+            let bytes = std::fs::read(&child)?;
+            write_if_changed_atomic(&fallback_target, &bytes)?;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 #[cfg(test)]

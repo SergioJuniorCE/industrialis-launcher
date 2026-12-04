@@ -110,6 +110,20 @@ pub async fn load_instances_with_issues(
         if settings.pack_version.is_empty() && !settings.imported {
             settings.pack_version = id.clone();
         }
+        if let (Ok(dir), Ok(settings_path)) = (paths.instance_dir(&id), paths.settings_path(&id)) {
+            let explicit_valid = crate::fs_utils::read_json_value(&settings_path)
+                .await
+                .and_then(|v| {
+                    v.get("pack_java_type")
+                        .and_then(|j| j.as_str())
+                        .and_then(crate::pack_cache::canonical_pack_java_type)
+                });
+            if explicit_valid.is_none() {
+                if let Some(detected) = crate::pack_prep::infer_instance_java_type(&dir).await {
+                    settings.pack_java_type = detected.to_string();
+                }
+            }
+        }
         let group = match get_instance_group(paths, &id, &known).await {
             Ok(group) => group,
             Err(e) => {

@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 
 use crate::fs_utils::{copy_tree, exists, read_json_value, remove_if_exists, write_json};
@@ -14,9 +14,14 @@ use crate::paths::{sanitize_name, LauncherPaths};
 
 const TTL_SECONDS: i64 = 30 * 24 * 60 * 60;
 
-fn cache_lock() -> &'static RwLock<()> {
-    static LOCK: OnceLock<RwLock<()>> = OnceLock::new();
-    LOCK.get_or_init(|| RwLock::new(()))
+fn cache_lock() -> &'static Arc<RwLock<()>> {
+    static LOCK: OnceLock<Arc<RwLock<()>>> = OnceLock::new();
+    LOCK.get_or_init(|| Arc::new(RwLock::new(())))
+}
+
+fn is_cache_timestamp_valid(cached_at_secs: i64, now: i64) -> bool {
+    now.checked_sub(cached_at_secs)
+        .is_some_and(|age| (0..=TTL_SECONDS).contains(&age))
 }
 
 /// Normalize known GTNH Java variant strings so cache keys, archive selection,
@@ -66,8 +71,16 @@ async fn entry_valid(entry: &Path, url: &str) -> bool {
         return false;
     };
     meta.download_url == url
-        && now_secs() - meta.cached_at_secs <= TTL_SECONDS
+        && is_cache_timestamp_valid(meta.cached_at_secs, now_secs())
         && exists(&entry.join("pack")).await
+}
+
+/// Remove orphaned `.tmp` staging directories left behind by a crashed cache
+/// publication. Safe to call during profile startup recovery before any pack
+/// downloads start.
+pub async fn cleanup_stale_tmp(paths: &LauncherPaths) -> Result<(), anyhow::Error> {
+    let _guard = cache_lock().write().await;
+    remove_if_exists(&cache_root(paths).join(".tmp")).await
 }
 
 async fn evict_expired_pack_cache_unlocked(paths: &LauncherPaths) -> Result<(), anyhow::Error> {
@@ -75,6 +88,7 @@ async fn evict_expired_pack_cache_unlocked(paths: &LauncherPaths) -> Result<(), 
     if !exists(&root).await {
         return Ok(());
     }
+    let now = now_secs();
     let mut entries = tokio::fs::read_dir(&root).await?;
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -93,7 +107,7 @@ async fn evict_expired_pack_cache_unlocked(paths: &LauncherPaths) -> Result<(), 
         let target = entry.path();
         let expired = match read_json_value(&target.join("meta.json")).await {
             Some(v) => serde_json::from_value::<CacheMeta>(v)
-                .map(|m| now_secs() - m.cached_at_secs > TTL_SECONDS)
+                .map(|m| !is_cache_timestamp_valid(m.cached_at_secs, now))
                 .unwrap_or(true),
             None => true,
         };
@@ -161,13 +175,45 @@ pub async fn lookup_and_copy_cached_pack(
             }
         }
     }
-    let _guard = cache_lock().read().await;
+    let guard = Arc::clone(cache_lock()).read_owned().await;
     let entry = entry_dir(paths, &pack_cache_key(version, java_type));
     if !entry_valid(&entry, url).await {
         return Ok(false);
     }
-    copy_cached_pack_to_staging(&entry.join("pack"), staging).await?;
+    let source = entry.join("pack");
+    let staging = staging.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        if staging.exists() {
+            std::fs::remove_dir_all(&staging)?;
+        }
+        copy_tree_sync(&source, &staging)
+    })
+    .await??;
     Ok(true)
+}
+
+fn copy_tree_sync(source: &Path, destination: &Path) -> Result<(), anyhow::Error> {
+    let mut stack = vec![(source.to_path_buf(), destination.to_path_buf())];
+    while let Some((from, to)) = stack.pop() {
+        let meta = std::fs::symlink_metadata(&from)?;
+        if meta.is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            std::fs::create_dir_all(&to)?;
+            for entry in std::fs::read_dir(&from)? {
+                let entry = entry?;
+                stack.push((entry.path(), to.join(entry.file_name())));
+            }
+        } else if meta.is_file() {
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
+            std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 async fn find_cached_pack_unlocked(
@@ -180,7 +226,7 @@ async fn find_cached_pack_unlocked(
     let meta: CacheMeta = serde_json::from_value(meta_value).ok()?;
     (meta.pack_version == version
         && meta.java_type == java_type
-        && now_secs() - meta.cached_at_secs <= TTL_SECONDS
+        && is_cache_timestamp_valid(meta.cached_at_secs, now_secs())
         && exists(&entry.join("pack")).await)
         .then(|| entry.join("pack"))
 }
@@ -198,26 +244,32 @@ pub async fn find_cached_pack(
 }
 
 /// Copy only the config and script trees from a cached pack into an
-/// operation-owned directory while holding the shared cache lock.
+/// operation-owned directory while holding the shared cache lock for the
+/// lifetime of the blocking copy worker.
 pub async fn snapshot_cached_pack_configs(
     paths: &LauncherPaths,
     version: &str,
     java_type: &str,
     destination: &Path,
 ) -> Result<bool, anyhow::Error> {
-    let _guard = cache_lock().read().await;
+    let guard = Arc::clone(cache_lock()).read_owned().await;
     let Some(pack) = find_cached_pack_unlocked(paths, version, java_type).await else {
         return Ok(false);
     };
-    copy_pack_config_trees(&pack, destination).await?;
+    let destination = destination.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        let _guard = guard;
+        copy_pack_config_trees_sync(&pack, &destination)
+    })
+    .await??;
     Ok(true)
 }
 
-/// Copy config and script trees from `pack` (both root and `.minecraft/`
-/// layouts) into `destination`.
-pub async fn copy_pack_config_trees(pack: &Path, destination: &Path) -> Result<(), anyhow::Error> {
-    remove_if_exists(destination).await?;
-    tokio::fs::create_dir_all(destination).await?;
+fn copy_pack_config_trees_sync(pack: &Path, destination: &Path) -> Result<(), anyhow::Error> {
+    if destination.exists() {
+        std::fs::remove_dir_all(destination)?;
+    }
+    std::fs::create_dir_all(destination)?;
     for rel in [
         "config",
         "scripts",
@@ -225,15 +277,23 @@ pub async fn copy_pack_config_trees(pack: &Path, destination: &Path) -> Result<(
         ".minecraft/scripts",
     ] {
         let src = pack.join(rel);
-        if exists(&src).await {
+        if src.exists() {
             let dst = destination.join(rel);
             if let Some(parent) = dst.parent() {
-                tokio::fs::create_dir_all(parent).await?;
+                std::fs::create_dir_all(parent)?;
             }
-            copy_tree(&src, &dst).await?;
+            copy_tree_sync(&src, &dst)?;
         }
     }
     Ok(())
+}
+
+/// Copy config and script trees from `pack` (both root and `.minecraft/`
+/// layouts) into `destination`.
+pub async fn copy_pack_config_trees(pack: &Path, destination: &Path) -> Result<(), anyhow::Error> {
+    let pack = pack.to_path_buf();
+    let destination = destination.to_path_buf();
+    tokio::task::spawn_blocking(move || copy_pack_config_trees_sync(&pack, &destination)).await?
 }
 
 pub async fn store_pack_cache(
@@ -445,18 +505,23 @@ mod tests {
             stagings.push((*ver, *java, dir));
         }
 
+        let barrier = Arc::new(tokio::sync::Barrier::new(variants.len() + 1));
         let mut tasks = Vec::new();
         for (index, (ver, java, url, _)) in variants.iter().enumerate() {
             let p = paths.clone();
             let src = stagings[index].2.clone();
             let (ver, java, url) = (ver.to_string(), java.to_string(), url.to_string());
+            let gate = barrier.clone();
             tasks.push(tokio::spawn(async move {
+                gate.wait().await;
                 store_pack_cache(&p, &ver, &java, &url, &src).await
             }));
         }
         // Run eviction concurrently with publication.
         let p_evict = paths.clone();
+        let gate = barrier.clone();
         tasks.push(tokio::spawn(async move {
+            gate.wait().await;
             evict_expired_pack_cache(&p_evict).await
         }));
 
@@ -483,5 +548,16 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(paths.base());
+    }
+
+    #[test]
+    fn rejects_future_and_overflowing_cache_timestamps() {
+        let now = 1_700_000_000_i64;
+        assert!(is_cache_timestamp_valid(now, now));
+        assert!(is_cache_timestamp_valid(now - TTL_SECONDS, now));
+        assert!(!is_cache_timestamp_valid(now - TTL_SECONDS - 1, now));
+        assert!(!is_cache_timestamp_valid(now + 1, now));
+        assert!(!is_cache_timestamp_valid(i64::MIN, now));
+        assert!(!is_cache_timestamp_valid(i64::MAX, now));
     }
 }
