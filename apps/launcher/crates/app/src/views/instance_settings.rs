@@ -100,7 +100,7 @@ use serde_json::{json, Map, Value};
 
 use super::{LauncherRoot, Tab};
 use crate::input::{FieldState, NativeField, NativeFieldEvent};
-use crate::ui::{btn, segment, segmented_control, ButtonVariant};
+use crate::ui::{btn, folder_tab, folder_tab_filler, ButtonVariant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum DetailTab {
@@ -573,8 +573,8 @@ impl LauncherRoot {
             .flex()
             .flex_col()
             .gap_3()
-            .pt_3()
-            .border_t_1()
+            .pb_3()
+            .border_b_1()
             .border_color(self.theme.border())
             .child(heading)
             .when(!collapsed, |section| section.child(body.pl(px(26.0))))
@@ -913,7 +913,7 @@ impl LauncherRoot {
                     ),
             )
             .child(
-                div().flex().child(segmented_control(&t).children(
+                div().flex().children(
                     [
                         (SettingsTab::General, "General"),
                         (SettingsTab::Java, "Java"),
@@ -923,14 +923,14 @@ impl LauncherRoot {
                     .into_iter()
                     .map(|(value, label)| {
                         let id = id.to_string();
-                        segment(&t, label, value == tab).on_click(cx.listener(
+                        folder_tab(&t, label, value == tab).on_click(cx.listener(
                             move |v, _: &gpui::ClickEvent, _: &mut Window, cx| {
                                 v.instance_ui.editors.get_mut(&id).unwrap().tab = value;
                                 cx.notify();
                             },
                         ))
                     }),
-                )),
+                ).child(folder_tab_filler(&t)),
             );
         match tab {
             SettingsTab::General => {
