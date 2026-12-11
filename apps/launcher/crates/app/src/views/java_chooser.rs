@@ -2,7 +2,7 @@
 use super::LauncherRoot;
 use crate::{
     input::{FieldState, NativeField, NativeFieldEvent},
-    ui::{btn, card, list_item, ButtonVariant},
+    ui::{btn, select_row, ButtonVariant},
 };
 use gpui::{div, prelude::*, px, Context, Div};
 use industrialis_backend::java::JavaInfo;
@@ -91,17 +91,11 @@ impl LauncherRoot {
                 .unwrap_or_default(),
         );
         let t = self.theme.clone();
-        let mut panel = card(&t)
-            .p_3()
+        let mut panel = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Installed runtimes"),
-            )
+            .child(div().text_xs().child("Installed runtimes"))
             .child(field)
             .child(
                 div()
@@ -178,7 +172,9 @@ impl LauncherRoot {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap_1();
+            .rounded(t.radius())
+            .border_1()
+            .border_color(t.border());
         if items.is_empty() {
             rows = rows.child(
                 div()
@@ -193,13 +189,11 @@ impl LauncherRoot {
             let target = target.clone();
             let selector = format!("java-runtime:{path}");
             rows = rows.child(
-                list_item(&t, "", false)
+                select_row(&t, false)
                     .aria_label(format!("Select Java {} at {}", java.version, path))
                     .id(format!("java-choice:{path}"))
                     .debug_selector(move || selector.clone().into())
                     .h_auto()
-                    .flex_shrink_0()
-                    .w_full()
                     .justify_start()
                     .flex_col()
                     .items_start()

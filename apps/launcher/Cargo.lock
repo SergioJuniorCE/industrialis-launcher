@@ -3198,6 +3198,7 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "syntect",
+ "sysinfo 0.39.6",
  "tokio",
  "windows 0.62.2",
  "zip",

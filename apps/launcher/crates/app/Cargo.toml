@@ -35,6 +35,7 @@ path = "src/main.rs"
 [dependencies]
 industrialis-core.workspace = true
 industrialis-backend.workspace = true
+sysinfo.workspace = true
 anyhow.workspace = true
 log = "0.4"
 base64.workspace = true
