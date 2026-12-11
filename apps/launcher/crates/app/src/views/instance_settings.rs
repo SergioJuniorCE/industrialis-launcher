@@ -98,7 +98,7 @@ use gpui::{div, prelude::*, px, Context, Div, PathPromptOptions, Window};
 use industrialis_core::instance_settings::InstanceSettings;
 use serde_json::{json, Map, Value};
 
-use super::{LauncherRoot, Tab};
+use super::LauncherRoot;
 use crate::input::{FieldState, NativeField, NativeFieldEvent};
 use crate::ui::{btn, folder_tab, folder_tab_filler, ButtonVariant};
 
@@ -887,31 +887,6 @@ impl LauncherRoot {
             .flex()
             .flex_col()
             .gap_3()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.0))
-                            .text_color(t.muted_foreground())
-                            .child("Settings below override launcher defaults only when a section's override box is checked."),
-                    )
-                    .child(
-                        btn(&t, "Launcher settings", ButtonVariant::Outline)
-                            .flex_shrink_0()
-                            .h(px(30.0))
-                            .text_size(px(12.0))
-                            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _: &mut Window, cx| {
-                                v.tab = Tab::Settings;
-                                cx.notify();
-                            })),
-                    ),
-            )
             .child(
                 div().flex().children(
                     [
