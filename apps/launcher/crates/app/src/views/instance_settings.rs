@@ -59,6 +59,36 @@ mod acceptance_tests {
         assert_eq!(saved.extra_fields["acceptanceExtension"], true);
         fixture.cleanup();
     }
+
+    #[gpui::test]
+    async fn memory_slider_steps_write_whole_gigabytes_and_typed_values_move_it(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["pack"]);
+        let (window, root) = fixture.open(cx, |v| {
+            v.selected_id = Some("pack".into());
+            v.instance_ui.detail_tab = DetailTab::Settings;
+            v.preferences_ui.installations = Some(Vec::new());
+        });
+        root.update(cx, |v, _| {
+            v.ensure_editor("pack");
+            v.instance_ui.editors.get_mut("pack").unwrap().tab = SettingsTab::Java;
+        });
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx)).unwrap();
+        let slider = root.update(cx, |v, _| v.instance_ui.editors["pack"].sliders["max_ram_mb"].clone());
+        slider.update(cx, |_, cx| cx.emit(gpui_base::slider::SliderEvent::Change(8.0.into())));
+        root.update(cx, |v, _| {
+            let editor = v.instance_ui.editors.get_mut("pack").unwrap();
+            assert_eq!(editor.settings.max_ram_mb, 8192);
+            assert_eq!(editor.field("max_ram_mb").text, "8192");
+            *editor.field("max_ram_mb") = FieldState::new("6500");
+        });
+        root.update(cx, |v, cx| v.field_changed("pack", "max_ram_mb", cx));
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx)).unwrap();
+        root.update(cx, |v, cx| {
+            let value = v.instance_ui.editors["pack"].sliders["max_ram_mb"].read(cx).value().end();
+            assert_eq!(value, 6500.0 / 1024.0);
+        });
+        fixture.cleanup();
+    }
 }
 
 use std::collections::{HashMap, HashSet};
@@ -68,9 +98,9 @@ use gpui::{div, prelude::*, px, Context, Div, PathPromptOptions, Window};
 use industrialis_core::instance_settings::InstanceSettings;
 use serde_json::{json, Map, Value};
 
-use super::{LauncherRoot, Tab};
+use super::LauncherRoot;
 use crate::input::{FieldState, NativeField, NativeFieldEvent};
-use crate::ui::{btn, segment, segmented_control, ButtonVariant};
+use crate::ui::{btn, folder_tab, folder_tab_filler, ButtonVariant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum DetailTab {
@@ -109,6 +139,7 @@ struct Editor {
     error: Option<String>,
     java_busy: bool,
     java_result: Option<String>,
+    sliders: HashMap<String, gpui::Entity<gpui_base::slider::SliderState>>,
 }
 
 impl Editor {
@@ -134,6 +165,7 @@ impl Editor {
             error: None,
             java_busy: false,
             java_result: None,
+            sliders: HashMap::new(),
         }
     }
 
@@ -166,6 +198,21 @@ impl Editor {
 pub(super) struct InstanceUi {
     pub detail_tab: DetailTab,
     editors: HashMap<String, Editor>,
+    /// Section titles the user folded; shared by every instance for this session.
+    collapsed: HashSet<String>,
+}
+
+/// Total physical memory, rounded to whole GB, as the memory sliders' upper bound.
+fn system_memory_gb() -> u32 {
+    static GB: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *GB.get_or_init(|| {
+        let mut system = sysinfo::System::new();
+        system.refresh_memory();
+        match (system.total_memory() as f64 / 1024f64.powi(3)).round() as u32 {
+            0 => 16,
+            gb => gb,
+        }
+    })
 }
 
 impl InstanceUi {
@@ -489,27 +536,162 @@ impl LauncherRoot {
         cx: &mut Context<Self>,
     ) -> Div {
         let enabled = !self.instance_is_busy(id);
-        let mut heading = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(14.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(title.to_string()),
-            );
+        let collapsed = self.instance_ui.collapsed.contains(title);
+        let toggle = title.to_string();
+        let mut heading = div().flex().items_center().gap_2().child(
+            btn(&self.theme, "", ButtonVariant::Row)
+                .id(format!("settings-section:{title}"))
+                .aria_label(format!("{} {title}", if collapsed { "Expand" } else { "Collapse" }))
+                .flex_1()
+                .min_w_0()
+                .h(px(32.0))
+                .px_1()
+                .justify_start()
+                .gap_2()
+                .child(crate::ui::icon(
+                    if collapsed { "chevron-right" } else { "chevron-down" },
+                    14.0,
+                ))
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(title.to_string()),
+                )
+                .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _: &mut Window, cx| {
+                    if !v.instance_ui.collapsed.remove(&toggle) {
+                        v.instance_ui.collapsed.insert(toggle.clone());
+                    }
+                    cx.notify();
+                })),
+        );
         if let Some((key, checked)) = override_key {
             heading = heading.child(self.setting_toggle(id, key, "Override", checked, enabled, cx));
         }
-        crate::ui::card(&self.theme)
+        div()
             .flex_shrink_0()
             .flex()
             .flex_col()
             .gap_3()
-            .p_4()
+            .pb_3()
+            .border_b_1()
+            .border_color(self.theme.border())
             .child(heading)
-            .child(body)
+            .when(!collapsed, |section| section.child(body.pl(px(26.0))))
+    }
+
+    /// A whole-gigabyte slider beside the exact MiB field, so either can set the value.
+    fn memory_setting(
+        &mut self,
+        id: &str,
+        key: &'static str,
+        label: &str,
+        mib: u32,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use gpui_base::slider::{SliderEvent, SliderState};
+        use gpui_base::{Slider, SliderIndicator, SliderThumb, SliderTrack};
+        let gb = mib as f32 / 1024.0;
+        let editor = self.instance_ui.editors.get_mut(id).unwrap();
+        // Typed values move the thumb by rebuilding the state; set_value needs a Window here.
+        let stale = editor
+            .sliders
+            .get(key)
+            .is_none_or(|s| s.read(cx).value().end() != gb);
+        if stale {
+            let max = (system_memory_gb() as f32).max(gb.ceil());
+            let state = cx.new(|_| SliderState::new().min(1.0).max(max).step(1.0).default_value(gb));
+            let instance = id.to_string();
+            cx.subscribe(&state, move |v, _, event: &SliderEvent, cx| {
+                let SliderEvent::Change(value) = event else { return };
+                let mib = (value.end() * 1024.0).round() as u32;
+                let Some(editor) = v.instance_ui.editors.get_mut(&instance) else { return };
+                let current = if key == "min_ram_mb" {
+                    editor.settings.min_ram_mb
+                } else {
+                    editor.settings.max_ram_mb
+                };
+                // Drags emit on every pointer move; only real step changes save.
+                if current != mib {
+                    *editor.field(key) = FieldState::new(&mib.to_string());
+                    v.field_changed(&instance, key, cx);
+                }
+            })
+            .detach();
+            editor.sliders.insert(key.to_string(), state);
+        }
+        let state = editor.sliders[key].clone();
+        let pct = state.read(cx).percentage().end;
+        let t = self.theme.clone();
+        let slider = Slider::new(&state)
+            .disabled(!enabled)
+            .flex_1()
+            .min_w_0()
+            .when(!enabled, |el| el.opacity(0.5))
+            .child(
+                SliderTrack::new(&state)
+                    .disabled(!enabled)
+                    .h(px(20.0))
+                    .flex()
+                    .items_center()
+                    .when(enabled, |el| el.cursor_pointer())
+                    .child(
+                        SliderIndicator::new(&state)
+                            .relative()
+                            .w_full()
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(t.secondary())
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .h_full()
+                                    .w(gpui::relative(pct))
+                                    .rounded_full()
+                                    .bg(t.primary()),
+                            )
+                            .child(
+                                SliderThumb::new(&state)
+                                    .disabled(!enabled)
+                                    .absolute()
+                                    .top(px(-6.0))
+                                    .left(gpui::relative(pct))
+                                    .ml(px(-8.0))
+                                    .size(px(16.0))
+                                    .rounded_full()
+                                    .bg(t.foreground())
+                                    .border_2()
+                                    .border_color(t.primary()),
+                            ),
+                    ),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .text_xs()
+                    .child(label.to_string())
+                    .child(
+                        div()
+                            .text_color(t.muted_foreground())
+                            .child(format!("{gb:.1} GB")),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(slider)
+                    .child(self.instance_field(id, key, "MiB", enabled, cx).w(px(96.0)))
+                    .child(div().text_xs().text_color(t.muted_foreground()).child("MiB")),
+            )
     }
 
     fn labeled_setting(
@@ -706,32 +888,7 @@ impl LauncherRoot {
             .flex_col()
             .gap_3()
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(12.0))
-                            .text_color(t.muted_foreground())
-                            .child("Settings below override launcher defaults only when a section's override box is checked."),
-                    )
-                    .child(
-                        btn(&t, "Launcher settings", ButtonVariant::Outline)
-                            .flex_shrink_0()
-                            .h(px(30.0))
-                            .text_size(px(12.0))
-                            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _: &mut Window, cx| {
-                                v.tab = Tab::Settings;
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div().flex().child(segmented_control(&t).children(
+                div().flex().children(
                     [
                         (SettingsTab::General, "General"),
                         (SettingsTab::Java, "Java"),
@@ -741,14 +898,14 @@ impl LauncherRoot {
                     .into_iter()
                     .map(|(value, label)| {
                         let id = id.to_string();
-                        segment(&t, label, value == tab).on_click(cx.listener(
+                        folder_tab(&t, label, value == tab).on_click(cx.listener(
                             move |v, _: &gpui::ClickEvent, _: &mut Window, cx| {
                                 v.instance_ui.editors.get_mut(&id).unwrap().tab = value;
                                 cx.notify();
                             },
                         ))
                     }),
-                )),
+                ).child(folder_tab_filler(&t)),
             );
         match tab {
             SettingsTab::General => {
@@ -994,20 +1151,20 @@ impl LauncherRoot {
                 let body = div()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(self.labeled_setting(
+                    .gap_3()
+                    .child(self.memory_setting(
                         id,
                         "min_ram_mb",
-                        "Minimum memory (MiB) · -Xms",
-                        "4096",
+                        "Minimum memory · -Xms",
+                        settings.min_ram_mb,
                         active,
                         cx,
                     ))
-                    .child(self.labeled_setting(
+                    .child(self.memory_setting(
                         id,
                         "max_ram_mb",
-                        "Maximum memory (MiB) · -Xmx",
-                        "6144",
+                        "Maximum memory · -Xmx",
+                        settings.max_ram_mb,
                         active,
                         cx,
                     ))

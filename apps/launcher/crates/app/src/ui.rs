@@ -711,6 +711,48 @@ pub fn segment(theme: &ActiveTheme, label: &str, selected: bool) -> gpui::Statef
         .hover(move |style| style.bg(hover_bg).text_color(fg))
 }
 
+/// A folder tab: the selected one has no bottom edge, so it opens into the
+/// content below. Siblings and a trailing filler carry the baseline, which
+/// keeps the effect on translucent window surfaces where fills cannot mask it.
+#[track_caller]
+pub fn folder_tab(theme: &ActiveTheme, label: &str, selected: bool) -> gpui::Stateful<Div> {
+    let fg = theme.foreground();
+    let hover_bg = if selected {
+        gpui::rgba(0x00000000)
+    } else {
+        tint(theme.accent(), 0.45)
+    };
+    button_base(theme, label)
+        .role(gpui::accesskit::Role::Tab)
+        .aria_selected(selected)
+        .h(px(32.0))
+        .px(px(14.0))
+        .rounded(px(0.0))
+        .rounded_t(px(6.0))
+        .text_size(px(12.0))
+        .font_weight(if selected {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .border_color(theme.border())
+        .map(|el| {
+            if selected {
+                el.border_t_1().border_l_1().border_r_1()
+            } else {
+                el.border_b_1()
+            }
+        })
+        .bg(gpui::rgba(0x00000000))
+        .text_color(if selected { fg } else { theme.muted_foreground() })
+        .hover(move |style| style.bg(hover_bg).text_color(fg))
+}
+
+/// The baseline that runs past the last [`folder_tab`].
+pub fn folder_tab_filler(theme: &ActiveTheme) -> Div {
+    div().flex_1().border_b_1().border_color(theme.border())
+}
+
 pub fn section_title(theme: &ActiveTheme, text: &str) -> Div {
     div()
         .text_size(px(13.0))
