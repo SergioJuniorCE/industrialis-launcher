@@ -455,7 +455,7 @@ impl gpui::Render for NativeField {
                 self.theme.secondary()
             })
             .when(self.code_editor, |frame| {
-                frame.font_family(code_font_family())
+                frame.font_family(self.theme.mono_font())
             })
             .text_color(self.theme.foreground())
             .text_size(px(13.0))

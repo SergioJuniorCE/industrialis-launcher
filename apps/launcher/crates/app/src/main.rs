@@ -171,6 +171,10 @@ fn main() {
             cx.quit();
             return;
         }
+        // A missing theme font only falls back to the platform default.
+        if let Err(error) = cx.text_system().add_fonts(assets::theme_fonts()) {
+            eprintln!("theme fonts unavailable: {error:#}");
+        }
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

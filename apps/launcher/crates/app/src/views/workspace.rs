@@ -831,7 +831,7 @@ impl LauncherRoot {
                                     .flex()
                                     .items_center()
                                     .gap_3()
-                                    .font_family(crate::input::code_font_family())
+                                    .font_family(t.mono_font())
                                     .text_size(px(11.0))
                                     .text_color(t.muted_foreground())
                                     .child(pack_version(&info).to_string())
@@ -1144,9 +1144,7 @@ impl LauncherRoot {
                         .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(t.foreground())
-                        .when(technical, |el| {
-                            el.font_family(crate::input::code_font_family())
-                        })
+                        .when(technical, |el| el.font_family(t.mono_font()))
                         .child(value),
                 )
         };

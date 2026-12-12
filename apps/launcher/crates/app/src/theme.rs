@@ -14,6 +14,9 @@ pub struct ActiveTheme {
     pub editor_theme: Option<serde_json::Value>,
     pub window_material: WindowMaterial,
     pub window_tint_opacity: u8,
+    /// Preset fonts; `None` keeps the platform defaults.
+    pub font_family: Option<gpui::SharedString>,
+    pub mono_font_family: Option<gpui::SharedString>,
     #[allow(dead_code)]
     pub dark: bool,
     #[allow(dead_code)]
@@ -42,6 +45,8 @@ impl ActiveTheme {
             if industrialis_core::theme::is_valid_theme_tokens(&tokens) {
                 theme.tokens =
                     merge_overrides_into_tokens(tokens, &settings.theme_overrides.as_pairs());
+                theme.font_family = preset.font_family.map(Into::into);
+                theme.mono_font_family = preset.mono_font_family.map(Into::into);
                 theme.preset_id = preset.id;
             }
         }
@@ -72,9 +77,25 @@ impl ActiveTheme {
             editor_theme: None,
             window_material: WindowMaterial::Opaque,
             window_tint_opacity: 60,
+            font_family: preset.font_family.clone().map(Into::into),
+            mono_font_family: preset.mono_font_family.clone().map(Into::into),
             dark,
             preset_id: preset.id.clone(),
         }
+    }
+
+    /// UI family for the whole window.
+    pub fn ui_font(&self) -> gpui::SharedString {
+        self.font_family
+            .as_deref()
+            .map_or_else(|| "Segoe UI Variable".into(), platform_family)
+    }
+
+    /// Monospace family for code, logs and readouts.
+    pub fn mono_font(&self) -> gpui::SharedString {
+        self.mono_font_family
+            .as_deref()
+            .map_or_else(|| crate::input::code_font_family().into(), platform_family)
     }
 
     pub fn code_background(&self) -> Rgba {
@@ -308,6 +329,16 @@ pub fn parse_radius(value: &str) -> Pixels {
     px(6.0)
 }
 
+/// gpui's DirectWrite backend matches WWS family names at normal width, so the
+/// bundled width variants are only reachable through their WWS family there.
+/// shortcut: one known alias; extend the match if more width-variant fonts are bundled.
+fn platform_family(name: &str) -> gpui::SharedString {
+    match name {
+        "Barlow Condensed" if cfg!(target_os = "windows") => "Barlow".into(),
+        _ => name.to_string().into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +394,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn preset_fonts_resolve_with_platform_fallback() {
+        let eva = ActiveTheme::from_settings("dark", "evangelion", &[]);
+        let barlow = if cfg!(target_os = "windows") {
+            "Barlow"
+        } else {
+            "Barlow Condensed"
+        };
+        assert_eq!(eva.ui_font().as_ref(), barlow);
+        assert_eq!(eva.mono_font().as_ref(), "Share Tech Mono");
+        let plain = ActiveTheme::from_settings("dark", "industrialis", &[]);
+        assert_eq!(plain.ui_font().as_ref(), "Segoe UI Variable");
+        assert_eq!(plain.mono_font().as_ref(), crate::input::code_font_family());
     }
 
     #[test]

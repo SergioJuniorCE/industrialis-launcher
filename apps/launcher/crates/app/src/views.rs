@@ -1211,7 +1211,7 @@ impl Render for LauncherRoot {
             .size_full()
             .bg(t.window_background())
             .text_color(t.foreground())
-            .font_family("Segoe UI Variable")
+            .font_family(t.ui_font())
             .text_size(px(13.0))
             .line_height(gpui::relative(1.4))
             .child(self.toolbar(window, cx))
