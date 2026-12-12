@@ -7,6 +7,7 @@ pub mod accounts;
 pub mod console_log;
 pub mod config_presets;
 pub mod config_profiles;
+pub use config_profiles::preview as config_preview;
 pub mod fs_utils;
 pub mod game_broker;
 mod game_capture;

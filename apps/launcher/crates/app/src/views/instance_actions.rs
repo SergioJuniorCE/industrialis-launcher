@@ -234,7 +234,7 @@ enum Work {
         group: String,
         version: String,
         java: String,
-        profile: Option<String>,
+        profile: Option<super::config_profile_ui::ApplyChoice>,
     },
     Delete,
     Copy {
@@ -1045,7 +1045,7 @@ impl LauncherRoot {
         group: String,
         version: String,
         java: String,
-        profile: Option<String>,
+        profile: Option<super::config_profile_ui::ApplyChoice>,
         cx: &mut Context<Self>,
     ) {
         self.close_dialog(cx);
@@ -1200,13 +1200,10 @@ impl LauncherRoot {
                             emit,
                         )
                         .await?;
-                        let note = if let Some(name) = profile {
+                        let note = if let Some(choice) = profile {
+                            let name = choice.name().to_owned();
                             Some(
-                                match industrialis_backend::config_profiles::apply_profile(
-                                    &paths, &target, &name,
-                                )
-                                .await
-                                {
+                                match choice.apply(&paths, &target).await {
                                     Ok(report) => report.summary(&name),
                                     Err(error) => format!(
                                         "Instance installed, but config profile {name:?} failed: {error:#}"

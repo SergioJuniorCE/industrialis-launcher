@@ -1,5 +1,34 @@
 //! Config profile editor, profile pickers and the apply action.
 
+pub(super) mod tweaks;
+
+#[derive(Clone, Debug)]
+pub(super) enum ApplyChoice {
+    Saved(String),
+    Custom(ConfigProfile),
+}
+
+impl ApplyChoice {
+    pub(super) fn name(&self) -> &str {
+        match self {
+            Self::Saved(name) => name,
+            Self::Custom(profile) => &profile.name,
+        }
+    }
+
+    pub(super) async fn apply(
+        self,
+        paths: &industrialis_backend::paths::LauncherPaths,
+        id: &str,
+    ) -> anyhow::Result<industrialis_backend::config_profiles::ApplyReport> {
+        use industrialis_backend::config_profiles::{apply_overrides, apply_profile};
+        match self {
+            Self::Saved(name) => apply_profile(paths, id, &name).await,
+            Self::Custom(profile) => apply_overrides(paths, id, profile).await,
+        }
+    }
+}
+
 use super::LauncherRoot;
 use crate::input::{FieldState, NativeField, NativeFieldEvent};
 use crate::ui::{btn, card, tint, ButtonVariant};
@@ -8,6 +37,7 @@ use industrialis_backend::config_profiles::{
     load_profiles, save_profiles, ConfigOverride, ConfigProfile, ProfilesFile, PROFILES_VERSION,
 };
 
+#[derive(Debug, Clone)]
 pub(super) struct ProfileRow {
     pub(super) file: FieldState,
     pub(super) key: FieldState,
@@ -17,6 +47,7 @@ pub(super) struct ProfileRow {
 pub(super) struct ConfigProfilesUi {
     pub(super) profiles: Vec<ConfigProfile>,
     pub(super) selected: usize,
+    browser: tweaks::Browser,
     name: FieldState,
     rows: Vec<ProfileRow>,
     load_started: bool,
@@ -31,6 +62,7 @@ impl Default for ConfigProfilesUi {
         Self {
             profiles: Vec::new(),
             selected: 0,
+            browser: Default::default(),
             name: FieldState::empty(),
             rows: Vec::new(),
             load_started: false,
@@ -95,7 +127,10 @@ impl ConfigProfilesUi {
         if self.profiles.iter().enumerate().any(|(index, profile)| {
             index != self.selected && profile.name.eq_ignore_ascii_case(&draft.name)
         }) {
-            return Some(format!("Another profile is already named {:?}.", draft.name));
+            return Some(format!(
+                "Another profile is already named {:?}.",
+                draft.name
+            ));
         }
         for (index, row) in self.rows.iter().enumerate() {
             let empty_file = row.file.text.trim().is_empty();
@@ -144,6 +179,9 @@ impl LauncherRoot {
     }
 
     fn select_config_profile(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.config_profiles_ui.loading || self.config_profiles_ui.saving {
+            return;
+        }
         self.config_profiles_ui.select(index);
         self.config_profiles_ui.error = None;
         self.config_profiles_ui.status = None;
@@ -151,6 +189,9 @@ impl LauncherRoot {
     }
 
     fn add_config_profile(&mut self, cx: &mut Context<Self>) {
+        if self.config_profiles_ui.loading || self.config_profiles_ui.saving {
+            return;
+        }
         let mut name = "New profile".to_string();
         let mut suffix = 2;
         while self
@@ -175,6 +216,9 @@ impl LauncherRoot {
     }
 
     fn add_profile_override(&mut self, cx: &mut Context<Self>) {
+        if self.config_profiles_ui.loading || self.config_profiles_ui.saving {
+            return;
+        }
         self.config_profiles_ui.rows.push(ProfileRow {
             file: FieldState::empty(),
             key: FieldState::empty(),
@@ -184,6 +228,9 @@ impl LauncherRoot {
     }
 
     fn remove_profile_override(&mut self, index: usize, cx: &mut Context<Self>) {
+        if self.config_profiles_ui.loading || self.config_profiles_ui.saving {
+            return;
+        }
         if index < self.config_profiles_ui.rows.len() {
             self.config_profiles_ui.rows.remove(index);
         }
@@ -268,60 +315,10 @@ impl LauncherRoot {
         .detach();
     }
 
-    /// Applies a profile to an existing instance after pending settings saves.
-    pub(super) fn apply_config_profile(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
-        if self.instance_is_busy(id) {
-            return;
-        }
-        let id = id.to_string();
-        let name = name.to_string();
-        let target = id.clone();
-        self.after_instance_settings_saved(
-            id.clone(),
-            move |view, cx| view.begin_apply_config_profile(target, name, cx),
-            cx,
-        );
-    }
-
-    fn begin_apply_config_profile(&mut self, id: String, name: String, cx: &mut Context<Self>) {
-        self.busy.insert(format!("maintenance:{id}"));
-        self.data.status = format!("Applying config profile {name:?}…");
-        cx.notify();
-        let rt = self.data.rt.clone();
-        let paths = self.data.paths.clone();
-        cx.spawn(async move |view, cx| {
-            let task_paths = paths.clone();
-            let task_id = id.clone();
-            let task_name = name.clone();
-            let applied = rt
-                .spawn(async move {
-                    industrialis_backend::config_profiles::apply_profile(
-                        &task_paths,
-                        &task_id,
-                        &task_name,
-                    )
-                    .await
-                })
-                .await;
-            let _ = view.update(cx, |v, cx| {
-                v.busy.remove(&format!("maintenance:{id}"));
-                match applied {
-                    Ok(Ok(report)) => {
-                        v.data.status = report.summary(&name);
-                        v.record_applied_profile(&id, &name);
-                    }
-                    Ok(Err(error)) => {
-                        v.data.status = format!("Config profile failed: {error:#}")
-                    }
-                    Err(error) => v.data.status = format!("Config profile task failed: {error}"),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
     fn profile_field_value(&self, id: &str) -> String {
+        if id == "tweak-search" {
+            return self.config_profiles_ui.browser.search.clone();
+        }
         if id == "profile-name" {
             return self.config_profiles_ui.name.text.clone();
         }
@@ -343,6 +340,11 @@ impl LauncherRoot {
     }
 
     fn set_profile_field(&mut self, id: &str, value: String) {
+        if id == "tweak-search" {
+            self.config_profiles_ui.browser.search = value;
+            return;
+        }
+        self.config_profiles_ui.status = Some("Unsaved changes".into());
         if id == "profile-name" {
             self.config_profiles_ui.name = FieldState::new(&value);
             return;
@@ -374,7 +376,8 @@ impl LauncherRoot {
     ) -> Div {
         let value = self.profile_field_value(&id);
         if !self.native_fields.contains_key(&id) {
-            let entity = cx.new(|cx| NativeField::new(&value, self.theme.clone(), placeholder, false, cx));
+            let entity =
+                cx.new(|cx| NativeField::new(&value, self.theme.clone(), placeholder, false, cx));
             let field_id = id.clone();
             cx.subscribe(&entity, move |v, _, event, cx| {
                 match event {
@@ -393,7 +396,7 @@ impl LauncherRoot {
         entity.update(cx, |state, _| {
             state.value = value;
             state.theme = self.theme.clone();
-            state.enabled = true;
+            state.enabled = !self.config_profiles_ui.saving;
             state.accessibility_label = accessibility.to_string();
         });
         div()
@@ -439,14 +442,14 @@ impl LauncherRoot {
                     .when(!enabled, |button| button.opacity(0.5).cursor_default())
                     .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
                         if enabled {
-                            v.apply_config_profile(&instance, &name, cx);
+                            v.review_profile(&instance, &name, cx);
                         }
                     })),
             );
         }
         body = body.child(row).child(
             div().text_xs().text_color(t.muted_foreground()).child(
-                "Applying edits the instance's config values in place; anything the pack no longer has is skipped and reported.",
+                "Select a profile to review changes before applying them.",
             ),
         );
         self.settings_section(id, "Config profile", None, body, cx)
@@ -468,7 +471,7 @@ impl LauncherRoot {
                     .child("Config profiles"),
             )
             .child(div().text_xs().text_color(t.muted_foreground()).child(
-                "Named overrides that edit pack config values in place. Pick one when creating an instance, or apply it to an existing one.",
+                "Choose GTNH tweaks or edit individual overrides. Save the profile, then select it during installation or apply it in instance settings.",
             ));
         let mut list = div().flex().flex_wrap().gap_2();
         for (index, profile) in self.config_profiles_ui.profiles.iter().enumerate() {
@@ -507,7 +510,12 @@ impl LauncherRoot {
             );
         }
         if let Some(error) = &self.config_profiles_ui.error {
-            content = content.child(div().text_xs().text_color(t.destructive()).child(error.clone()));
+            content = content.child(
+                div()
+                    .text_xs()
+                    .text_color(t.destructive())
+                    .child(error.clone()),
+            );
         }
         if let Some(status) = &self.config_profiles_ui.status {
             content = content.child(
@@ -517,7 +525,10 @@ impl LauncherRoot {
                     .child(status.clone()),
             );
         }
-        if self.config_profiles_ui.profiles.is_empty() && !self.config_profiles_ui.loading {
+        if self.config_profiles_ui.loading {
+            return content;
+        }
+        if self.config_profiles_ui.profiles.is_empty() {
             content = content.child(
                 card(&t)
                     .p_3()
@@ -544,6 +555,72 @@ impl LauncherRoot {
                 "Config profile name",
                 cx,
             ));
+        editor =
+            editor.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        btn(&t, "Save profile", ButtonVariant::Primary)
+                            .text_xs()
+                            .debug_selector(|| "profile-save".into())
+                            .when(self.config_profiles_ui.saving, |button| {
+                                button.opacity(0.5).cursor_default()
+                            })
+                            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
+                                v.save_config_profiles(cx)
+                            })),
+                    )
+                    .child(
+                        btn(&t, "Delete profile", ButtonVariant::Danger)
+                            .text_xs()
+                            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
+                                v.delete_config_profile(cx)
+                            })),
+                    )
+                    .child(div().flex_1())
+                    .child(div().text_xs().text_color(t.muted_foreground()).child(
+                        if self.config_profiles_ui.saving {
+                            "Saving…"
+                        } else {
+                            "Save before switching profiles."
+                        },
+                    )),
+            );
+
+        let raw = self.config_profiles_ui.browser.raw;
+        let mut modes = div().flex().gap_2();
+        for (is_raw, label) in [
+            (false, "GTNH Tweaks".to_string()),
+            (
+                true,
+                format!("Overrides ({})", self.config_profiles_ui.rows.len()),
+            ),
+        ] {
+            modes = modes.child(
+                btn(
+                    &t,
+                    &label,
+                    if raw == is_raw {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Outline
+                    },
+                )
+                .id(format!("profile-mode-{is_raw}"))
+                .debug_selector(move || format!("profile-mode-{is_raw}").into())
+                .text_xs()
+                .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                    v.config_profiles_ui.browser.raw = is_raw;
+                    cx.notify();
+                })),
+            );
+        }
+        editor = editor.child(modes);
+        if !raw {
+            return content.child(editor.child(self.tweak_browser(cx)));
+        }
         for index in 0..self.config_profiles_ui.rows.len() {
             editor = editor.child(
                 div()
@@ -590,50 +667,12 @@ impl LauncherRoot {
                     )),
             );
         }
-        editor = editor
-            .child(
-                btn(&t, "Add override", ButtonVariant::Outline)
-                    .text_xs()
-                    .debug_selector(|| "profile-add-override".into())
-                    .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
-                        v.add_profile_override(cx)
-                    })),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        btn(&t, "Save profile", ButtonVariant::Primary)
-                            .text_xs()
-                            .debug_selector(|| "profile-save".into())
-                            .when(self.config_profiles_ui.saving, |button| {
-                                button.opacity(0.5).cursor_default()
-                            })
-                            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
-                                v.save_config_profiles(cx)
-                            })),
-                    )
-                    .child(
-                        btn(&t, "Delete profile", ButtonVariant::Danger)
-                            .text_xs()
-                            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
-                                v.delete_config_profile(cx)
-                            })),
-                    )
-                    .child(div().flex_1())
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(t.muted_foreground())
-                            .child(if self.config_profiles_ui.saving {
-                                "Saving…"
-                            } else {
-                                "Changes apply to new installs and to Apply in instance settings."
-                            }),
-                    ),
-            );
+        editor = editor.child(
+            btn(&t, "Add override", ButtonVariant::Outline)
+                .text_xs()
+                .debug_selector(|| "profile-add-override".into())
+                .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| v.add_profile_override(cx))),
+        );
         content.child(editor)
     }
 }

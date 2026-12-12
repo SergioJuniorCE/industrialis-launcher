@@ -4,6 +4,8 @@
 //! replacing whole files, so comments, ordering and sibling keys survive. A
 //! failed apply restores every file it already wrote.
 
+pub mod preview;
+
 use crate::fs_utils::write_atomic;
 use crate::minecraft_files::scoped;
 use crate::paths::LauncherPaths;
@@ -150,22 +152,7 @@ pub async fn apply_profile(
         .into_iter()
         .find(|profile| profile.name == name)
         .with_context(|| format!("Config profile {name:?} was not found"))?;
-    let lease = crate::instance_guard::reserve_instances(paths, &[id])?;
-    ensure!(
-        !crate::launch::is_already_running(paths, id).await?,
-        "Stop the game before applying a config profile"
-    );
-    crate::minecraft_files::stop_instance_watches(paths, id).await?;
-    let profile_paths = paths.clone();
-    let profile_id = id.to_owned();
-    let applied = crate::profile_store::mutate(async move {
-        tokio::task::spawn_blocking(move || {
-            let _lease = lease;
-            apply_inner(&profile_paths, &profile_id, &profile)
-        })
-        .await?
-    })
-    .await?;
+    let applied = apply_overrides(paths, id, profile).await?;
     let mut settings = crate::settings::load_instance_settings(paths, id).await?;
     if settings.config_profile.as_deref() != Some(name) {
         settings.config_profile = Some(name.to_string());
@@ -174,11 +161,48 @@ pub async fn apply_profile(
     Ok(applied)
 }
 
-fn apply_inner(
+/// Apply a one-off set of edits without creating or assigning a named profile.
+pub async fn apply_overrides(
+    paths: &LauncherPaths,
+    id: &str,
+    profile: ConfigProfile,
+) -> anyhow::Result<ApplyReport> {
+    with_config_write(paths, id, move |paths, id| {
+        let (changes, report) = plan_changes(paths, id, &profile)?;
+        write_changes(&changes)?;
+        Ok(report)
+    })
+    .await
+}
+
+async fn with_config_write<T: Send + 'static>(
+    paths: &LauncherPaths,
+    id: &str,
+    work: impl FnOnce(&LauncherPaths, &str) -> anyhow::Result<T> + Send + 'static,
+) -> anyhow::Result<T> {
+    let lease = crate::instance_guard::reserve_instances(paths, &[id])?;
+    ensure!(
+        !crate::launch::is_already_running(paths, id).await?,
+        "Stop the game before applying a config profile"
+    );
+    crate::minecraft_files::stop_instance_watches(paths, id).await?;
+    let profile_paths = paths.clone();
+    let profile_id = id.to_owned();
+    crate::profile_store::mutate(async move {
+        tokio::task::spawn_blocking(move || {
+            let _lease = lease;
+            work(&profile_paths, &profile_id)
+        })
+        .await?
+    })
+    .await
+}
+
+fn plan_changes(
     paths: &LauncherPaths,
     id: &str,
     profile: &ConfigProfile,
-) -> anyhow::Result<ApplyReport> {
+) -> anyhow::Result<(Vec<Change>, ApplyReport)> {
     let mut planned: Vec<PlannedFile> = Vec::new();
     let mut skipped = Vec::new();
     let mut applied_overrides = 0;
@@ -223,28 +247,28 @@ fn apply_inner(
     }
     let changes: Vec<Change> = planned
         .into_iter()
-        .filter(|plan| plan.changed)
+        .filter(|plan| plan.old != plan.text.as_bytes())
         .map(|plan| Change {
             old: plan.old,
             new: plan.text.into_bytes(),
             path: plan.path,
         })
         .collect();
-    write_changes(&changes)?;
-    Ok(ApplyReport {
+    let report = ApplyReport {
         changed_files: changes.len(),
         applied_overrides,
         skipped,
-    })
+    };
+    Ok((changes, report))
 }
 
 struct PlannedFile {
     path: PathBuf,
     old: Vec<u8>,
     text: String,
-    changed: bool,
 }
 
+#[derive(PartialEq)]
 struct Change {
     path: PathBuf,
     old: Vec<u8>,
@@ -303,7 +327,6 @@ fn plan_edit(
                 path: path.to_path_buf(),
                 old,
                 text,
-                changed: false,
             });
             planned.len() - 1
         }
@@ -314,7 +337,6 @@ fn plan_edit(
         return Ok(false);
     }
     plan.text = next;
-    plan.changed = true;
     Ok(true)
 }
 
@@ -387,7 +409,7 @@ fn replace_key(text: &str, key: &str, value: &str) -> (String, usize) {
     (out, replaced)
 }
 
-fn rewrite_line(line: &str, key: &str, value: &str) -> Option<String> {
+fn split_setting(line: &str) -> Option<(&str, &str, usize)> {
     let trimmed = line.trim_start();
     if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with("//") {
         return None;
@@ -404,13 +426,17 @@ fn rewrite_line(line: &str, key: &str, value: &str) -> Option<String> {
         .strip_prefix('"')
         .and_then(|name| name.strip_suffix('"'))
         .unwrap_or(name);
-    if name != key {
-        return None;
-    }
     let after = &line[separator + 1..];
     let leading = after.len() - after.trim_start_matches([' ', '\t']).len();
     let value_start = separator + 1 + leading;
-    let old_value = &line[value_start..];
+    Some((name, &line[value_start..], value_start))
+}
+
+fn rewrite_line(line: &str, key: &str, value: &str) -> Option<String> {
+    let (name, old_value, value_start) = split_setting(line)?;
+    if name != key {
+        return None;
+    }
     let trailing = old_value.len() - old_value.trim_end_matches([' ', '\t']).len();
     let mut rewritten = String::with_capacity(line.len() + value.len());
     rewritten.push_str(&line[..value_start]);

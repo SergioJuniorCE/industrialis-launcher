@@ -7,6 +7,50 @@ mod acceptance_tests {
     use gpui::{size, ClipboardItem, TestAppContext, VisualTestContext};
 
     #[gpui::test]
+    async fn tweaks_apply_only_to_the_selected_instance(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["pack", "other"]);
+        let config = |id| {
+            fixture
+                .paths
+                .instance_dir(id)
+                .unwrap()
+                .join(".minecraft/config/lwjgl3ify.cfg")
+        };
+        for id in ["pack", "other"] {
+            std::fs::write(config(id), "B:borderless=false\n").unwrap();
+        }
+        let (window, root) = fixture.open(cx, |v| {
+            v.selected_id = Some("pack".into());
+            v.instance_ui.detail_tab = DetailTab::Settings;
+            v.preferences_ui.installations = Some(Vec::new());
+        });
+        Fixture::click(cx, window, "settings-tab-Tweaks");
+        Fixture::click(cx, window, "tweak-filter-Client");
+        Fixture::click(cx, window, "tweak-borderless-true");
+        Fixture::click(cx, window, "instance-review-tweaks");
+        fixture.until(cx, &root, |v| v.review_ready("pack")).await;
+        assert_eq!(std::fs::read_to_string(config("pack")).unwrap(), "B:borderless=false\n");
+        Fixture::click(cx, window, "instance-apply-tweaks");
+        fixture
+            .until(cx, &root, |v| {
+                v.data.status.contains("Applied config profile")
+            })
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(config("pack")).unwrap(),
+            "B:borderless=true\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(config("other")).unwrap(),
+            "B:borderless=false\n"
+        );
+        Fixture::click(cx, window, "instance-undo-tweaks");
+        fixture.until(cx, &root, |v| v.data.status.contains("Undid tweaks")).await;
+        assert_eq!(std::fs::read_to_string(config("pack")).unwrap(), "B:borderless=false\n");
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
     async fn native_multiline_arguments_and_command_environment_edits_roundtrip_without_losing_extensions(cx: &mut TestAppContext) {
         let fixture = Fixture::new(&["pack"]);
         std::fs::write(fixture.paths.settings_path("pack").unwrap(), serde_json::json!({
@@ -91,6 +135,7 @@ mod acceptance_tests {
     }
 }
 
+mod review;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
@@ -98,7 +143,7 @@ use gpui::{div, prelude::*, px, Context, Div, PathPromptOptions, Window};
 use industrialis_core::instance_settings::InstanceSettings;
 use serde_json::{json, Map, Value};
 
-use super::LauncherRoot;
+use super::{LauncherRoot, TweakDraft, TweakTarget};
 use crate::input::{FieldState, NativeField, NativeFieldEvent};
 use crate::ui::{btn, folder_tab, folder_tab_filler, ButtonVariant};
 
@@ -117,6 +162,7 @@ pub(super) enum DetailTab {
 enum SettingsTab {
     #[default]
     General,
+    Tweaks,
     Java,
     Commands,
     Environment,
@@ -132,6 +178,8 @@ struct Editor {
     fields: HashMap<String, FieldState>,
     environment: Vec<EnvRow>,
     tab: SettingsTab,
+    tweaks: TweakDraft,
+    review: review::Review,
     pending: Map<String, Value>,
     generation: u64,
     saving: bool,
@@ -158,6 +206,8 @@ impl Editor {
             fields: HashMap::new(),
             environment,
             tab: SettingsTab::General,
+            tweaks: TweakDraft::default(),
+            review: Default::default(),
             pending: Map::new(),
             generation: 0,
             saving: false,
@@ -248,18 +298,6 @@ impl LauncherRoot {
 
     pub(super) fn forget_instance_editor(&mut self, id: &str) {
         self.instance_ui.editors.remove(id);
-    }
-
-    /// Keeps the open editor and the instance list in step after a profile
-    /// apply, without a full refresh that would replace the status message.
-    pub(super) fn record_applied_profile(&mut self, id: &str, name: &str) {
-        let name = Some(name.to_string());
-        if let Some(editor) = self.instance_ui.editors.get_mut(id) {
-            editor.settings.config_profile = name.clone();
-        }
-        if let Some(info) = self.data.instances.iter_mut().find(|info| info.id == id) {
-            info.settings.config_profile = name;
-        }
     }
 
     fn edit_setting(&mut self, id: &str, key: &str, value: Value, cx: &mut Context<Self>) {
@@ -861,6 +899,13 @@ impl LauncherRoot {
             })
     }
 
+    pub(super) fn instance_tweaks_mut(&mut self, id: &str) -> Option<&mut TweakDraft> {
+        self.instance_ui
+            .editors
+            .get_mut(id)
+            .map(|editor| &mut editor.tweaks)
+    }
+
     pub(super) fn instance_settings_view(
         &mut self,
         id: &str,
@@ -891,6 +936,7 @@ impl LauncherRoot {
                 div().flex().children(
                     [
                         (SettingsTab::General, "General"),
+                        (SettingsTab::Tweaks, "Tweaks"),
                         (SettingsTab::Java, "Java"),
                         (SettingsTab::Commands, "Custom commands"),
                         (SettingsTab::Environment, "Environment"),
@@ -898,7 +944,7 @@ impl LauncherRoot {
                     .into_iter()
                     .map(|(value, label)| {
                         let id = id.to_string();
-                        folder_tab(&t, label, value == tab).on_click(cx.listener(
+                        folder_tab(&t, label, value == tab).debug_selector(move || format!("settings-tab-{label}").into()).on_click(cx.listener(
                             move |v, _: &gpui::ClickEvent, _: &mut Window, cx| {
                                 v.instance_ui.editors.get_mut(&id).unwrap().tab = value;
                                 cx.notify();
@@ -908,16 +954,13 @@ impl LauncherRoot {
                 ).child(folder_tab_filler(&t)),
             );
         match tab {
+            SettingsTab::Tweaks => {
+                panel = panel.child(self.tweak_settings(id, enabled, cx));
+            }
             SettingsTab::General => {
                 let name =
                     self.labeled_setting(id, "name", "Display name", "GTNH instance", enabled, cx);
                 panel = panel.child(self.settings_section(id, "Instance", None, name, cx));
-                panel = panel.child(self.config_profile_card(
-                    id,
-                    settings.config_profile.as_deref(),
-                    enabled,
-                    cx,
-                ));
                 let active = enabled && settings.override_window;
                 let mut body = div().flex().flex_col().gap_2().child(self.setting_toggle(
                     id,

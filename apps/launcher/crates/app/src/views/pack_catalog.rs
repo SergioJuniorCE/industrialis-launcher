@@ -283,7 +283,9 @@ mod tests {
         fixture.cleanup();
     }
     #[gpui::test]
-    async fn new_instance_dialog_lists_and_selects_a_config_profile(cx: &mut TestAppContext) {
+    async fn world_setup_offers_tweaks_and_defaults_ignore_previous_choices(
+        cx: &mut TestAppContext,
+    ) {
         let fixture = Fixture::new(&["pack"]);
         std::fs::write(
             fixture.paths.config_profiles_path(),
@@ -311,6 +313,8 @@ mod tests {
                 version: "release-1".into(),
                 java_type: "java17+".into(),
                 profile: None,
+                step: SetupStep::Details,
+                tweaks: TweakDraft::default(),
                 versions: Some(vec![VersionChoice {
                     name: "release-1".into(),
                     stable: true,
@@ -327,6 +331,17 @@ mod tests {
         fixture
             .until(cx, &root, |v| !v.config_profiles_ui.profiles.is_empty())
             .await;
+        Fixture::click(cx, window, "install-submit");
+        Fixture::click(cx, window, "setup-No, use defaults");
+        root.read_with(cx, |v, _| {
+            assert!(
+                matches!(&v.dialog, Some(Dialog::NewInstance(d)) if d.step == SetupStep::Defaults)
+            )
+        });
+        Fixture::click(cx, window, "setup-Back");
+        Fixture::click(cx, window, "setup-Choose tweaks");
+        Fixture::click(cx, window, "tweak-Activate Pollution-false");
+        root.read_with(cx, |v, _| assert!(matches!(&v.dialog, Some(Dialog::NewInstance(d)) if matches!(d.install_choice(), Some(config_profile_ui::ApplyChoice::Custom(_))))));
         let mut attempts = 0;
         loop {
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
@@ -347,6 +362,12 @@ mod tests {
             matches!(&v.dialog, Some(Dialog::NewInstance(dialog)) if dialog.profile.as_deref() == Some("Quiet"))
         });
         assert!(selected);
+        Fixture::click(cx, window, "setup-Back");
+        Fixture::click(cx, window, "setup-No, use defaults");
+        root.read_with(cx, |v, _| {
+            assert!(matches!(&v.dialog, Some(Dialog::NewInstance(d))
+                if d.step == SetupStep::Defaults && d.install_choice().is_none()));
+        });
         fixture.cleanup();
     }
     #[gpui::test]
@@ -385,6 +406,8 @@ mod tests {
                 version: "release-1".into(),
                 java_type: "java17+".into(),
                 profile: None,
+                step: SetupStep::Details,
+                tweaks: TweakDraft::default(),
                 versions: Some(choices),
                 versions_loading: false,
                 installing: false,
@@ -544,12 +567,138 @@ impl LauncherRoot {
         })
         .detach();
     }
+    fn setup_button(
+        &self,
+        label: &'static str,
+        step: SetupStep,
+        variant: ButtonVariant,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        btn(&self.theme, label, variant)
+            .debug_selector(move || format!("setup-{label}").into())
+            .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                if let Some(Dialog::NewInstance(d)) = &mut v.dialog {
+                    d.step = step;
+                    cx.notify();
+                }
+            }))
+    }
+
+    fn setup_tweaks(
+        &self,
+        t: &ActiveTheme,
+        state: &NewInstanceDialog,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut footer = div().flex().gap_2();
+        let mut body = div().flex().flex_col().gap_3().text_sm();
+        if state.step == SetupStep::Ask {
+            body = body.child("Would you like to tweak your world before you start?")
+                .child(div().text_xs().text_color(t.muted_foreground())
+                    .child("Choose how terrain generates, how machines behave and more. These settings affect every world in this instance."));
+            footer = footer
+                .child(self.setup_button("Back", SetupStep::Details, ButtonVariant::Ghost, cx))
+                .child(self.setup_button(
+                    "No, use defaults",
+                    SetupStep::Defaults,
+                    ButtonVariant::Outline,
+                    cx,
+                ))
+                .child(self.setup_button(
+                    "Choose tweaks",
+                    SetupStep::Customize,
+                    ButtonVariant::Primary,
+                    cx,
+                ));
+            return self.dialog_frame_with_width(520., "World setup", body, footer, cx);
+        }
+        footer = footer
+            .child(self.setup_button("Back", SetupStep::Ask, ButtonVariant::Outline, cx))
+            .child(
+                btn(t, "Install", ButtonVariant::Primary)
+                    .debug_selector(|| "setup-install".into())
+                    .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| v.submit_install(cx))),
+            );
+        if state.step == SetupStep::Defaults {
+            body = body
+                .child("This instance will use the pack defaults.")
+                .child("You can make changes later in Instance settings → Tweaks.");
+            return self.dialog_frame_with_width(500., "Ready to install", body, footer, cx);
+        }
+        let none_selected = state.profile.is_none();
+        let mut profile_row = div().flex().flex_wrap().gap_1().child(
+            btn(
+                t,
+                "Choose individually",
+                if none_selected {
+                    ButtonVariant::Primary
+                } else {
+                    ButtonVariant::Outline
+                },
+            )
+            .text_xs()
+            .debug_selector(|| "install-profile:none".into())
+            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
+                if let Some(Dialog::NewInstance(dialog)) = &mut v.dialog {
+                    dialog.profile = None;
+                }
+                cx.notify();
+            })),
+        );
+        for profile in &self.config_profiles_ui.profiles {
+            let name = profile.name.clone();
+            let selected = state.profile.as_deref() == Some(name.as_str());
+            let selector = format!("install-profile:{name}");
+            profile_row = profile_row.child(
+                btn(
+                    t,
+                    &name,
+                    if selected {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Outline
+                    },
+                )
+                .text_xs()
+                .debug_selector(move || selector.clone().into())
+                .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                    if let Some(Dialog::NewInstance(dialog)) = &mut v.dialog {
+                        dialog.profile = Some(name.clone());
+                    }
+                    cx.notify();
+                })),
+            );
+        }
+
+        body = body.child(profile_row);
+        if state.profile.is_none() {
+            body = body.child(self.guided_tweaks(TweakTarget::Install, &state.tweaks, cx));
+        } else {
+            body = body.child("The saved profile will be applied after installation instead of individual choices.");
+        }
+        let scroll = div()
+            .id("setup-tweaks")
+            .max_h(px(352.))
+            .overflow_y_scroll()
+            .child(body);
+        self.dialog_frame_with_width(
+            620.,
+            "Choose tweaks for this instance",
+            div().child(scroll),
+            footer,
+            cx,
+        )
+    }
+
     pub(super) fn new_instance_dialog(
         &mut self,
         t: &ActiveTheme,
         state: &NewInstanceDialog,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
+        if state.step != SetupStep::Details {
+            return self.setup_tweaks(t, state, cx);
+        }
         let mut body = div()
             .flex()
             .flex_col()
@@ -736,57 +885,6 @@ impl LauncherRoot {
                             ))
                     }),
             ))
-            .child(section_title(t, "Config profile (optional)"));
-        let none_selected = state.profile.is_none();
-        let mut profile_row = div().flex().flex_wrap().gap_1().child(
-            btn(
-                t,
-                "None",
-                if none_selected {
-                    ButtonVariant::Primary
-                } else {
-                    ButtonVariant::Outline
-                },
-            )
-            .text_xs()
-            .debug_selector(|| "install-profile:none".into())
-            .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
-                if let Some(Dialog::NewInstance(dialog)) = &mut v.dialog {
-                    dialog.profile = None;
-                }
-                cx.notify();
-            })),
-        );
-        for profile in &self.config_profiles_ui.profiles {
-            let name = profile.name.clone();
-            let selected = state.profile.as_deref() == Some(name.as_str());
-            let selector = format!("install-profile:{name}");
-            profile_row = profile_row.child(
-                btn(
-                    t,
-                    &name,
-                    if selected {
-                        ButtonVariant::Primary
-                    } else {
-                        ButtonVariant::Outline
-                    },
-                )
-                .text_xs()
-                .debug_selector(move || selector.clone().into())
-                .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
-                    if let Some(Dialog::NewInstance(dialog)) = &mut v.dialog {
-                        dialog.profile = Some(name.clone());
-                    }
-                    cx.notify();
-                })),
-            );
-        }
-        body = body.child(profile_row).child(
-            div()
-                .text_xs()
-                .text_color(t.muted_foreground())
-                .child("Applies the profile's config values after the pack finishes installing."),
-        )
             .child(section_title(t, "Group (optional)"))
             .child(self.field("new-group", "Ungrouped", cx));
         if let Some(error) = &state.error {
@@ -824,7 +922,7 @@ impl LauncherRoot {
                     .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| v.close_dialog(cx))),
             )
             .child(
-                btn(t, "Install", ButtonVariant::Primary)
+                btn(t, "Continue", ButtonVariant::Primary)
                     .debug_selector(|| "install-submit".into())
                     .when(!can_install, |button| button.opacity(0.5).cursor_default())
                     .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
