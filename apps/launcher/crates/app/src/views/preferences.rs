@@ -856,6 +856,56 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn tweak_choices_save_and_apply_to_an_instance(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["pack"]);
+        let path = fixture
+            .paths
+            .instance_dir("pack")
+            .unwrap()
+            .join(".minecraft/config/findit.cfg");
+        let original = "# my settings\r\nS:SearchRadius=16\r\nB:other=true\r\n";
+        std::fs::write(&path, original).unwrap();
+        let (window, root) = fixture.open(cx, |root| {
+            root.tab = super::super::Tab::Settings;
+            root.preferences_ui.section = Section::ConfigProfiles;
+            root.preferences_ui.installations = Some(Vec::new());
+        });
+        root.update(cx, |v, cx| v.load_config_profiles(cx));
+        fixture
+            .until(cx, &root, |v| !v.config_profiles_ui.profiles.is_empty())
+            .await;
+        Fixture::click(cx, window, "profile-add");
+        Fixture::click(cx, window, "tweak-filter-Inventory");
+        Fixture::click(cx, window, "tweak-SearchRadius-24");
+        Fixture::click(cx, window, "tweak-SearchRadius-32");
+        Fixture::click(cx, window, "profile-mode-true");
+        Fixture::click(cx, window, "profile-save");
+        fixture
+            .until(cx, &root, |v| {
+                v.config_profiles_ui.profiles.iter().any(|p| {
+                    p.name == "New profile" && p.overrides.len() == 1 && p.overrides[0].value == "32"
+                })
+            })
+            .await;
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        root.update(cx, |v, cx| {
+            v.review_profile("pack", "New profile", cx)
+        });
+        fixture.until(cx, &root, |v| v.review_ready("pack")).await;
+        root.update(cx, |v, cx| v.confirm_tweaks("pack", cx));
+        fixture
+            .until(cx, &root, |v| {
+                v.data.status.contains("Applied config profile")
+            })
+            .await;
+        assert_eq!(
+            std::fs::read_to_string(path).unwrap(),
+            original.replace("16", "32")
+        );
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
     async fn applying_a_profile_from_instance_settings_writes_config_and_records_it(
         cx: &mut TestAppContext,
     ) {
@@ -884,7 +934,9 @@ mod tests {
         )
         .unwrap();
         let (_window, root) = fixture.open(cx, |_| {});
-        root.update(cx, |v, cx| v.apply_config_profile("pack", "Quiet", cx));
+        root.update(cx, |v, cx| v.review_profile("pack", "Quiet", cx));
+        fixture.until(cx, &root, |v| v.review_ready("pack")).await;
+        root.update(cx, |v, cx| v.confirm_tweaks("pack", cx));
         fixture
             .until(cx, &root, |v| {
                 v.data.status.contains("Applied config profile")

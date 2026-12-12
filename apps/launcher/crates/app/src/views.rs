@@ -57,7 +57,7 @@ mod console;
 mod config_profile_ui;
 mod instance_actions;
 mod processes;
-use config_profile_ui::ConfigProfilesUi;
+use config_profile_ui::{ConfigProfilesUi, tweaks::{TweakDraft, Target as TweakTarget}};
 use console::ConsoleUi;
 use processes::ProcessesUi;
 mod instance_settings;
@@ -89,6 +89,15 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum SetupStep {
+    #[default]
+    Details,
+    Ask,
+    Defaults,
+    Customize,
+}
+
 #[derive(Debug, Clone)]
 pub struct NewInstanceDialog {
     name: FieldState,
@@ -96,6 +105,8 @@ pub struct NewInstanceDialog {
     version: String,
     java_type: String,
     profile: Option<String>,
+    step: SetupStep,
+    tweaks: TweakDraft,
     versions: Option<Vec<pack_catalog::VersionChoice>>,
     search: FieldState,
     filter: pack_catalog::ReleaseFilter,
@@ -103,6 +114,18 @@ pub struct NewInstanceDialog {
     versions_loading: bool,
     installing: bool,
     error: Option<String>,
+}
+
+impl NewInstanceDialog {
+    fn install_choice(&self) -> Option<config_profile_ui::ApplyChoice> {
+        if self.step != SetupStep::Customize {
+            return None;
+        }
+        self.profile
+            .clone()
+            .map(config_profile_ui::ApplyChoice::Saved)
+            .or_else(|| self.tweaks.choice())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -810,6 +833,8 @@ impl LauncherRoot {
             version: String::new(),
             java_type: "java17+".to_string(),
             profile: None,
+            step: SetupStep::Details,
+            tweaks: TweakDraft::default(),
             versions: None,
             search: FieldState::empty(),
             filter: pack_catalog::ReleaseFilter::All,
@@ -828,6 +853,7 @@ impl LauncherRoot {
         let (name, group, version, java_type, profile) = match self.dialog.as_ref() {
             Some(Dialog::NewInstance(state))
                 if !state.installing
+                    && state.step != SetupStep::Ask
                     && !state.versions_loading
                     && state.versions.as_ref().is_some_and(|versions| {
                         versions.iter().any(|version| {
@@ -840,7 +866,7 @@ impl LauncherRoot {
                     state.group.text.clone(),
                     state.version.clone(),
                     state.java_type.clone(),
-                    state.profile.clone(),
+                    state.install_choice(),
                 )
             }
             _ => return,
@@ -864,6 +890,15 @@ impl LauncherRoot {
                 return;
             }
         };
+        if let Some(Dialog::NewInstance(state)) = &mut self.dialog {
+            if state.step == SetupStep::Details {
+                state.error = None;
+                state.step = SetupStep::Ask;
+                self.focused_field = None;
+                cx.notify();
+                return;
+            }
+        }
         self.begin_install(id, name, group, version, java_type, profile, cx);
     }
 
