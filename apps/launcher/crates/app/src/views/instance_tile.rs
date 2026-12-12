@@ -39,7 +39,7 @@ impl LauncherRoot {
             .flex()
             .items_center()
             .justify_center()
-            .font_family(crate::input::code_font_family())
+            .font_family(t.mono_font())
             .text_size(px((size * 0.4).round()))
             .font_weight(FontWeight::BOLD)
             .text_color(t.primary())
@@ -198,7 +198,7 @@ impl LauncherRoot {
                             .relative()
                             .w_full()
                             .h(px(16.0))
-                            .font_family(crate::input::code_font_family())
+                            .font_family(t.mono_font())
                             .text_size(px(11.0))
                             .text_color(t.muted_foreground())
                             .child(
@@ -254,7 +254,7 @@ impl LauncherRoot {
                     .absolute()
                     .top(px(10.0))
                     .left(px(12.0))
-                    .font_family(crate::input::code_font_family())
+                    .font_family(t.mono_font())
                     .text_size(px(11.0))
                     .text_color(tint(t.muted_foreground(), 0.72))
                     .child(hint.to_string()),

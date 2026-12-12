@@ -393,6 +393,7 @@ impl LauncherRoot {
             let lines = p.logs.clone();
             let copy_text = lines.join("\n");
             let line_count = lines.len();
+            let mono = t.mono_font();
             let error_color = t.destructive();
             let normal_color = t.muted_foreground();
             div()
@@ -463,7 +464,7 @@ impl LauncherRoot {
                                         .h(px(22.0))
                                         .whitespace_nowrap()
                                         .text_size(px(12.0))
-                                        .font_family(crate::input::code_font_family())
+                                        .font_family(mono.clone())
                                         .child(
                                             div()
                                                 .w(px(74.0))

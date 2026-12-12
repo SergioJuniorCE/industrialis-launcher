@@ -564,7 +564,7 @@ impl LauncherRoot {
                     )
                     .child(
                         div()
-                            .font_family(crate::input::code_font_family())
+                            .font_family(self.theme.mono_font())
                             .text_size(px(11.0))
                             .text_color(crate::ui::tint(self.theme.muted_foreground(), 0.7))
                             .child(format!("{count:02}")),

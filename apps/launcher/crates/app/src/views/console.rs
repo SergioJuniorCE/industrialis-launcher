@@ -343,6 +343,7 @@ impl LauncherRoot {
             );
         }
         let empty = lines.is_empty();
+        let mono = t.mono_font();
         panel.child(
             div()
                 .flex_1()
@@ -356,7 +357,7 @@ impl LauncherRoot {
                     el.child(
                         div()
                             .text_size(px(12.0))
-                            .font_family("Consolas")
+                            .font_family(t.mono_font())
                             .text_color(t.muted_foreground())
                             .child("No log output yet."),
                     )
@@ -365,7 +366,7 @@ impl LauncherRoot {
                     uniform_list("console-log", lines.len(), move |range, _, _| {
                         range
                             .map(|index| {
-                                LauncherRoot::log_line_div(&lines[index]).font_family("Consolas")
+                                LauncherRoot::log_line_div(&lines[index]).font_family(mono.clone())
                             })
                             .collect()
                     })

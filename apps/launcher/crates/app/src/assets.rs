@@ -1,6 +1,19 @@
 //! Bundled brand artwork and the same Lucide vectors used by the Electron UI.
 use gpui::{AssetSource, SharedString};
 use std::borrow::Cow;
+/// Theme fonts (SIL OFL 1.1, licenses beside the files), registered at startup.
+pub fn theme_fonts() -> Vec<Cow<'static, [u8]>> {
+    [
+        &include_bytes!("../assets/fonts/BarlowCondensed-Regular.ttf")[..],
+        &include_bytes!("../assets/fonts/BarlowCondensed-Medium.ttf")[..],
+        &include_bytes!("../assets/fonts/BarlowCondensed-SemiBold.ttf")[..],
+        &include_bytes!("../assets/fonts/BarlowCondensed-Bold.ttf")[..],
+        &include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf")[..],
+    ]
+    .into_iter()
+    .map(Cow::Borrowed)
+    .collect()
+}
 pub struct LauncherAssets;
 impl AssetSource for LauncherAssets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {

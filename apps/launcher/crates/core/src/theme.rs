@@ -45,6 +45,12 @@ pub struct ThemePreset {
     pub description: String,
     pub builtin: bool,
     pub background_effect: BackgroundEffect,
+    /// UI font family; `None` keeps the platform default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_family: Option<String>,
+    /// Monospace family for code, logs and readouts; `None` keeps the platform default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mono_font_family: Option<String>,
     pub dark: ThemeTokens,
     pub light: ThemeTokens,
 }
@@ -148,6 +154,8 @@ pub fn builtin_presets() -> Vec<ThemePreset> {
             description: "Neutral dark UI with the original launcher look.".into(),
             builtin: true,
             background_effect: BackgroundEffect::None,
+            font_family: None,
+            mono_font_family: None,
             dark: monochrome_dark(),
             light: monochrome_light(),
         },
@@ -157,6 +165,8 @@ pub fn builtin_presets() -> Vec<ThemePreset> {
             description: "Graphite steel with a single safety-amber accent.".into(),
             builtin: true,
             background_effect: BackgroundEffect::Grid,
+            font_family: None,
+            mono_font_family: None,
             dark: tokens!(monochrome_dark();
                 background: "#0a0b0d", foreground: "#eceef1",
                 card: "#111316", card_foreground: "#eceef1",
@@ -184,6 +194,8 @@ pub fn builtin_presets() -> Vec<ThemePreset> {
             description: "Cool blue industrial palette for late-night sessions.".into(),
             builtin: true,
             background_effect: BackgroundEffect::None,
+            font_family: None,
+            mono_font_family: None,
             dark: tokens!(monochrome_dark();
                 background: "#070b14", foreground: "#e8edf8",
                 card: "#0f1623", card_foreground: "#e8edf8",
@@ -209,6 +221,8 @@ pub fn builtin_presets() -> Vec<ThemePreset> {
             description: "Charcoal surfaces with warm bronze controls.".into(),
             builtin: true,
             background_effect: BackgroundEffect::None,
+            font_family: None,
+            mono_font_family: None,
             dark: tokens!(monochrome_dark();
                 background: "#15171b", foreground: "#f2f4f7",
                 card: "#23272e", card_foreground: "#f2f4f7",
@@ -227,6 +241,37 @@ pub fn builtin_presets() -> Vec<ThemePreset> {
                 muted: "#e8edf4", muted_foreground: "#4d5a6a",
                 accent: "#d3dce8", accent_foreground: "#1c2430",
                 border: "#84909f", input: "#84909f", ring: "#80501f", radius: "0.5rem"),
+        },
+        // Original theme tokens from ff.bio/ui/evangelion (MIT); translucent
+        // amber borders/muted text are pre-composited over the card surface.
+        ThemePreset {
+            id: "evangelion".into(),
+            name: "Evangelion".into(),
+            description: "NERV terminal: black glass, amber readouts, vermilion alerts.".into(),
+            builtin: true,
+            background_effect: BackgroundEffect::Grid,
+            font_family: Some("Barlow Condensed".into()),
+            mono_font_family: Some("Share Tech Mono".into()),
+            dark: tokens!(monochrome_dark();
+                background: "#060405", foreground: "#f4e8dc",
+                card: "#0b0607", card_foreground: "#f4e8dc",
+                popover: "#12090a", popover_foreground: "#f4e8dc",
+                primary: "#f08724", primary_foreground: "#060405",
+                secondary: "#12090a", secondary_foreground: "#f4e8dc",
+                muted: "#0b0607", muted_foreground: "#9b928b",
+                accent: "#26160a", accent_foreground: "#f4e8dc",
+                destructive: "#e31c18", destructive_foreground: "#fff5f5",
+                border: "#42250e", input: "#7e4616", ring: "#f08724", radius: "0px"),
+            light: tokens!(monochrome_light();
+                background: "#f4e8dc", foreground: "#060405",
+                card: "#fbf4ec", card_foreground: "#060405",
+                popover: "#fbf4ec", popover_foreground: "#060405",
+                primary: "#f08724", primary_foreground: "#060405",
+                secondary: "#ead9c7", secondary_foreground: "#060405",
+                muted: "#efe1d2", muted_foreground: "#6b5a4d",
+                accent: "#f3d9bd", accent_foreground: "#060405",
+                destructive: "#c4120e", destructive_foreground: "#ffffff",
+                border: "#d9b48f", input: "#a8743f", ring: "#b45309", radius: "0px"),
         },
     ]
 }
@@ -366,6 +411,19 @@ mod tests {
             assert!(is_valid_theme_tokens(&preset.dark), "{}", preset.id);
             assert!(is_valid_theme_tokens(&preset.light), "{}", preset.id);
         }
+    }
+
+    #[test]
+    fn preset_fonts_round_trip_and_stay_optional() {
+        let eva = resolve_preset_or_default("evangelion");
+        let raw = serde_json::to_value(&eva).unwrap();
+        assert_eq!(raw["font_family"], "Barlow Condensed");
+        assert_eq!(serde_json::from_value::<ThemePreset>(raw).unwrap(), eva);
+        let mut legacy = serde_json::to_value(resolve_preset_or_default("monochrome")).unwrap();
+        assert!(legacy.get("font_family").is_none());
+        legacy.as_object_mut().unwrap().remove("mono_font_family");
+        let legacy: ThemePreset = serde_json::from_value(legacy).unwrap();
+        assert_eq!((legacy.font_family, legacy.mono_font_family), (None, None));
     }
 
     #[test]
