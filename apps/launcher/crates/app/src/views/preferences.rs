@@ -7,7 +7,7 @@ use crate::{
 };
 use gpui::{div, prelude::*, px, Context, Div, FontWeight, PathPromptOptions, Window};
 use industrialis_backend::java::JavaInfo;
-use industrialis_core::launcher_settings::UpdateChannel;
+use industrialis_core::launcher_settings::{HexMode, UpdateChannel};
 #[cfg(test)]
 use industrialis_core::launcher_settings::ThemeMode;
 
@@ -23,6 +23,77 @@ pub(super) enum Section {
     About,
 }
 
+/// Sidebar sections: value, label, icon, and lowercase words the search also matches.
+const SECTIONS: [(Section, &str, &str, &str); 7] = [
+    (Section::Java, "Java", "terminal", "jdk jre runtime executable path detect"),
+    (
+        Section::Appearance,
+        "Appearance",
+        "sliders-horizontal",
+        "theme dark light color colour font window material transparency tint size width height hex field evangelion",
+    ),
+    (Section::Shortcuts, "Shortcuts", "keyboard", "keyboard hotkey keybinding launch"),
+    (Section::Backups, "Backups", "copy", "backup retention restore saves world"),
+    (
+        Section::ConfigProfiles,
+        "Config profiles",
+        "sliders-horizontal",
+        "configuration preset profile",
+    ),
+    (Section::Updates, "Updates", "arrow-up-circle", "update channel version release beta"),
+    (Section::About, "About", "info", "version license credits"),
+];
+
+/// When a searchable setting is on screen.
+#[derive(Clone, Copy)]
+enum Shown {
+    Always,
+    /// Only with the Evangelion theme.
+    Hex,
+    /// Evangelion, Spread mode.
+    Spread,
+    /// Evangelion, labels on.
+    Labels,
+}
+
+/// Individual settings the search finds: section, title as shown, extra lowercase words.
+// shortcut: titles are copied from the section views by hand; add a row here when adding a setting.
+const SETTINGS: [(Section, &str, &str, Shown); 33] = [
+    (Section::Java, "Default Java executable", "path jdk jre", Shown::Always),
+    (Section::Java, "Installed runtimes", "auto-detect detection refresh version", Shown::Always),
+    (Section::Appearance, "Theme mode", "light dark", Shown::Always),
+    (Section::Appearance, "Themes", "preset color colour custom import open vsx", Shown::Always),
+    (Section::Appearance, "Window material", "mica acrylic backdrop solid", Shown::Always),
+    (Section::Appearance, "Glass opacity", "transparency tint", Shown::Always),
+    (Section::Appearance, "Start maximized", "fullscreen", Shown::Always),
+    (Section::Appearance, "Window size", "width height pixels", Shown::Always),
+    (Section::Appearance, "Hex field", "evangelion mode operation breach spread background", Shown::Hex),
+    (Section::Appearance, "Field style", "original modern mono", Shown::Hex),
+    (Section::Appearance, "Intensity", "glow heat", Shown::Hex),
+    (Section::Appearance, "Caution bands", "warning stripes", Shown::Hex),
+    (Section::Appearance, "Frame", "border glow", Shown::Hex),
+    (Section::Appearance, "Pointer effects", "mouse hover ripple click", Shown::Hex),
+    (Section::Appearance, "Spread curve", "linear exponential logistic ease", Shown::Spread),
+    (Section::Appearance, "Spread duration", "seconds speed", Shown::Spread),
+    (Section::Appearance, "Repeat spread", "loop", Shown::Spread),
+    (Section::Appearance, "Field labels", "plate tags alarm", Shown::Hex),
+    (Section::Appearance, "Plate text", "unit title subtitle", Shown::Labels),
+    (Section::Appearance, "Reduce motion", "animation", Shown::Hex),
+    (Section::Shortcuts, "Launch slots", "hotkey keyboard instance", Shown::Always),
+    (Section::Backups, "Backup retention", "keep limit", Shown::Always),
+    (Section::Backups, "Google Drive", "cloud sync", Shown::Always),
+    (Section::Backups, "Instance backup health", "status", Shown::Always),
+    (Section::Backups, "Local backups", "restore archive", Shown::Always),
+    (Section::Backups, "Cloud snapshots", "restore drive", Shown::Always),
+    (Section::ConfigProfiles, "Profile name", "config preset", Shown::Always),
+    (Section::Updates, "Channel", "stable beta release", Shown::Always),
+    (Section::Updates, "Launcher updates", "check install version", Shown::Always),
+    (Section::About, "Launcher version", "build about", Shown::Always),
+    (Section::About, "Open launcher data folder", "files directory", Shown::Always),
+    (Section::About, "View on GitHub", "source repository", Shown::Always),
+    (Section::About, "Platform", "os architecture", Shown::Always),
+];
+
 #[derive(Default)]
 pub(super) struct PreferencesUi {
     pub(super) section: Section,
@@ -32,6 +103,9 @@ pub(super) struct PreferencesUi {
     pub(super) capture_slot: Option<usize>,
     pub(super) shortcut_error: Option<String>,
     shortcut_focus: Option<gpui::FocusHandle>,
+    /// Heading a search result asked to scroll to, used on the next frame.
+    scroll_to: Option<&'static str>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl LauncherRoot {
@@ -371,72 +445,139 @@ impl LauncherRoot {
             )
     }
 
-    pub(super) fn settings_view(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn settings_view(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         if self.preferences_ui.installations.is_none() && !self.preferences_ui.scanning {
             self.scan_launcher_java(cx);
         }
         let t = self.theme.clone();
         let section = self.preferences_ui.section;
+        let section_label = SECTIONS
+            .iter()
+            .find(|(value, ..)| *value == section)
+            .map_or("", |(_, label, ..)| *label);
+        let query = self.settings_search.text.trim().to_lowercase();
+        let matches: Vec<_> = SECTIONS
+            .into_iter()
+            .filter(|(_, label, _, keywords)| {
+                label.to_lowercase().contains(&query) || keywords.contains(query.as_str())
+            })
+            .collect();
+        let hex = &self.data.settings.hex_field;
+        let evangelion = t.preset_id == "evangelion";
+        let found: Vec<_> = if query.is_empty() {
+            Vec::new()
+        } else {
+            SETTINGS
+                .into_iter()
+                .filter(|(_, title, keywords, shown)| {
+                    let visible = match shown {
+                        Shown::Always => true,
+                        Shown::Hex => evangelion,
+                        Shown::Spread => evangelion && hex.mode == HexMode::Spread,
+                        Shown::Labels => evangelion && hex.labels,
+                    };
+                    visible
+                        && (title.to_lowercase().contains(&query)
+                            || keywords.contains(query.as_str()))
+                })
+                .collect()
+        };
+        let empty = matches.is_empty() && found.is_empty();
+        let results = (!found.is_empty()).then(|| {
+            div()
+                .mt_3()
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .px_2()
+                        .pb_1()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(t.muted_foreground())
+                        .child("SETTINGS"),
+                )
+                .children(found.into_iter().map(|(value, title, ..)| {
+                    let section_name = SECTIONS
+                        .iter()
+                        .find(|(s, ..)| *s == value)
+                        .map_or("", |(_, label, ..)| *label);
+                    btn(&t, "", ButtonVariant::Ghost)
+                        .id(format!("setting-result:{title}"))
+                        .aria_label(format!("{title}, in {section_name}"))
+                        .debug_selector({
+                            let selector = format!("setting-result:{title}");
+                            move || selector.clone().into()
+                        })
+                        .h_auto()
+                        .w_full()
+                        .py_1()
+                        .px_2()
+                        .rounded(px(6.0))
+                        .flex_col()
+                        .items_start()
+                        .gap_0()
+                        .child(div().text_color(t.foreground()).child(title))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(t.muted_foreground())
+                                .child(section_name),
+                        )
+                        .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                            v.preferences_ui.section = value;
+                            v.preferences_ui.scroll_to = Some(title);
+                            v.settings_search = FieldState::empty();
+                            cx.notify();
+                        }))
+                }))
+        });
+        let search = self.field("settings-search", "Search", cx);
         let sidebar = div()
             .id("preferences-sidebar")
-            .w(px(216.0))
+            .w(px(200.0))
             .h_full()
             .min_h_0()
             .overflow_y_scroll()
             .flex_shrink_0()
-            .pt(px(24.0))
-            .pb_5()
-            .pr_4()
+            .p_2()
+            .bg(tint(t.secondary(), 0.35))
             .border_r_1()
             .border_color(tint(t.border(), 0.75))
+            .child(div().mb_2().child(search))
+            .when(empty, |el| {
+                el.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .text_size(px(12.0))
+                        .text_color(t.muted_foreground())
+                        .child("No matching settings"),
+                )
+            })
             .child(
                 div()
-                    .px_3()
-                    .mb_4()
-                    .child(
-                        div()
-                            .text_size(px(18.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(t.foreground())
-                            .child("Settings"),
-                    )
-                    .child(
-                        div()
-                            .mt_1()
-                            .text_size(px(12.0))
-                            .text_color(t.muted_foreground())
-                            .child("Launcher preferences"),
-                    ),
-            )
-            .child(
-                div().flex().flex_col().gap_1().children(
-                    [
-                        (Section::Java, "Java", "terminal"),
-                        (Section::Appearance, "Appearance", "sliders-horizontal"),
-                        (Section::Shortcuts, "Shortcuts", "keyboard"),
-                        (Section::Backups, "Backups", "copy"),
-                        (Section::ConfigProfiles, "Config profiles", "sliders-horizontal"),
-                        (Section::Updates, "Updates", "arrow-up-circle"),
-                        (Section::About, "About", "info"),
-                    ]
-                    .into_iter()
-                    .map(|(value, label, glyph)| {
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .children(matches.into_iter().map(|(value, label, glyph, _)| {
                         let active = value == section;
                         btn(&t, "", ButtonVariant::Ghost)
                             .id(format!("launcher-preference:{label}"))
                             .aria_label(label)
+                            .aria_selected(active)
                             .debug_selector({
                                 let selector = format!("launcher-preference:{label}");
                                 move || selector.clone().into()
                             })
-                            .relative()
-                            .h(px(36.0))
+                            .h(px(32.0))
                             .w_full()
                             .justify_start()
-                            .px_3()
-                            .rounded(px(7.0))
+                            .px_2()
+                            .rounded(px(6.0))
                             .bg(if active {
-                                tint(t.primary(), 0.12)
+                                tint(t.secondary(), 0.9)
                             } else {
                                 gpui::rgba(0x00000000)
                             })
@@ -450,18 +591,6 @@ impl LauncherRoot {
                             } else {
                                 FontWeight::MEDIUM
                             })
-                            .when(active, |el| {
-                                el.child(
-                                    div()
-                                        .absolute()
-                                        .left_0()
-                                        .top(px(7.0))
-                                        .bottom(px(7.0))
-                                        .w(px(3.0))
-                                        .rounded_full()
-                                        .bg(t.primary()),
-                                )
-                            })
                             .child(icon(glyph, 15.0))
                             .child(label)
                             .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
@@ -470,7 +599,12 @@ impl LauncherRoot {
                             }))
                     }),
                 ),
-            );
+            )
+            .children(results);
+        let scroll = self.preferences_ui.scroll.clone();
+        if let Some(title) = self.preferences_ui.scroll_to.take() {
+            crate::ui::SCROLL_TARGET.set(Some((title, scroll.clone())));
+        }
         let mut content = div().flex_1().min_w_0().flex().flex_col().gap_4();
         match section {
             Section::Java => {
@@ -720,31 +854,72 @@ impl LauncherRoot {
                     .child(error.clone()),
             );
         }
-        div().flex_1().min_h_0().flex().justify_start().child(
-            div()
-                .id("launcher-preferences")
-                .w_full()
-                .h_full()
-                .max_w(px(1024.0))
-                .min_h_0()
-                .px_4()
-                .flex()
-                .items_stretch()
-                .gap_6()
-                .child(sidebar)
-                .child(
-                    div()
-                        .id("launcher-preferences-content")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .pt(px(20.0))
-                        .pb_4()
-                        .child(content),
-                ),
-        )
+        // Rows that matched the target were built above; the target lasts one frame.
+        crate::ui::SCROLL_TARGET.set(None);
+        let header = div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .h(px(44.0))
+            .px_4()
+            .gap_2()
+            .border_b_1()
+            .border_color(tint(t.border(), 0.75))
+            .text_size(px(13.0))
+            .child(div().text_color(t.muted_foreground()).child("Settings"))
+            .child(div().text_color(t.muted_foreground()).child("/"))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(t.foreground())
+                    .child(section_label),
+            )
+            .child(div().flex_1())
+            .child(
+                icon_btn(&t, "x", ButtonVariant::Ghost)
+                    .id("settings-close")
+                    .aria_label("Close settings")
+                    .debug_selector(|| "settings-close".into())
+                    .size(px(28.0))
+                    .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| v.close_settings(cx))),
+            );
+        div()
+            .id("launcher-preferences")
+            .w_full()
+            .max_w(px(1024.0))
+            .h_full()
+            .min_h_0()
+            .flex()
+            .overflow_hidden()
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(t.border())
+            .bg(t.background())
+            .shadow_lg()
+            // Clicks inside the card must not reach the backdrop, which closes it.
+            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(sidebar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("launcher-preferences-content")
+                            .track_scroll(&scroll)
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_6()
+                            .pt(px(20.0))
+                            .pb_4()
+                            .child(content),
+                    ),
+            )
     }
 }
 
@@ -759,6 +934,96 @@ mod tests {
         sync::Arc,
         time::{Duration, Instant},
     };
+
+    #[gpui::test]
+    async fn settings_modal_closes_back_to_the_page_beneath(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["a"]);
+        let (window, root) = fixture.open(cx, |root| {
+            root.tab = super::super::Tab::Accounts;
+            root.preferences_ui.installations = Some(Vec::new());
+        });
+        Fixture::click(cx, window, "toolbar-settings");
+        Fixture::click(cx, window, "settings-close");
+        root.read_with(cx, |v, _| assert_eq!(v.tab, super::super::Tab::Accounts));
+        Fixture::click(cx, window, "toolbar-settings");
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.simulate_keystrokes("escape");
+        }
+        root.read_with(cx, |v, _| assert_eq!(v.tab, super::super::Tab::Accounts));
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    async fn settings_search_filters_sections_by_name_and_keyword(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["a"]);
+        let (window, _root) = fixture.open(cx, |root| {
+            root.tab = super::super::Tab::Settings;
+            root.preferences_ui.installations = Some(Vec::new());
+        });
+        Fixture::click(cx, window, "field-settings-search");
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.update(|_, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("Theme".into()))
+            });
+            visual.simulate_keystrokes("ctrl-v");
+        }
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        assert!(visual
+            .debug_bounds("launcher-preference:Appearance")
+            .is_some());
+        assert!(visual.debug_bounds("launcher-preference:Java").is_none());
+        // Evangelion-only rows stay hidden under other themes.
+        assert!(visual.debug_bounds("setting-result:Hex field").is_none());
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    async fn settings_search_result_scrolls_to_its_row(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["a"]);
+        let (window, root) = fixture.open_sized(cx, size(px(1000.), px(600.)), |root| {
+            root.tab = super::super::Tab::Settings;
+            root.preferences_ui.installations = Some(Vec::new());
+            root.settings_search = FieldState::new("window size");
+        });
+        Fixture::click(cx, window, "setting-result:Window size");
+        for _ in 0..2 {
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+        }
+        assert!(root.read_with(cx, |v, _| v.preferences_ui.scroll.offset().y) < px(0.));
+        let field = VisualTestContext::from_window(window.into(), cx)
+            .debug_bounds("field-settings-width")
+            .unwrap();
+        assert!(field.top() > px(0.) && field.bottom() < px(600.), "{field:?}");
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    async fn settings_search_finds_a_setting_and_opens_its_section(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["a"]);
+        let (window, root) = fixture.open(cx, |root| {
+            root.tab = super::super::Tab::Settings;
+            root.preferences_ui.installations = Some(Vec::new());
+        });
+        Fixture::click(cx, window, "field-settings-search");
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.update(|_, cx| {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string("retention".into()))
+            });
+            visual.simulate_keystrokes("ctrl-v");
+        }
+        Fixture::click(cx, window, "setting-result:Backup retention");
+        root.read_with(cx, |v, _| {
+            assert!(v.preferences_ui.section == Section::Backups);
+            assert!(v.settings_search.text.is_empty());
+        });
+        fixture.cleanup();
+    }
 
     #[gpui::test]
     async fn shortcut_capture_persists_and_rejects_reserved_combos(cx: &mut TestAppContext) {

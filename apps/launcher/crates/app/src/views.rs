@@ -158,6 +158,8 @@ pub struct LauncherRoot {
     profile_issues: Vec<String>,
     status_after_refresh: Option<String>,
     pub tab: Tab,
+    /// The page shown behind the Settings modal.
+    settings_under: Tab,
     pub selected_id: Option<String>,
     log_scroll: UniformListScrollHandle,
     window_handle: Option<gpui::AnyWindowHandle>,
@@ -176,6 +178,8 @@ pub struct LauncherRoot {
     settings_height: FieldState,
     /// Hex Field plate eyebrow, title and subtitle.
     hex_text: [FieldState; 3],
+    /// Filters the Settings section list.
+    settings_search: FieldState,
     preferences_ui: PreferencesUi,
     themes_ui: themes::ThemesUi,
     vsx_ui: vsx_themes::OpenVsxUi,
@@ -232,6 +236,7 @@ impl LauncherRoot {
             profile_issues: Vec::new(),
             status_after_refresh: None,
             tab: Tab::Instances,
+            settings_under: Tab::Instances,
             selected_id: None,
             log_scroll: UniformListScrollHandle::new(),
             window_handle: None,
@@ -248,6 +253,7 @@ impl LauncherRoot {
             settings_width,
             settings_height,
             hex_text,
+            settings_search: FieldState::empty(),
             preferences_ui: PreferencesUi::default(),
             themes_ui: Default::default(),
             vsx_ui: Default::default(),
@@ -704,6 +710,7 @@ impl LauncherRoot {
             (_, "hex-eyebrow") => &self.hex_text[0],
             (_, "hex-title") => &self.hex_text[1],
             (_, "hex-subtitle") => &self.hex_text[2],
+            (_, "settings-search") => &self.settings_search,
             (_, "mods-search") => &self.mods_ui.search,
             _ => &self.fallback_field,
         }
@@ -728,6 +735,7 @@ impl LauncherRoot {
             (_, "hex-eyebrow") => &mut self.hex_text[0],
             (_, "hex-title") => &mut self.hex_text[1],
             (_, "hex-subtitle") => &mut self.hex_text[2],
+            (_, "settings-search") => &mut self.settings_search,
             (_, "mods-search") => &mut self.mods_ui.search,
             _ => &mut self.fallback_field,
         }
@@ -789,6 +797,7 @@ impl LauncherRoot {
                 "hex-eyebrow" => "Field plate unit line",
                 "hex-title" => "Field plate title",
                 "hex-subtitle" => "Field plate subtitle",
+                "settings-search" => "Search settings",
                 "mods-search" => "Search mods",
                 "new-name" => "Instance name",
                 "new-group" => "Instance group",
@@ -1131,6 +1140,13 @@ impl LauncherRoot {
     }
 }
 
+impl LauncherRoot {
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.tab = self.settings_under;
+        cx.notify();
+    }
+}
+
 impl Render for LauncherRoot {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.window_handle = Some(window.window_handle());
@@ -1147,10 +1163,16 @@ impl Render for LauncherRoot {
         );
         self.theme.window_material = self.backdrop.effective;
         self.theme.window_tint_opacity = self.data.settings.window_tint_opacity;
-        let modal = self.dialog.is_some();
-        if self.tab != Tab::Settings || modal {
+        let dialog_open = self.dialog.is_some();
+        let settings_open = self.tab == Tab::Settings;
+        // Settings is a modal too: it traps focus and Escape closes it.
+        let modal = dialog_open || settings_open;
+        if !settings_open || dialog_open {
             self.preferences_ui.capture_slot = None;
             self.preferences_ui.shortcut_error = None;
+        }
+        if !settings_open {
+            self.settings_under = self.tab;
         }
         let modal_focus = self
             .modal_focus
@@ -1161,11 +1183,10 @@ impl Render for LauncherRoot {
         }
         self.modal_visible = modal;
         let t = self.theme.clone();
-        let content = match self.tab {
-            Tab::Instances => self.instances_view(window, cx).into_any_element(),
+        let content = match self.settings_under {
             Tab::Processes => self.processes_view(cx).into_any_element(),
             Tab::Accounts => self.accounts_view(cx).into_any_element(),
-            Tab::Settings => self.settings_view(cx).into_any_element(),
+            Tab::Instances | Tab::Settings => self.instances_view(window, cx).into_any_element(),
         };
         let capture_focus = modal_focus.clone();
         let mut recovery = div().id("profile-recovery");
@@ -1200,7 +1221,7 @@ impl Render for LauncherRoot {
                     }
                     return;
                 }
-                if v.dialog.is_none() {
+                if !modal {
                     if let Some(slot) = v.launch_shortcut_slot(&event.keystroke) {
                         v.activate_launch_slot(slot, cx);
                         cx.stop_propagation();
@@ -1244,8 +1265,10 @@ impl Render for LauncherRoot {
                         // Let the native editor handle Find/IME Escape before
                         // global popup dismissal consumes the event.
                         return;
-                    } else if modal {
+                    } else if v.dialog.is_some() {
                         v.close_dialog(cx);
+                    } else if v.tab == Tab::Settings {
+                        v.close_settings(cx);
                     } else {
                         v.workspace_ui.menu = None;
                         v.add_menu = None;
@@ -1282,6 +1305,32 @@ impl Render for LauncherRoot {
             .flatten()
         {
             root = root.child(popup);
+        }
+        if settings_open {
+            let mut overlay = div()
+                .id("settings-modal")
+                .role(gpui::accesskit::Role::Dialog)
+                .aria_label("Settings")
+                .tab_group()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .px(px(40.0))
+                .py(px(32.0))
+                .bg(gpui::rgba(0x0000008c))
+                .occlude()
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|v, _, _, cx| v.close_settings(cx)),
+                )
+                .child(self.settings_view(cx));
+            // A dialog opened from Settings takes the focus trap.
+            if !dialog_open {
+                overlay = overlay.track_focus(&modal_focus);
+            }
+            root = root.child(overlay);
         }
         if let Some(dialog) = self.render_dialog(cx) {
             root = root.child(

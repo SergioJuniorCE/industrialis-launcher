@@ -755,10 +755,41 @@ pub fn folder_tab_filler(theme: &ActiveTheme) -> Div {
 
 pub fn section_title(theme: &ActiveTheme, text: &str) -> Div {
     div()
+        .relative()
         .text_size(px(13.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.foreground())
         .child(text.to_string())
+        .children(scroll_anchor(text))
+}
+
+thread_local! {
+    /// The heading a Settings search result asked for, and the scroll view to move.
+    /// Set only while Settings builds its content for one frame.
+    pub static SCROLL_TARGET: std::cell::RefCell<Option<(&'static str, gpui::ScrollHandle)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Inside the heading named by `SCROLL_TARGET`, scrolls its view so the heading sits at the top.
+/// Give the heading `.relative()`.
+pub fn scroll_anchor(title: &str) -> Option<gpui::Canvas<()>> {
+    let handle = SCROLL_TARGET.with_borrow(|target| {
+        target
+            .as_ref()
+            .filter(|(name, _)| *name == title)
+            .map(|(_, handle)| handle.clone())
+    })?;
+    let anchor = gpui::canvas(
+        move |bounds, window, _| {
+            let view = handle.bounds();
+            let offset = handle.offset();
+            let y = offset.y - (bounds.top() - view.top()) + px(12.0);
+            handle.set_offset(gpui::point(offset.x, y.min(px(0.0))));
+            window.refresh();
+        },
+        |_, _, _, _| {},
+    );
+    Some(anchor.absolute().top_0().left_0().size_0())
 }
 
 pub fn empty_state(theme: &ActiveTheme, text: &str) -> Div {
