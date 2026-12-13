@@ -15,10 +15,12 @@ use industrialis_core::{
 
 pub(super) fn heading(text: &str, theme: &ActiveTheme) -> Div {
     div()
+        .relative()
         .text_size(px(13.0))
         .text_color(theme.foreground())
         .font_weight(FontWeight::SEMIBOLD)
         .child(text.to_owned())
+        .children(crate::ui::scroll_anchor(text))
 }
 
 pub(super) fn setting_row(
@@ -28,6 +30,7 @@ pub(super) fn setting_row(
     control: impl gpui::IntoElement,
 ) -> Div {
     div()
+        .relative()
         .flex()
         .flex_wrap()
         .items_center()
@@ -55,6 +58,7 @@ pub(super) fn setting_row(
                 ),
         )
         .child(control)
+        .children(crate::ui::scroll_anchor(title))
 }
 
 /// Native elements, rather than image assets, keep previews accurate for every

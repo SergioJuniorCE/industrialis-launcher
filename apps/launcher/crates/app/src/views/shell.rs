@@ -9,7 +9,12 @@ use industrialis_core::launcher_settings::ThemeMode;
 
 impl LauncherRoot {
     fn nav_button(&self, tab: Tab, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let selected = self.tab == tab;
+        let page = if self.tab == Tab::Settings {
+            self.settings_under
+        } else {
+            self.tab
+        };
+        let selected = page == tab;
         let t = &self.theme;
         let glyph = match tab {
             Tab::Instances => "boxes",
