@@ -1,15 +1,18 @@
 <!-- industrialis-launcher-release-v1 -->
 
-# Industrialis Launcher 0.7.1
+# Industrialis Launcher 0.8.0
 
-This patch release fixes stale pack configs and version labels after updating older instances, hardens pack-cache concurrency and nested-instance updates, and polishes Windows packaging and dialogs.
+This release adds GTNH tweak setup with file review and undo, an Evangelion theme with an animated hex field backdrop and per-theme fonts, and a searchable settings modal, and it simplifies instance settings.
 
-## Fixes
+## Highlights
 
-- Pack updates now re-download the previous pack as a baseline when it has aged out of the 30-day cache, preventing untouched configs such as `microblocks.cfg` from staying on an older pack version and breaking multiplayer connections.
-- Pack-owned version markers (`version.txt`, `GTNewHorizons/dreamcraft.cfg`, and `DreamCoreMod.properties`) and `microblocks.cfg` registries stay synchronized with the installed pack across updates, reinstalls, editor saves, and launches while preserving user edits.
-- Update baseline snapshots, concurrent pack-cache writes, nested-instance world backups, and update-as-new instance reservations are hardened against races and fallback losses.
-- Windows packaging now supports Authenticode signing and rejects delay-loaded external MSVC runtimes, and group dialog confirm buttons match their action.
+- New instance setup asks whether to customize GTNH or keep the pack defaults. Choose individual tweaks or a saved profile, and the choice applies to every world in the instance.
+- Instance settings → Tweaks shows the actual file values before applying a change, reports settings that are missing, and rejects stale previews. Undo covers the most recent application per instance for the current session and refuses to overwrite later file edits.
+- Settings → Config profiles offers 14 searchable tweaks adapted from GTNH Tweaks, targeting GTNH 2.9.2. The raw editor is still available.
+- A built-in Evangelion preset (amber on black, vermilion alerts, square corners), plus an animated native hex field backdrop with operation, breach and spread modes. Mode, style, intensity, bands, frame, pointer effects and nameplate text are configured in Appearance.
+- Themes can name their own UI and monospace fonts. Barlow Condensed and Share Tech Mono are embedded for the Evangelion preset; other presets keep Segoe UI Variable and Consolas.
+- Settings opens as a centered modal over the current page. Escape, the close button or the backdrop returns, focus stays inside the modal, and the sidebar search filters sections and lists matching individual settings, opening and scrolling to the one you pick.
+- Instance settings use folder tabs with collapsible sections, and min/max memory now have whole-GB sliders kept in sync with the exact MiB fields.
 
 ## Downloads
 
