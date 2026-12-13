@@ -16,6 +16,89 @@ pub enum ThemeMode {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HexMode {
+    #[default]
+    Operation,
+    Breach,
+    Spread,
+}
+
+/// FIELD_SKIN variants from the ff.bio Hex Field.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HexStyle {
+    #[default]
+    Original,
+    Modern,
+    Mono,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HexBands {
+    #[default]
+    Both,
+    Top,
+    Bottom,
+    None,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpreadCurve {
+    #[default]
+    Linear,
+    Exponential,
+    Logistic,
+    EaseOut,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HexSettings {
+    pub mode: HexMode,
+    pub intensity: u8,
+    pub labels: bool,
+    pub reduce_motion: bool,
+    pub style: HexStyle,
+    pub frame: bool,
+    pub bands: HexBands,
+    pub interactive: bool,
+    pub spread_seconds: u8,
+    pub spread_curve: SpreadCurve,
+    pub spread_loop: bool,
+    /// Plate lines; blank uses the built-in text.
+    pub eyebrow: String,
+    pub title: String,
+    pub subtitle: String,
+}
+
+pub const HEX_TEXT_LIMIT: usize = 40;
+
+impl Default for HexSettings {
+    fn default() -> Self {
+        Self {
+            mode: HexMode::Operation,
+            intensity: 74,
+            labels: false,
+            reduce_motion: false,
+            style: HexStyle::Original,
+            frame: true,
+            bands: HexBands::Both,
+            interactive: true,
+            spread_seconds: 8,
+            spread_curve: SpreadCurve::Linear,
+            // The original plays once; a launcher background needs to keep going.
+            spread_loop: true,
+            eyebrow: String::new(),
+            title: String::new(),
+            subtitle: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowMaterial {
     #[default]
@@ -149,6 +232,7 @@ pub struct LauncherSettingsData {
     pub extra_fields: serde_json::Map<String, serde_json::Value>,
     pub theme_mode: ThemeMode,
     pub theme_preset: String,
+    pub hex_field: HexSettings,
     #[serde(default)]
     pub window_material: WindowMaterial,
     #[serde(default = "default_window_tint_opacity")]
@@ -210,6 +294,7 @@ impl Default for LauncherSettingsData {
             extra_fields: Default::default(),
             theme_mode: ThemeMode::Dark,
             theme_preset: DEFAULT_THEME_PRESET_ID.to_string(),
+            hex_field: HexSettings::default(),
             window_material: WindowMaterial::Opaque,
             window_tint_opacity: default_window_tint_opacity(),
             theme_overrides: ThemeOverrides::default(),
@@ -268,6 +353,15 @@ pub fn parse_launcher_settings_json(raw: &str) -> LauncherSettingsData {
             "light" => ThemeMode::Light,
             _ => ThemeMode::Dark,
         };
+    }
+    if let Some(raw) = obj.get("hex_field") {
+        settings.hex_field = serde_json::from_value(raw.clone()).unwrap_or_default();
+        let hex = &mut settings.hex_field;
+        hex.intensity = hex.intensity.min(100);
+        hex.spread_seconds = hex.spread_seconds.clamp(1, 60);
+        for text in [&mut hex.eyebrow, &mut hex.title, &mut hex.subtitle] {
+            *text = text.chars().take(HEX_TEXT_LIMIT).collect();
+        }
     }
     if let Some(preset) = get_str("theme_preset") {
         if !preset.is_empty() {
@@ -442,8 +536,14 @@ mod tests {
         assert_eq!(parse_launcher_settings_json(&saved), nightly);
         for (raw, expected) in [
             ("{}", None),
-            (r#"{"update_channel":"stable"}"#, Some(UpdateChannel::Stable)),
-            (r#"{"update_channel":"preview"}"#, Some(UpdateChannel::Preview)),
+            (
+                r#"{"update_channel":"stable"}"#,
+                Some(UpdateChannel::Stable),
+            ),
+            (
+                r#"{"update_channel":"preview"}"#,
+                Some(UpdateChannel::Preview),
+            ),
             (r#"{"update_channel":"beta"}"#, None),
             (r#"{"update_channel":null}"#, None),
         ] {

@@ -9,6 +9,8 @@ pub fn theme_fonts() -> Vec<Cow<'static, [u8]>> {
         &include_bytes!("../assets/fonts/BarlowCondensed-SemiBold.ttf")[..],
         &include_bytes!("../assets/fonts/BarlowCondensed-Bold.ttf")[..],
         &include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf")[..],
+        // Subset to the Hex Field nameplate glyphs and ASCII (pyftsubset).
+        &include_bytes!("../assets/fonts/ShipporiMinchoB1-ExtraBold-Subset.ttf")[..],
     ]
     .into_iter()
     .map(Cow::Borrowed)
