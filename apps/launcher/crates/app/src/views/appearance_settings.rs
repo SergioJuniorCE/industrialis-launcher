@@ -6,7 +6,10 @@ use crate::{
 };
 use gpui::{div, prelude::*, px, relative, Context, Div, FontWeight};
 use industrialis_core::{
-    launcher_settings::{ThemeMode, WindowMaterial},
+    launcher_settings::{
+        HexBands, HexMode, HexSettings, HexStyle, SpreadCurve, ThemeMode, WindowMaterial,
+        HEX_TEXT_LIMIT,
+    },
     theme::ThemePreset,
 };
 
@@ -116,16 +119,11 @@ fn launcher_preview(theme: &ActiveTheme) -> Div {
                                 .items_center()
                                 .justify_center()
                                 .gap_1()
-                                .child(
-                                    div()
-                                        .size(px(14.))
-                                        .rounded(px(3.))
-                                        .bg(if selected {
-                                            theme.primary()
-                                        } else {
-                                            theme.secondary()
-                                        }),
-                                )
+                                .child(div().size(px(14.)).rounded(px(3.)).bg(if selected {
+                                    theme.primary()
+                                } else {
+                                    theme.secondary()
+                                }))
                                 .child(
                                     div()
                                         .w(px(20.))
@@ -157,20 +155,8 @@ fn launcher_preview(theme: &ActiveTheme) -> Div {
                                         .rounded_full()
                                         .bg(theme.foreground()),
                                 )
-                                .child(
-                                    div()
-                                        .w(px(48.))
-                                        .h(px(4.))
-                                        .rounded_full()
-                                        .bg(theme.muted()),
-                                )
-                                .child(
-                                    div()
-                                        .w(px(40.))
-                                        .h(px(4.))
-                                        .rounded_full()
-                                        .bg(theme.muted()),
-                                ),
+                                .child(div().w(px(48.)).h(px(4.)).rounded_full().bg(theme.muted()))
+                                .child(div().w(px(40.)).h(px(4.)).rounded_full().bg(theme.muted())),
                         )
                         .child(div().h(px(10.)).rounded(px(3.)).bg(theme.primary())),
                 ),
@@ -228,6 +214,232 @@ pub(super) fn theme_swatches(preset: &ThemePreset, selected: bool, theme: &Activ
 }
 
 impl LauncherRoot {
+    /// Copy the plate text fields into the settings, trimmed to the stored limit.
+    pub(super) fn save_hex_text(&mut self, cx: &mut Context<Self>) {
+        let [eyebrow, title, subtitle] = self
+            .hex_text
+            .clone()
+            .map(|field| field.text.chars().take(HEX_TEXT_LIMIT).collect::<String>());
+        let hex = &mut self.data.settings.hex_field;
+        hex.eyebrow = eyebrow;
+        hex.title = title;
+        hex.subtitle = subtitle;
+        self.persist_launcher_preferences(cx);
+    }
+
+    fn hex_controls(&mut self, cx: &mut Context<Self>) -> Div {
+        let t = self.theme.clone();
+        let field = self.data.settings.hex_field.clone();
+        // One segmented row per enum setting; each click saves immediately.
+        fn choices<T: Copy + PartialEq + 'static>(
+            t: &ActiveTheme,
+            id: &'static str,
+            current: T,
+            options: &[(T, &'static str)],
+            set: fn(&mut HexSettings, T),
+            cx: &mut Context<LauncherRoot>,
+        ) -> Div {
+            segmented_control(t).children(options.iter().map(|&(value, label)| {
+                segment(t, label, current == value)
+                    .debug_selector(move || format!("{id}:{label}").into())
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        set(&mut v.data.settings.hex_field, value);
+                        v.persist_launcher_preferences(cx);
+                        cx.notify();
+                    }))
+            }))
+        }
+        fn toggle(
+            t: &ActiveTheme,
+            id: &'static str,
+            label: &'static str,
+            checked: bool,
+            set: fn(&mut HexSettings, bool),
+            cx: &mut Context<LauncherRoot>,
+        ) -> gpui::Stateful<Div> {
+            crate::ui::checkbox_with_id(t, id, "", checked)
+                .aria_label(label)
+                .debug_selector(move || id.into())
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    set(&mut v.data.settings.hex_field, !checked);
+                    v.persist_launcher_preferences(cx);
+                    cx.notify();
+                }))
+        }
+        let stepper = |value: String,
+                       steps: &[(i16, &'static str)],
+                       id: &'static str,
+                       apply: fn(&mut HexSettings, i16),
+                       cx: &mut Context<Self>| {
+            // Scope the buttons' ids: both steppers share labels such as "−1".
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(value)
+                .children(steps.iter().map(|&(step, label)| {
+                    btn(&t, label, ButtonVariant::Outline)
+                        .h(px(26.))
+                        .text_xs()
+                        .aria_label(format!("Change {id} by {step}"))
+                        .debug_selector(move || format!("{id}:{step}").into())
+                        .on_click(cx.listener(move |v, _, _, cx| {
+                            apply(&mut v.data.settings.hex_field, step);
+                            v.persist_launcher_preferences(cx);
+                            cx.notify();
+                        }))
+                }))
+        };
+        let modes = choices(
+            &t,
+            "hex-mode",
+            field.mode,
+            &[
+                (HexMode::Operation, "Operation"),
+                (HexMode::Breach, "Breach"),
+                (HexMode::Spread, "Spread"),
+            ],
+            |h, v| h.mode = v,
+            cx,
+        );
+        let style = choices(
+            &t,
+            "hex-style",
+            field.style,
+            &[
+                (HexStyle::Original, "Original"),
+                (HexStyle::Modern, "Modern"),
+                (HexStyle::Mono, "Mono"),
+            ],
+            |h, v| h.style = v,
+            cx,
+        );
+        let bands = choices(
+            &t,
+            "hex-bands",
+            field.bands,
+            &[
+                (HexBands::Both, "Both"),
+                (HexBands::Top, "Top"),
+                (HexBands::Bottom, "Bottom"),
+                (HexBands::None, "None"),
+            ],
+            |h, v| h.bands = v,
+            cx,
+        );
+        let intensity = stepper(
+            format!("{}%", field.intensity),
+            &[(-10, "−10"), (-1, "−1"), (1, "+1"), (10, "+10")],
+            "hex-intensity",
+            |h, step| h.intensity = (i16::from(h.intensity) + step).clamp(0, 100) as u8,
+            cx,
+        );
+        let mut card = card(&t)
+            .flex()
+            .flex_col()
+            .child(setting_row(&t, "Hex field", "Choose the pattern behind the launcher.", modes))
+            .child(setting_row(&t, "Field style", "Original glows; Modern and Mono are flat.", style))
+            .child(setting_row(
+                &t,
+                "Intensity",
+                "Adjust the size of the glow or the heat of the spread.",
+                intensity,
+            ))
+            .child(setting_row(&t, "Caution bands", "Choose which warning stripes to show.", bands))
+            .child(setting_row(
+                &t,
+                "Frame",
+                "Draw the glowing border along the field's sides.",
+                toggle(&t, "hex-frame", "Show field frame", field.frame, |h, v| h.frame = v, cx),
+            ))
+            .child(setting_row(
+                &t,
+                "Pointer effects",
+                "Light cells under the pointer and ripple on click.",
+                toggle(
+                    &t,
+                    "hex-interactive",
+                    "Field pointer effects",
+                    field.interactive,
+                    |h, v| h.interactive = v,
+                    cx,
+                ),
+            ));
+        if field.mode == HexMode::Spread {
+            let curve = choices(
+                &t,
+                "hex-curve",
+                field.spread_curve,
+                &[
+                    (SpreadCurve::Linear, "Linear"),
+                    (SpreadCurve::Exponential, "Exponential"),
+                    (SpreadCurve::Logistic, "Logistic"),
+                    (SpreadCurve::EaseOut, "Ease out"),
+                ],
+                |h, v| h.spread_curve = v,
+                cx,
+            );
+            let duration = stepper(
+                format!("{} s", field.spread_seconds),
+                &[(-1, "−1"), (1, "+1")],
+                "hex-duration",
+                |h, step| h.spread_seconds = (i16::from(h.spread_seconds) + step).clamp(1, 60) as u8,
+                cx,
+            );
+            card = card
+                .child(setting_row(&t, "Spread curve", "How the spread speeds up over time.", curve))
+                .child(setting_row(&t, "Spread duration", "Seconds to cover the whole field.", duration))
+                .child(setting_row(
+                    &t,
+                    "Repeat spread",
+                    "Restart after a short hold instead of staying covered.",
+                    toggle(
+                        &t,
+                        "hex-loop",
+                        "Repeat spread",
+                        field.spread_loop,
+                        |h, v| h.spread_loop = v,
+                        cx,
+                    ),
+                ));
+        }
+        card = card.child(setting_row(
+            &t,
+            "Field labels",
+            "Show the status plate, tags and alarm behind the workspace.",
+            toggle(&t, "hex-labels", "Show field labels", field.labels, |h, v| h.labels = v, cx),
+        ));
+        if field.labels {
+            let fields = div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .w(px(220.))
+                .child(self.field("hex-eyebrow", "KESTREL-04", cx))
+                .child(self.field("hex-title", "Mode headline", cx))
+                .child(self.field("hex-subtitle", "LOAD AT n% OF LIMIT", cx));
+            card = card.child(setting_row(
+                &t,
+                "Plate text",
+                "Unit, title and subtitle. Leave a line blank for its default.",
+                fields,
+            ));
+        }
+        card.child(setting_row(
+            &t,
+            "Reduce motion",
+            "Freeze the field and warning stripes and disable click ripples.",
+            toggle(
+                &t,
+                "hex-motion",
+                "Reduce field motion",
+                field.reduce_motion,
+                |h, v| h.reduce_motion = v,
+                cx,
+            ),
+        ))
+    }
     pub(super) fn appearance_view(&mut self, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
         let scheme = div().flex().gap_3().children(
@@ -423,6 +635,9 @@ impl LauncherRoot {
             )
             .child(heading("Color scheme", &t))
             .child(scheme)
+            .when(t.preset_id == "evangelion", |el| {
+                el.child(self.hex_controls(cx))
+            })
             .child(div().mt_3().child(theme_header))
             .child(self.theme_gallery(cx))
             .child(self.openvsx_theme_browser(cx))

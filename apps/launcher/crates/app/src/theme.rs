@@ -8,6 +8,32 @@ use industrialis_core::theme::{
     merge_overrides_into_tokens, resolve_preset_or_default, tokens_for_preset, ThemeTokens,
 };
 
+/// FIELD_SKIN and caution bands from ff.bio/r/eva-ui.json and eva-hex-field.json.
+#[derive(Clone, Copy)]
+pub struct HexPalette {
+    pub frame: Rgba,
+    pub background: [Rgba; 3],
+    pub wire: [Rgba; 4],
+    pub wire_width: f32,
+    pub ruler_width: f32,
+    pub ruler_alpha: f32,
+    pub cells: [Rgba; 3],
+    pub bloom: Rgba,
+    /// Vertical grille and horizontal scanline opacity.
+    pub grille: [f32; 2],
+    /// The original skin glows; modern and mono turn halation off.
+    pub glow: bool,
+    pub stripe: Rgba,
+    /// Stripe repeat and stripe share of it; modern and mono use a 1 px hatch.
+    pub stripe_pitch: f32,
+    pub stripe_fill: f32,
+    pub band: Rgba,
+    pub border: Rgba,
+    pub plate: Rgba,
+    pub label: Rgba,
+    pub eyebrow: Rgba,
+    pub original: bool,
+}
 #[derive(Debug, Clone)]
 pub struct ActiveTheme {
     pub tokens: ThemeTokens,
@@ -24,6 +50,116 @@ pub struct ActiveTheme {
 }
 
 impl ActiveTheme {
+    pub fn hex_palette(
+        &self,
+        mode: industrialis_core::launcher_settings::HexMode,
+        style: industrialis_core::launcher_settings::HexStyle,
+    ) -> HexPalette {
+        use crate::ui::tint;
+        use gpui::{rgb, rgba};
+        use industrialis_core::launcher_settings::{HexMode, HexStyle};
+        let dark = self.dark;
+        let surface = |hex: u32| {
+            if dark {
+                self.window_surface(rgb(hex))
+            } else {
+                self.window_background()
+            }
+        };
+        let wires = |hexes: [u32; 4], alpha: f32| {
+            hexes.map(|hex| tint(rgb(hex), if dark { alpha } else { 0.32 }))
+        };
+        let spread = mode == HexMode::Spread;
+        let breach = mode != HexMode::Operation;
+        let mut palette = match style {
+            HexStyle::Original => HexPalette {
+                frame: rgb(0xe06a26),
+                background: [0x08051a, 0x04080b, 0x051408].map(surface),
+                wire: wires([0x2f3ac2, 0x1f6192, 0x1e8e62, 0x2ac448], 0.72),
+                wire_width: 1.05,
+                ruler_width: 1.5,
+                ruler_alpha: 0.92,
+                cells: if breach {
+                    [0xf2322cf2, 0xa41e1ac2, 0x4c111180]
+                } else {
+                    [0xf4662af0, 0xba3a1eb8, 0x601c1270]
+                }
+                .map(rgba),
+                bloom: if breach {
+                    rgba(0xeb2a223d)
+                } else {
+                    rgba(0xf46c2a38)
+                },
+                grille: [0.2, 0.1],
+                glow: true,
+                stripe: rgb(0xeaa626),
+                stripe_pitch: 25.0 / 0.8829476, // CSS gradient at -62 degrees
+                stripe_fill: 0.52,
+                band: rgb(0x47190d),
+                border: rgb(0xf08724),
+                plate: rgb(0x3d0e0a),
+                label: rgb(0xf49058),
+                eyebrow: rgb(0xff9d4c),
+                original: true,
+            },
+            HexStyle::Modern | HexStyle::Mono => {
+                let modern = style == HexStyle::Modern;
+                let line = self.border();
+                HexPalette {
+                    frame: line,
+                    background: [surface(if modern { 0x18181b } else { 0x171717 }); 3],
+                    wire: if modern {
+                        wires([0x5a69c4, 0x4b58a8, 0x3f4a8f, 0x353f7a], 0.55)
+                    } else {
+                        wires([0x6a6a6a, 0x5c5c5c, 0x505050, 0x464646], 0.7)
+                    },
+                    wire_width: 1.,
+                    ruler_width: 1.,
+                    ruler_alpha: 0.9,
+                    cells: match (modern, breach) {
+                        (true, true) => [0xe0361cf5, 0x962613d1, 0x54180cb3],
+                        (true, false) => [0xd5b465f5, 0xe0361cc7, 0x7e1f108c],
+                        (false, true) => [0xfffffffa, 0xaaaaaad6, 0x585858b3],
+                        (false, false) => [0xf0f0f0f5, 0x969696c7, 0x4e4e4e99],
+                    }
+                    .map(rgba),
+                    // shortcut: the post-processing bloom tint is not published; reuse the hot cell colour.
+                    bloom: match (modern, breach) {
+                        (true, true) => rgba(0xe0361c1f),
+                        (true, false) => rgba(0xd5b46514),
+                        (false, true) => rgba(0xffffff14),
+                        (false, false) => rgba(0xf0f0f00d),
+                    },
+                    grille: [0., 0.],
+                    glow: false,
+                    stripe: line,
+                    stripe_pitch: 10.,
+                    stripe_fill: 0.1,
+                    band: self.window_background(),
+                    border: line,
+                    plate: self.card(),
+                    label: self.foreground(),
+                    eyebrow: self.foreground(),
+                    original: false,
+                }
+            }
+        };
+        if spread {
+            let (background, wire) = match style {
+                HexStyle::Original => (0x050506, 0x848a9680),
+                HexStyle::Modern => (0x18181b, 0xa1a1aa52),
+                HexStyle::Mono => (0x171717, 0x96969666),
+            };
+            palette.background = [surface(background); 3];
+            palette.wire = [if dark {
+                rgba(wire)
+            } else {
+                tint(rgba(wire), 0.32)
+            }; 4];
+            palette.wire_width = 1.;
+        }
+        palette
+    }
     pub fn from_preferences(
         settings: &industrialis_core::launcher_settings::LauncherSettingsData,
     ) -> Self {

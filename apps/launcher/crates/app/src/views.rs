@@ -32,6 +32,7 @@ mod editor_window;
 mod file_explorer;
 mod file_actions;
 mod explorer_search;
+mod hex_field;
 mod java_chooser;
 mod instance_tile;
 mod library_drag;
@@ -150,6 +151,8 @@ pub struct LauncherRoot {
     settings_retention: FieldState,
     settings_width: FieldState,
     settings_height: FieldState,
+    /// Hex Field plate eyebrow, title and subtitle.
+    hex_text: [FieldState; 3],
     preferences_ui: PreferencesUi,
     themes_ui: themes::ThemesUi,
     vsx_ui: vsx_themes::OpenVsxUi,
@@ -187,6 +190,8 @@ impl LauncherRoot {
         let workspace_ui = WorkspaceUi::load(&data.paths);
         let settings_width = FieldState::new(&data.settings.window.window_width.to_string());
         let settings_height = FieldState::new(&data.settings.window.window_height.to_string());
+        let hex = &data.settings.hex_field;
+        let hex_text = [&hex.eyebrow, &hex.title, &hex.subtitle].map(|text| FieldState::new(text));
         let settings_saved = data.settings.clone();
         let backups_ui = backups::BackupsUi::new(data.paths.clone());
         Self {
@@ -219,6 +224,7 @@ impl LauncherRoot {
             settings_retention,
             settings_width,
             settings_height,
+            hex_text,
             preferences_ui: PreferencesUi::default(),
             themes_ui: Default::default(),
             vsx_ui: Default::default(),
@@ -672,6 +678,9 @@ impl LauncherRoot {
             (_, "settings-retention") => &self.settings_retention,
             (_, "settings-width") => &self.settings_width,
             (_, "settings-height") => &self.settings_height,
+            (_, "hex-eyebrow") => &self.hex_text[0],
+            (_, "hex-title") => &self.hex_text[1],
+            (_, "hex-subtitle") => &self.hex_text[2],
             (_, "mods-search") => &self.mods_ui.search,
             _ => &self.fallback_field,
         }
@@ -693,6 +702,9 @@ impl LauncherRoot {
             (_, "settings-retention") => &mut self.settings_retention,
             (_, "settings-width") => &mut self.settings_width,
             (_, "settings-height") => &mut self.settings_height,
+            (_, "hex-eyebrow") => &mut self.hex_text[0],
+            (_, "hex-title") => &mut self.hex_text[1],
+            (_, "hex-subtitle") => &mut self.hex_text[2],
             (_, "mods-search") => &mut self.mods_ui.search,
             _ => &mut self.fallback_field,
         }
@@ -717,7 +729,10 @@ impl LauncherRoot {
                 }
                 match event {
                     NativeFieldEvent::Change(value) => {
-                        *this.field_state_mut(field_id) = FieldState::new(value)
+                        *this.field_state_mut(field_id) = FieldState::new(value);
+                        if field_id.starts_with("hex-") {
+                            this.save_hex_text(cx);
+                        }
                     }
                     NativeFieldEvent::Focus => this.focused_field = Some(field_id.into()),
                     NativeFieldEvent::Blur => {}
@@ -748,6 +763,9 @@ impl LauncherRoot {
                 "settings-retention" => "Backup retention",
                 "settings-width" => "Launcher width",
                 "settings-height" => "Launcher height",
+                "hex-eyebrow" => "Field plate unit line",
+                "hex-title" => "Field plate title",
+                "hex-subtitle" => "Field plate subtitle",
                 "mods-search" => "Search mods",
                 "new-name" => "Instance name",
                 "new-group" => "Instance group",
@@ -1216,7 +1234,11 @@ impl Render for LauncherRoot {
             .line_height(gpui::relative(1.4))
             .child(self.toolbar(window, cx))
             .child(recovery)
-            .child(div().flex_1().min_h_0().flex().flex_col().child(content))
+            .child(if t.preset_id == "evangelion" {
+                hex_field::workspace(&t, self.data.settings.hex_field.clone(), content, window, cx)
+            } else {
+                div().flex_1().min_h_0().flex().flex_col().child(content)
+            })
             .child(self.footer(cx));
         if let Some(popup) = self
             .dialog
