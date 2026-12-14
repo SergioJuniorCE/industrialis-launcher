@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Industrialis · Launcher studies</title>
+  <style>
+    @font-face {
+      font-family: Barlow;
+      src: url(../apps/launcher/crates/app/assets/fonts/BarlowCondensed-SemiBold.ttf);
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #17181c;
+      color: #fafafa;
+      font:
+        14px "Segoe UI",
+        sans-serif;
+    }
+    header,
+    nav,
+    a,
+    .caption {
+      display: flex;
+      align-items: center;
+    }
+    header {
+      height: 60px;
+      padding: 0 22px;
+      gap: 12px;
+      background: #101114;
+      border-bottom: 1px solid #323339;
+    }
+    header img {
+      width: 32px;
+      height: 32px;
+      object-fit: contain;
+    }
+    h1 {
+      font:
+        22px Barlow,
+        sans-serif;
+      margin: 0;
+      white-space: nowrap;
+    }
+    nav {
+      margin: auto;
+      gap: 4px;
+    }
+    a {
+      color: #b1b2bd;
+      text-decoration: none;
+      gap: 7px;
+      border-radius: 6px;
+      padding: 8px 13px;
+      font-weight: 600;
+    }
+    nav a[aria-current],
+    a:hover {
+      background: #303138;
+      color: white;
+    }
+    svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.7;
+    }
+    aside {
+      color: #a1a2ac;
+      font-size: 13px;
+      text-align: right;
+      min-width: 155px;
+    }
+    main {
+      height: calc(100dvh - 60px);
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: repeat(2, minmax(0, 1fr));
+      gap: 18px 28px;
+      padding: 20px 28px 16px;
+      max-width: calc((100dvh - 184px) * 1.612 + 84px);
+      margin: auto;
+    }
+    article {
+      position: relative;
+      display: grid;
+      grid-template-rows: 1fr 34px;
+      min-width: 0;
+      min-height: 0;
+    }
+    .screen {
+      position: relative;
+      overflow: hidden;
+      border-radius: 8px;
+      background: #101114;
+      box-shadow: 0 0 0 1px #ffffff24;
+    }
+    iframe {
+      position: absolute;
+      inset: 0;
+      border: 0;
+      transform-origin: top left;
+    }
+    .caption {
+      position: absolute;
+      inset: 0;
+      align-items: end;
+      padding: 0 0 2px;
+      gap: 10px;
+      color: white;
+      font-size: 16px;
+    }
+    .caption span {
+      font-weight: 400;
+      font-size: 13px;
+      color: #b3b4be;
+    }
+    .caption svg {
+      margin: 0 0 2px auto;
+    }
+    .caption:hover {
+      background: transparent;
+      color: #ffb67f;
+    }
+    article:has(.caption:hover) .screen {
+      box-shadow: 0 0 0 2px #ffb67f;
+    }
+    main.single {
+      display: block;
+      padding: 0;
+      max-width: none;
+    }
+    .single article {
+      height: 100%;
+      display: block;
+    }
+    .single .screen {
+      height: 100%;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    .single .caption,
+    article[hidden] {
+      display: none;
+    }
+    @media (max-width: 960px) {
+      aside {
+        display: none;
+      }
+      header {
+        padding: 0 10px;
+      }
+      nav {
+        margin-right: 0;
+      }
+      a {
+        padding: 8px;
+      }
+    }
+    @media (max-width: 740px), (max-height: 570px) {
+      header {
+        height: 48px;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+      }
+      h1,
+      header img {
+        display: none;
+      }
+      nav {
+        width: 100%;
+        justify-content: space-around;
+        margin: 0;
+      }
+      nav a {
+        font-size: 12px;
+        padding: 7px 4px;
+      }
+      main {
+        display: block;
+        max-width: 740px;
+        padding: 14px;
+        height: auto;
+      }
+      main:not(.single) article {
+        margin-bottom: 20px;
+        grid-template-rows: auto 34px;
+      }
+      main:not(.single) .screen {
+        aspect-ratio: 1160/720;
+      }
+      main.single {
+        height: calc(100dvh - 48px);
+      }
+    }
+  </style>
+  <header>
+    <img alt="" src="../apps/launcher/crates/app/assets/brand.png" />
+    <h1>Industrialis / Studies</h1>
+    <nav aria-label="Choose a prototype">
+      <a href="#all"
+        ><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 2h6v6H2zM12 2h6v6h-6zM2 12h6v6H2zM12 12h6v6h-6z" /></svg>All</a
+      >
+    </nav>
+    <aside>Simulated launches</aside>
+  </header>
+  <main></main>
+  <script>
+    const concepts = [
+      ["Astra", "Console carousel"],
+      ["Opus", "Cinematic world"],
+      ["Neon", "Drafting table"],
+      ["DeepSeek", "Workshop"],
+    ];
+    const main = document.querySelector("main");
+    const nav = document.querySelector("nav");
+    const fit = new ResizeObserver((entries) => {
+      for (const {
+        target,
+        contentRect: { width, height },
+      } of entries) {
+        if (!width || !height) continue;
+        const frame = target.querySelector("iframe");
+        const scale = Math.min(1, width / 1160, height / 720);
+        frame.style.width = Math.ceil(width / scale) + "px";
+        frame.style.height = Math.ceil(height / scale) + "px";
+        frame.style.transform = "scale(" + scale + ")";
+      }
+    });
+    for (const [name, description] of concepts) {
+      const id = name.toLowerCase();
+      nav.insertAdjacentHTML("beforeend", '<a href="#' + id + '">' + name + "</a>");
+      const item = document.createElement("article");
+      item.dataset.name = id;
+      item.innerHTML = `
+    <div class="screen"><iframe width="1160" height="720" title="${name} prototype" src="${id}.html"></iframe></div>
+    <a class="caption" href="#${id}">${name}<span>${description}</span>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13"/></svg>
+    </a>`;
+      main.append(item);
+      fit.observe(item.firstElementChild);
+    }
+    function select() {
+      const selected = [...nav.children].find((link) => link.hash === location.hash) || nav.firstElementChild;
+      const all = selected === nav.firstElementChild;
+      main.classList.toggle("single", !all);
+      for (const link of nav.children) {
+        if (link === selected) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+      }
+      for (const article of main.children) {
+        article.hidden = !all && article.dataset.name !== selected.hash.slice(1);
+        article.querySelector("iframe").inert = all;
+      }
+      window.scrollTo(0, 0);
+    }
+    window.addEventListener("hashchange", select);
+    select();
+  </script>
+</html>

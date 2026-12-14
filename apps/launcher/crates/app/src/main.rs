@@ -201,6 +201,7 @@ fn main() {
                 |window, cx| {
                     let root = cx.new(|cx| {
                         let mut root = LauncherRoot::new(data);
+                        root.tab = views::Tab::Home;
                         root.set_profile_issues(issues);
                         root.start_backups(cx);
                         root.check_launcher_update(cx);

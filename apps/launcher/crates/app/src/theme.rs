@@ -468,7 +468,7 @@ pub fn parse_radius(value: &str) -> Pixels {
 /// gpui's DirectWrite backend matches WWS family names at normal width, so the
 /// bundled width variants are only reachable through their WWS family there.
 /// shortcut: one known alias; extend the match if more width-variant fonts are bundled.
-fn platform_family(name: &str) -> gpui::SharedString {
+pub(crate) fn platform_family(name: &str) -> gpui::SharedString {
     match name {
         "Barlow Condensed" if cfg!(target_os = "windows") => "Barlow".into(),
         _ => name.to_string().into(),

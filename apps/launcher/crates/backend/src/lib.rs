@@ -15,6 +15,7 @@ pub mod game_target;
 pub mod groups;
 pub mod http;
 pub mod icons;
+pub mod backgrounds;
 pub mod install;
 pub mod instance_guard;
 pub mod instance_ops;

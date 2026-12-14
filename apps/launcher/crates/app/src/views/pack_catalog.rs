@@ -469,6 +469,7 @@ mod tests {
                     dialog.java_type = "java17+".into();
                 }
                 v.submit_install(cx);
+                assert!(!v.groups_ui.busy, "Dialog clicks must not toggle a library group");
                 assert!(v.busy.is_empty());
                 assert!(v.data.launching.is_empty());
             })

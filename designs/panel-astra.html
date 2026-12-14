@@ -1,0 +1,899 @@
+﻿<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Overworld Foundry · Industrialis</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --coal: #191a1d;
+      --edge: #343539;
+      --text: #f7f5ef;
+      --soft: #adaeb5;
+      --gold: #ffbb52;
+      --pad: clamp(15px, 4.4vw, 26px);
+    }
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: var(--coal);
+      color: var(--text);
+      font:
+        14px "Segoe UI Variable",
+        "Segoe UI",
+        sans-serif;
+      display: grid;
+      grid-template-rows: clamp(132px, 29vh, 230px) 44px 1fr auto;
+      height: 100dvh;
+      min-height: 410px;
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+      border: 0;
+      background: #303136;
+      border-radius: 8px;
+      padding: 9px 13px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    button:hover {
+      filter: brightness(1.17);
+    }
+    button:active {
+      transform: translateY(1px);
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--gold);
+      outline-offset: 2px;
+    }
+    svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      fill: none;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex: none;
+    }
+    header {
+      position: relative;
+      isolation: isolate;
+      padding: 0 var(--pad) 17px;
+      display: flex;
+      justify-content: flex-end;
+      align-items: start;
+      flex-direction: column;
+      background: #392a2c;
+    }
+    canvas,
+    header:after {
+      position: absolute;
+      inset: 0;
+      z-index: -1;
+      width: 100%;
+      height: 100%;
+      image-rendering: pixelated;
+    }
+    header:after {
+      content: "";
+      background: linear-gradient(0deg, #101115ee, transparent 74%), linear-gradient(90deg, #17161b9e, transparent 78%);
+    }
+    #tools {
+      position: absolute;
+      right: 14px;
+      top: 14px;
+      display: flex;
+      gap: 6px;
+    }
+    #tools button {
+      padding: 8px;
+      background: #141519cf;
+      box-shadow: 0 0 0 1px #ffffff18;
+    }
+    h1 {
+      font-size: clamp(24px, 6.2vw, 34px);
+      font-weight: 750;
+      letter-spacing: -0.045em;
+      line-height: 1.1;
+      margin: 6px 0 0;
+      max-width: 100%;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+    }
+    #edition {
+      font-size: 13px;
+      font-weight: 650;
+      color: #ffcf88;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      text-shadow: 0 1px 4px #000;
+    }
+    #edition:before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      background: var(--gold);
+      transform: rotate(45deg);
+    }
+    nav {
+      display: flex;
+      justify-content: space-between;
+      align-items: stretch;
+      border-block: 1px solid var(--edge);
+      padding: 0 var(--pad);
+      background: #202125;
+    }
+    nav button {
+      font-size: clamp(12px, 2.65vw, 14px);
+      background: none;
+      padding: 0 1px;
+      border-radius: 0;
+      border-bottom: 2px solid transparent;
+      color: var(--soft);
+    }
+    nav button[aria-current="true"] {
+      color: var(--gold);
+      border-color: currentColor;
+    }
+    nav button:hover {
+      color: white;
+    }
+    main {
+      overflow: auto;
+      padding: 0 var(--pad);
+      scrollbar-width: thin;
+      scrollbar-color: #595a60 transparent;
+    }
+    .row,
+    footer,
+    .pair,
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .row {
+      padding: clamp(10px, 2vh, 17px) 0;
+      border-bottom: 1px solid var(--edge);
+    }
+    .row:last-child {
+      border: none;
+    }
+    .row > div {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    .row > svg,
+    .notice svg {
+      color: var(--gold);
+    }
+    .row strong {
+      font-size: 14px;
+      font-weight: 650;
+    }
+    small {
+      display: block;
+      color: var(--soft);
+      font-size: 13px;
+      margin-top: 4px;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: var(--pad);
+      padding: clamp(13px, 2.8vh, 25px) 0;
+      border-bottom: 1px solid var(--edge);
+    }
+    .stats > div + div {
+      border-left: 1px solid var(--edge);
+      padding-left: var(--pad);
+    }
+    .stats small {
+      margin: 0 0 4px;
+    }
+    .stats strong {
+      font-size: clamp(23px, 5vw, 29px);
+      line-height: 1;
+      letter-spacing: -1px;
+      font-weight: 700;
+    }
+    .bars {
+      align-self: stretch;
+      display: flex;
+      align-items: end;
+      gap: 3px;
+      flex: 1;
+      max-width: 48%;
+    }
+    .bars i {
+      flex: 1;
+      background: #d59744;
+      border-radius: 1px;
+      min-height: 2px;
+    }
+    .bars i:last-child {
+      background: var(--gold);
+    }
+    .disk {
+      width: 29px;
+      height: 29px;
+      background: conic-gradient(var(--gold) 0 38%, #b78745 38% 68%, #54545a 68%);
+      border-radius: 50%;
+      position: relative;
+    }
+    .disk:after {
+      content: "";
+      position: absolute;
+      inset: 5px;
+      background: var(--coal);
+      border-radius: 50%;
+    }
+    .notice {
+      background: #30291f;
+      border: 1px solid #55432c !important;
+      border-radius: 10px;
+      margin: clamp(11px, 2.3vh, 20px) 0;
+      padding: 12px;
+      gap: 10px;
+    }
+    .notice > div {
+      margin-right: auto;
+    }
+    .notice button {
+      background: #554026;
+      color: #ffd090;
+    }
+    .meta {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      padding-bottom: 12px;
+    }
+    .meta small {
+      margin: 0 0 5px;
+    }
+    .meta b {
+      font-weight: 600;
+    }
+    .snapshot {
+      width: 100%;
+      padding: clamp(8px, 2.7vh, 19px) 0 0;
+      border-radius: 0;
+      border-top: 1px solid var(--edge);
+      background: none;
+      color: var(--soft);
+      font-size: 13px;
+      font-weight: 500;
+      justify-content: start;
+      margin-top: clamp(1px, calc(9vh - 43px), 16px);
+    }
+    .snapshot svg:last-child {
+      margin-left: auto;
+    }
+    .snapshot svg:first-child {
+      color: var(--gold);
+    }
+    @media (max-height: 494px) {
+      .snapshot {
+        display: none;
+      }
+    }
+    footer {
+      border-top: 1px solid var(--edge);
+      padding: clamp(10px, 2.5vh, 18px) var(--pad);
+      background: #202125;
+    }
+    footer button {
+      height: 46px;
+    }
+    #play {
+      flex: 1;
+      font-size: 16px;
+      font-weight: 750;
+    }
+    .primary {
+      background: var(--gold);
+      color: #241904;
+    }
+    #play svg {
+      fill: currentColor;
+      width: 17px;
+    }
+    #play.busy {
+      background: #573335;
+      color: #ffc5b4;
+    }
+    input,
+    select {
+      border: 1px solid #48494e;
+      background: #28292e;
+      padding: 8px;
+      border-radius: 7px;
+      accent-color: var(--gold);
+      max-width: 54%;
+    }
+    input[type="checkbox"] {
+      width: 19px;
+      height: 19px;
+    }
+    pre {
+      font:
+        12px/1.8 Consolas,
+        monospace;
+      white-space: pre-wrap;
+      color: #d3d5dc;
+      background: #111214;
+      padding: 14px;
+      border-radius: 8px;
+    }
+    dialog {
+      color: inherit;
+      background: #242529;
+      border: 1px solid #494950;
+      padding: 18px;
+      border-radius: 14px;
+      width: min(90vw, 380px);
+      max-height: 90vh;
+    }
+    dialog::backdrop {
+      background: #08090caa;
+      backdrop-filter: blur(3px);
+    }
+    h2 {
+      font-size: 19px;
+      letter-spacing: -0.4px;
+      margin: 0;
+    }
+    dialog p {
+      color: #ceced4;
+      line-height: 1.5;
+    }
+    dialog input {
+      max-width: 100%;
+      width: 100%;
+      margin: 16px 0;
+    }
+    dialog .top {
+      margin-bottom: 10px;
+    }
+    dialog .top button {
+      padding: 6px;
+    }
+    dialog .row {
+      padding: 9px 0;
+    }
+    #toast {
+      position: fixed;
+      bottom: 82px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 10px 15px;
+      border-radius: 9px;
+      background: #f4eee0;
+      color: #252323;
+      z-index: 3;
+      font-weight: 650;
+      white-space: nowrap;
+    }
+    @media (max-width: 420px) {
+      .bars {
+        gap: 2px;
+      }
+      .notice {
+        padding: 10px;
+        gap: 7px;
+      }
+      .notice > svg {
+        display: none;
+      }
+      footer button {
+        padding-inline: 11px;
+      }
+      .row button,
+      .row small,
+      .meta small {
+        font-size: 12px;
+      }
+      .meta {
+        font-size: 13px;
+      }
+      .notice strong {
+        font-size: 13px;
+      }
+      .stats {
+        gap: 13px;
+      }
+      .stats > div + div {
+        padding-left: 13px;
+      }
+    }
+    @media (max-height: 550px) {
+      header {
+        padding-bottom: 12px;
+      }
+      .notice {
+        margin: 10px 0;
+        padding-block: 9px;
+      }
+      .stats {
+        padding-block: 12px;
+      }
+      footer button {
+        height: 40px;
+      }
+      .meta {
+        padding-bottom: 7px;
+      }
+    }
+  </style>
+  <header>
+    <canvas id="scene" width="280" height="96" aria-hidden="true"></canvas>
+    <div id="tools"></div>
+    <div id="edition"></div>
+    <h1></h1>
+  </header>
+  <nav aria-label="Instance sections"></nav>
+  <main></main>
+  <footer><button id="manage" onclick="manage()"></button><button id="play" onclick="launch()"></button></footer>
+  <dialog>
+    <div class="top">
+      <h2></h2>
+      <button aria-label="Dismiss" onclick="modal.close()">✕</button>
+    </div>
+    <section></section>
+  </dialog>
+  <div id="toast" hidden role="status"></div>
+  <script>
+    const design = new URLSearchParams(location.search).get("design");
+    const study = ["panorama", "gauge", "ledger", "switchyard", "pocket"].includes(design);
+    const refined = study || ["ember", "nightshift"].includes(design);
+    const night = ["nightshift", "ledger", "pocket"].includes(design);
+    const $ = (s) => document.querySelector(s),
+      modal = $("dialog");
+    const glyphs = {
+      history: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2",
+      close: "M5 5l14 14M5 19 19 5",
+      play: "M6 3v18l15-9z",
+      stop: "M5 5h14v14H5z",
+      tune: "M3 7h5m4 0h9M3 17h10m4 0h4M8 5h4v4H8zm5 10h4v4h-4z",
+      up: "M12 21V3M5 10l7-7 7 7",
+      star: "m12 2 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
+      folder: "M2 5h8l2 3h10v12H2z",
+      back: "M20 12H4m6-6-6 6 6 6",
+      next: "M9 5l7 7-7 7",
+    };
+    const icon = (k) => '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + glyphs[k] + '"/></svg>';
+    const btn = (text, fn, cls = "") => '<button class="' + cls + '" onclick="' + fn + '">' + text + "</button>";
+    const row = (label, sub = "", act = "") =>
+      '<div class="row"><div><strong>' + label + "</strong>" + (sub ? "<small>" + sub + "</small>" : "") + "</div>" + act + "</div>";
+    const esc = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+    let title = "Overworld Foundry",
+      version = "2.9.0",
+      ram = 6144,
+      java = 21,
+      favorite = false,
+      auto = true,
+      running = false,
+      tab = "Info",
+      timer;
+    const tabs = ["Info", "Settings", "Logs", "Files", "Add-ons", "Backups"];
+    const backups = ["Yesterday, 21:42", "Sunday, 16:09"],
+      mods = [
+        ["JourneyMap", true],
+        ["VisualProspecting", true],
+        ["BetterQuesting", true],
+        ["Dynamic Surroundings", false],
+      ];
+    let logs = ["[21:39:12] World saved", "[21:39:13] Stopping integrated server", "[21:39:16] Game exited normally"];
+    function toast(msg) {
+      clearTimeout(timer);
+      $("#toast").textContent = msg;
+      $("#toast").hidden = false;
+      timer = setTimeout(() => ($("#toast").hidden = true), 2200);
+    }
+    function pop(heading, body) {
+      $("h2").textContent = heading;
+      $("section").innerHTML = body;
+      if (!modal.open) modal.showModal();
+    }
+    function done(msg) {
+      modal.close();
+      draw();
+      toast(msg);
+    }
+    function draw(page = tab) {
+      tab = page;
+      $("h1").textContent = title;
+      $("#edition").textContent = "GT New Horizons  " + version;
+      $("#tools").innerHTML =
+        '<button aria-label="Favorite" aria-pressed="' +
+        favorite +
+        "\" onclick=\"favorite=!favorite;draw();toast(favorite?'Added to favorites':'Removed from favorites')\">" +
+        icon("star") +
+        "</button><button aria-label=\"Close panel\" onclick=\"parent.postMessage('close-panel','*')\">" +
+        icon("close") +
+        "</button>";
+      if (favorite) $("#tools svg").style.cssText = "fill:#ffbb52;stroke:#ffbb52";
+      $("nav").innerHTML = tabs.map((k) => '<button aria-current="' + (k === tab) + '" onclick="draw(\'' + k + "')\">" + k + "</button>").join("");
+      $("#manage").innerHTML = icon("tune") + "Manage";
+      $("#play").innerHTML = running ? icon("stop") + "Stop game" : icon("play") + "Launch";
+      $("#play").className = running ? "busy" : "primary";
+      let html = "";
+      switch (tab) {
+        case "Info":
+          html =
+            '<div class="stats"><div><small>Time played</small><div class="pair"><strong>142 h</strong><div class="bars" title="Activity over the last 14 days">' +
+            [18, 37, 0, 56, 72, 29, 42, 90, 31, 0, 55, 100, 84, 62].map((v) => '<i style="height:' + v + '%"></i>').join("") +
+            '</div></div></div><div><small>Disk usage</small><div class="pair"><strong>6.4 GB</strong><div class="disk" title="38% mods, 30% saves, 32% other"></div></div></div></div>';
+          html +=
+            '<div class="row notice">' +
+            icon("up") +
+            "<div><strong>" +
+            (version === "2.9.3" ? "Up to date" : "GTNH 2.9.3 available") +
+            "</strong><small>" +
+            (version === "2.9.3" ? "Latest stable release" : "Installed version " + version) +
+            "</small></div>" +
+            btn(version === "2.9.3" ? "Details" : "Update", "updatePack()") +
+            "</div>";
+          html +=
+            '<div class="meta"><div><small>Last played</small><b>' +
+            (running ? "Playing now" : logs.length > 3 ? "Just now" : "Yesterday") +
+            "</b></div><div><small>Memory</small><b>" +
+            ram +
+            " MB</b></div><div><small>Runtime</small><b>Java " +
+            java +
+            "</b></div></div>";
+          html += btn(icon("history") + "Last backup · " + backups[0] + icon("next"), "draw('Backups')", "snapshot");
+          break;
+        case "Settings":
+          html = row(
+            "Memory limit",
+            ram + " MB",
+            '<input aria-label="Memory in MB" type="range" min="2048" max="16384" step="512" value="' +
+              ram +
+              '" oninput="ram=+this.value;this.previousElementSibling.lastChild.textContent=ram+\' MB\'">',
+          );
+          html += row(
+            "Java runtime",
+            "Applies on next launch",
+            '<select aria-label="Java runtime" onchange="java=+this.value">' +
+              [17, 21, 25].map((n) => '<option value="' + n + '" ' + (n === java ? "selected" : "") + ">Java " + n + "</option>").join("") +
+              "</select>",
+          );
+          html += row("Back up on exit", "Keep a local snapshot", toggle(auto, "auto=this.checked", "Back up on exit"));
+          break;
+        case "Logs":
+          html = row(running ? "Running" : "Last session", "Game console", btn("Clear", "logs=[];draw()")) + "<pre>" + logs.slice(-7).join("\n") + "</pre>";
+          break;
+        case "Files":
+          html = Object.keys(files)
+            .map((k) => row(icon("folder") + " &nbsp;" + k, "", btn("Open", "folder('" + k + "')")))
+            .join("");
+          break;
+        case "Add-ons":
+          html = mods.map(([m, on], i) => row(m, on ? "Enabled" : "Disabled", toggle(on, "mods[" + i + "][1]=this.checked;draw()", m))).join("");
+          break;
+        case "Backups":
+          html =
+            row(
+              "Local snapshots",
+              backups.length + " available",
+              btn("Back up now", "backups.unshift('Manual backup · just now');draw();toast('Backup created')", "primary"),
+            ) + backups.map((k, i) => row(k, "", btn("Restore", "restore(" + i + ")"))).join("");
+      }
+      if (refined) html = refine(page, html);
+      $("main").innerHTML = html;
+      if (refined && running) renderSession();
+      $("main").scrollTop = 0;
+    }
+    const toggle = (v, fn, label) => '<input type="checkbox" aria-label="' + label + '" ' + (v ? "checked" : "") + ' onchange="' + fn + '">';
+    const files = {
+      mods: ["JourneyMap.jar", "BetterQuesting.jar"],
+      config: ["GregTech.cfg", "GTNH.cfg"],
+      saves: ["Overworld", "Creative Test"],
+      logs: ["latest.log", "debug.log"],
+    };
+    function folder(k) {
+      pop(k, files[k].map((f) => row(f, "/" + k + "/")).join(""));
+    }
+    function launch() {
+      running = !running;
+      if (running) {
+        started = Date.now();
+        samples = [];
+      }
+      logs.push("[" + new Date().toTimeString().slice(0, 8) + "] " + (running ? "Started GTNH " + version + " on Java " + java : "Game exited normally"));
+      if (!running && auto) backups.unshift("On exit · just now");
+      draw();
+      toast(running ? "Game running" : auto ? "Game stopped and backed up" : "Game stopped");
+    }
+    function restore(i) {
+      if (running) return toast("Stop the game before restoring");
+      pop("Restore snapshot?", "<p>" + backups[i] + " will replace your current saves.</p>" + btn("Restore", "done('Snapshot restored')", "primary"));
+    }
+    function updatePack() {
+      if (version === "2.9.3") return pop("GTNH 2.9.3", "<p>This instance uses the latest stable release.</p>");
+      if (running) return toast("Stop the game before updating");
+      pop(
+        "Update to 2.9.3?",
+        "<p>A snapshot of version " +
+          version +
+          " will be saved before installing the update.</p>" +
+          btn("Back up and update", "backups.unshift('Before update · '+version);version='2.9.3';done('Updated to 2.9.3')", "primary"),
+      );
+    }
+    function manage() {
+      pop(
+        "Manage instance",
+        row("Instance name", esc(title), btn("Rename", "rename()")) +
+          row("Modpack", "GTNH " + version, btn("Versions", "modal.close();updatePack()")) +
+          row("Java and memory", "Java " + java + " · " + ram + " MB", btn("Configure", "modal.close();draw('Settings')")) +
+          row("Local snapshots", "", btn("Backups", "modal.close();draw('Backups')")),
+      );
+    }
+    function rename() {
+      pop(
+        "Rename instance",
+        '<form onsubmit="event.preventDefault();if(this.elements.label.value.trim()){title=this.elements.label.value.trim();done(\'Instance renamed\')}"><input aria-label="Instance name" name="label" required maxlength="36" value="' +
+          esc(title) +
+          '"><button class="primary">Save name</button></form>',
+      );
+    }
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) {
+        const r = modal.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) modal.close();
+      }
+    });
+    let started = 0,
+      samples = [];
+    // The two studies share the original controls and sample instance state.
+    function refine(page, html) {
+      document.body.classList.toggle("active", running);
+      document.body.classList.toggle("detail", page !== "Info");
+      const paths = [
+        "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+        glyphs.tune,
+        "M3 4h18v16H3zM6 9l3 3-3 3m6 0h5",
+        glyphs.folder,
+        "M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7 5l9 5",
+        glyphs.history,
+      ];
+      $("nav")
+        .querySelectorAll("button")
+        .forEach((b, i) => {
+          if (night || study) b.insertAdjacentHTML("afterbegin", '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + paths[i] + '"/></svg>');
+        });
+      $("#tools").insertAdjacentHTML("afterbegin", '<span class="state">' + (running ? "Running" : "Ready") + "</span>");
+      if (study) arrange(page, paths);
+      if (page !== "Info") return html;
+      const release = version === "2.9.0";
+      const update = btn(icon("up") + "<span>" + (release ? "Update to 2.9.3" : "Up to date") + "</span>" + icon("next"), "updatePack()", "release");
+      const last = running ? "In game" : logs.length > 3 ? "Just now" : "Yesterday";
+      const time = running ? '<strong id="clock">' + elapsed() + "</strong>" : "<strong>142<em> h</em></strong>";
+      const caption = running ? "Session time" : "Time played";
+      const space = "<strong>6.4<em> GB</em></strong>";
+      const history = btn(icon("history") + "<span>Last backup<small>" + backups[0] + "</small></span>" + icon("next"), "draw('Backups')", "quick");
+      const memory = btn(icon("tune") + "<span>Java " + java + "<small>" + ram + " MB allocated</small></span>" + icon("next"), "draw('Settings')", "quick");
+      if (running)
+        return `
+  <div class="nighthead"><span>${caption}${time}</span>${btn("View logs " + icon("next"), "draw('Logs')", "release")}</div>
+  <div class="meters">${["CPU", "Memory"].map((name, i) => `<div>${name}<strong id="reading${i}"></strong><svg viewBox="0 0 200 42" preserveAspectRatio="none"><polyline id="line${i}"/></svg></div>`).join("")}</div>
+  ${btn(icon("folder") + "<span>Instance files<small>6.4 GB on disk</small></span>" + icon("next"), "draw('Files')", "quick live")}
+  ${history}`;
+      const bars = [42, 15, 0, 64, 34, 79, 50, 25, 0, 43, 68, 37, 95, 62]
+        .map((v, i) => '<i title="' + (14 - i) + " days ago · " + (v / 20).toFixed(1) + ' h" style="height:' + Math.max(v, 4) + '%"></i>')
+        .join("");
+      if (study) return overview({ time, space, history, memory, bars, update, last, paths });
+      if (!night)
+        return `
+  <div class="summary">
+   <button onclick="activity()"><span>${caption}${time}</span><span class="bars">${bars}</span></button>
+   <button onclick="storage()"><span>Disk usage${space}</span><span class="disk"></span></button>
+  </div>
+  <div class="upgrade"><span>GT New Horizons <b>${version}</b></span>${update}</div>
+  <div class="shortcuts">${memory}${history}</div>
+  <div class="recap"><span>${running ? "Game running" : "Last played · " + last}</span>${btn("View logs " + icon("next"), "draw('Logs')")}</div>`;
+      return `
+  <div class="nighthead"><span>${caption}${time}</span>${update}</div>
+  <button class="trend" onclick="activity()" aria-label="View activity over the last 14 days">
+   <span class="bars">${bars}</span><span class="dates"><span>14 days ago</span><span>Yesterday</span></span>
+  </button>
+  <button class="storage" onclick="storage()"><span>Storage<b>6.4 GB</b></span>
+  <span class="track"></span><span class="key"><span>Mods · 2.4</span><span>Saves · 1.9</span><span>Other · 2.1</span></span></button>
+  ${memory}${history}`;
+    }
+    function activity() {
+      pop(
+        "Play history",
+        row("All time", esc(title), "142 hours") +
+          row("Last 14 days", "13 sessions", "30.7 hours") +
+          row("Longest session", "This fortnight", "4 h 45 min") +
+          btn("View logs", "modal.close();draw('Logs')", "primary"),
+      );
+    }
+    function storage() {
+      pop(
+        "Storage · 6.4 GB",
+        row("Mods", "2.4 GB", btn("Add-ons", "modal.close();draw('Add-ons')")) +
+          row("Saves", "1.9 GB", btn("Backups", "modal.close();draw('Backups')")) +
+          row("Other files", "2.1 GB", btn("Files", "modal.close();draw('Files')")),
+      );
+    }
+    function elapsed() {
+      return new Date(Date.now() - started).toISOString().slice(11, 19);
+    }
+    function renderSession() {
+      const clock = $("#clock");
+      if (!clock) return;
+      clock.textContent = elapsed();
+      const t = Math.floor((Date.now() - started) / 1000);
+      if (!samples.length || samples.at(-1).t !== t) {
+        samples.push({ t, values: [36 + 8 * Math.sin(t * 0.6) + Math.random() * 12, 52 + (t % 12) * 2 + Math.random() * 4] });
+        if (samples.length > 30) samples.shift();
+      }
+      samples.at(-1).values.forEach((value, i) => {
+        $("#reading" + i).textContent = i ? Math.round((ram * value) / 100) + " MB" : Math.round(value) + "%";
+        const series = samples.length === 1 ? [samples[0], samples[0]] : samples;
+        $("#line" + i).setAttribute("points", series.map((s, j) => [(200 * j) / (series.length - 1), 42 - s.values[i] * 0.42].join(",")).join(" "));
+      });
+    }
+    if (refined) setInterval(renderSession, 1000);
+    if (refined) {
+      document.body.classList.add(design, "refined");
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "foundry.css";
+      document.head.append(link);
+    }
+    if (study) {
+      document.body.classList.add("study");
+      for (const file of ["palettes", "iterations"]) {
+        const sheet = document.createElement("link");
+        sheet.rel = "stylesheet";
+        sheet.href = file + ".css";
+        document.head.append(sheet);
+      }
+      document.documentElement.dataset.palette = new URLSearchParams(location.search).get("palette") || "industrialis-dark";
+      window.addEventListener("message", (e) => {
+        if (e.source === parent && e.data?.palette) document.documentElement.dataset.palette = e.data.palette;
+      });
+    }
+    if (!study) draw();
+    // The foundry is drawn at 280 × 96, one furnace window at a time.
+    function paint() {
+      const c = $("#scene").getContext("2d");
+      const rect = (x, y, w, h, col) => {
+        c.fillStyle = col;
+        c.fillRect(x, y, w, h);
+      };
+      let seed = 42;
+      const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+      const g = c.createLinearGradient(0, 0, 0, 83);
+      (night ? ["#0c112a", "#28315a", "#68507b", "#cf6b60", "#ffbd77"] : ["#443946", "#96514a", "#e57a42", "#ffb552", "#ffd580"]).forEach((col, i) =>
+        g.addColorStop(i / 4, col),
+      );
+      rect(0, 0, 280, 96, g);
+      for (let i = 0; i < 65; i++)
+        rect(Math.floor(rand() * 280), Math.floor(rand() * 42), 3 + Math.floor(rand() * 28), 1 + Math.floor(rand() * 3), "#ffd19625");
+      for (let y = -17; y <= 17; y++) {
+        let w = Math.round(Math.sqrt(306 - y * y));
+        rect((night ? 107 : 132) - w, (night ? 26 : 36) + y, w * 2, 1, night ? "#ffe9cf" : "#ffe095");
+      }
+      for (let j = 0; j < 3; j++)
+        for (let x = 0; x < 280; x += 2) {
+          const y = Math.round(44 + 10 * j + Math.sin(x * 0.061 + j) * 6 + Math.cos(x * 0.133) * 4 + rand() * 4);
+          rect(x, y, 2, 96 - y, (night ? ["#524465", "#34334e", "#262738"] : ["#ad5b40", "#774344", "#503442"])[j]);
+        }
+      for (let x = 0; x < 280; x += 7) {
+        let h = Math.floor(rand() * 18);
+        rect(x, 64 - h, 8, h + 35, "#553740");
+        if (rand() > 0.5) rect(x, 47 - h, 2, 24, "#553740");
+      }
+      const dark = "#201f29",
+        steel = "#39313a",
+        edge = "#805043",
+        hot = "#ffac42";
+      function tower(x, y, w, h) {
+        rect(x, y, w, h, dark);
+        rect(x, y, 3, h, edge);
+        rect(x + 3, y, w - 6, h, steel);
+        for (let k = 4; k < h; k += 9) {
+          rect(x - 1, y + k, w + 2, 3, dark);
+          rect(x - 1, y + k, 3, 1, "#d27943");
+          rect(x + w - 3, y + k + 2, 1, 6, "#aa5d3f");
+        }
+        rect(x - 2, y - 2, w + 4, 4, dark);
+        rect(x - 2, y - 2, w + 4, 1, hot);
+        for (let i = 0; i < 10; i++) {
+          const s = 3 + Math.floor(i * 0.8);
+          rect(x + Math.floor(i * 1.65), y - 5 - 2 * i, s + 2, s, "#39303992");
+        }
+      }
+      function shed(x, y, w, h) {
+        rect(x, y, w, h, dark);
+        rect(x + 1, y + 1, w - 6, h - 1, steel);
+        rect(x, y, 2, h, edge);
+        rect(x - 2, y - 3, w + 4, 4, dark);
+        rect(x - 2, y - 3, w - 1, 1, "#d07642");
+        for (let yy = y + 4; yy < y + h - 4; yy += 9)
+          for (let xx = x + 3; xx < x + w - 5; xx += 5) {
+            rect(xx - 1, yy - 1, 5, 7, dark);
+            rect(xx, yy, 3, 5, rand() > 0.25 ? "#cd6730" : "#563743");
+            if (rand() > 0.34) rect(xx, yy, 3, 2, "#ffcb62");
+          }
+      }
+      tower(28, 21, 8, 55);
+      tower(44, 33, 6, 42);
+      shed(11, 46, 54, 43);
+      tower(222, 27, 8, 54);
+      tower(204, 10, 10, 62);
+      tower(188, 22, 8, 48);
+      for (let x = 52; x <= 190; x += 18) {
+        rect(x, 40, 2, 35, dark);
+        for (let k = 0; k < 17; k++) rect(x + k, 40 + Math.floor(k * 0.5), 2, 2, dark);
+      }
+      rect(51, 39, 141, 2, dark);
+      rect(51, 48, 141, 3, dark);
+      for (let x = 89; x < 177; x += 5) rect(x, 36, 1, 3, dark);
+      rect(89, 35, 88, 1, dark);
+      shed(183, 44, 58, 42);
+      shed(221, 54, 54, 38);
+      // Blast furnace, refractory bands, feed pipe and glowing tap.
+      rect(155, 27, 18, 44, dark);
+      rect(158, 26, 12, 35, steel);
+      for (let y = 0; y < 16; y++) {
+        let w = Math.floor(y * 0.72);
+        rect(155 - w, 31 + y, 18 + w * 2, 1, dark);
+        rect(157 - w, 31 + y, 11 + w, 1, edge);
+        rect(158 - w, 31 + y, 3, 1, "#e7823d");
+      }
+      rect(144, 46, 40, 22, dark);
+      rect(148, 47, 26, 20, steel);
+      for (let y = 28; y < 58; y += 8) {
+        let w = Math.min(Math.floor((y - 26) * 0.65), 12);
+        rect(154 - w, y, 20 + 2 * w, 3, dark);
+        rect(154 - w, y, 9, 1, "#e2854a");
+      }
+      rect(153, 24, 22, 4, dark);
+      rect(153, 24, 22, 1, hot);
+      rect(174, 32, 19, 5, dark);
+      rect(174, 32, 16, 1, edge);
+      rect(138, 59, 49, 5, dark);
+      rect(149, 60, 21, 3, hot);
+      rect(151, 60, 16, 2, "#fff69e");
+      for (let x = 0; x < 280; x += 3) {
+        let h = Math.floor(rand() * 11);
+        rect(x, 79 - h, 4, h + 20, "#191b21");
+      }
+      for (let j = 0; j < 27; j++) rect(140 + Math.floor(rand() * 47), 33 + Math.floor(rand() * 27), 1, 1, "#ffc780");
+    }
+    paint();
+  </script>
+  <script>
+    if (study) {
+      const script = document.createElement("script");
+      script.src = "iterations.js";
+      script.onload = () => draw();
+      document.head.append(script);
+    }
+  </script>
+</html>

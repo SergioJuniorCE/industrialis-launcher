@@ -1,0 +1,591 @@
+body.study {
+  --pad: clamp(14px, 4vw, 26px);
+  --wash: color-mix(in srgb, var(--gold) 10%, var(--surface));
+  --hint: color-mix(in srgb, var(--soft) 75%, var(--text));
+  background: var(--coal);
+  color: var(--text);
+  grid-template-rows: clamp(110px, 23vh, 195px) 46px minmax(0, 1fr) auto;
+}
+.study header {
+  color: white;
+  isolation: isolate;
+}
+.study header:after {
+  background: linear-gradient(0deg, #090a10fa, transparent 88%), linear-gradient(90deg, #08081170, transparent);
+}
+.study #edition {
+  color: #fff1cf;
+}
+.study #edition:before {
+  background: white;
+}
+[data-palette^="midnight"] canvas {
+  filter: hue-rotate(190deg) saturate(0.85);
+}
+[data-palette^="sandstone"] canvas {
+  filter: sepia(0.5);
+}
+[data-palette^="monochrome"] canvas {
+  filter: grayscale(1);
+}
+[data-palette^="evangelion"] canvas {
+  filter: contrast(1.2) saturate(1.45);
+}
+[data-palette^="evangelion"] body {
+  font:
+    16px Barlow,
+    sans-serif;
+}
+.study button,
+.study input,
+.study select,
+.study dialog,
+.study pre,
+.study #tools button,
+.study .state {
+  border-radius: var(--radius);
+}
+.study main,
+.study footer,
+.study nav {
+  min-width: 0;
+  min-height: 0;
+}
+.study nav,
+.study footer,
+.study dialog {
+  background: var(--surface);
+  border-color: var(--edge);
+}
+.study main {
+  scrollbar-color: var(--edge) transparent;
+}
+.study button,
+.study #manage,
+.study input,
+.study select,
+.study pre {
+  background: var(--secondary);
+  color: var(--text);
+}
+.study nav button,
+.study .quick,
+.study .stat,
+.study .chart,
+.study .instrument,
+.study .event,
+.study .mini {
+  background: none;
+}
+.study nav button {
+  border-radius: 0;
+  color: var(--hint);
+  font-size: clamp(12px, 2.6vw, 14px);
+}
+.study nav button[aria-current="true"] {
+  color: var(--gold);
+}
+.study nav button svg {
+  display: none;
+}
+.study main button:hover,
+.study nav button:hover {
+  background: var(--wash);
+  color: var(--text);
+  filter: none;
+}
+.study small,
+.study .dates,
+.study dialog p {
+  color: var(--hint);
+}
+.study #play.primary,
+.study .primary {
+  background: var(--primary);
+  color: var(--ink);
+  box-shadow: none;
+}
+.study #play.busy {
+  background: #682929;
+  color: #fff2ef;
+}
+.study footer {
+  padding-block: 12px;
+}
+.study footer button {
+  height: clamp(40px, 7.5vh, 50px);
+}
+.study .section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.study .release,
+.study .backup {
+  background: var(--wash);
+  color: var(--gold);
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.study .quick,
+.event {
+  display: flex;
+  width: 100%;
+  gap: 12px;
+  padding: 14px 0;
+  border-radius: 0;
+  border-bottom: 1px solid var(--edge);
+  text-align: left;
+}
+.study .quick span,
+.event span {
+  min-width: 0;
+  flex: 1;
+}
+.study .quick small,
+.event small {
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.study .quick svg:first-child,
+.event svg:first-child,
+.study .tile svg {
+  color: var(--gold);
+}
+.study .quick svg:last-child,
+.event svg:last-child {
+  margin-left: auto;
+  color: var(--hint);
+  width: 14px;
+}
+.study .quick:last-child {
+  border-bottom: none;
+}
+.study .bars {
+  align-items: end;
+  max-width: none;
+}
+.study .bars i {
+  background: color-mix(in srgb, var(--primary) 42%, var(--surface));
+}
+.study .bars i:nth-last-child(-n + 5) {
+  background: var(--primary);
+}
+.study [hidden] {
+  display: none;
+}
+.study.detail {
+  grid-template-rows: 100px 45px minmax(0, 1fr) auto;
+}
+.study.detail header,
+.study.active header {
+  padding-bottom: 10px;
+}
+.study.detail h1,
+.study.active h1 {
+  font-size: 28px;
+  margin-top: 2px;
+  max-width: 100%;
+}
+.study.detail #edition {
+  margin-top: 0;
+}
+.study .meters > div,
+.study em {
+  color: var(--hint);
+}
+.study #tools button {
+  color: white;
+  background: #111318be;
+}
+.study .active .quick {
+  border: 0;
+}
+.study.active .quick small {
+  display: block;
+  margin-left: 0;
+}
+.study .nighthead strong {
+  color: var(--text);
+}
+/* Panorama — the instance cover takes the lead. */
+.panorama.overview {
+  grid-template-rows: clamp(180px, 42vh, 360px) 44px minmax(0, 1fr) auto;
+}
+.panorama.overview canvas {
+  object-fit: cover;
+  object-position: 52% center;
+}
+.panorama h1 {
+  font-size: clamp(33px, 9.5vw, 60px);
+}
+.panorama .session {
+  font-size: 13px;
+  margin-top: 7px;
+  color: #eee8de;
+}
+.pairlist {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.pairlist .quick {
+  border: none;
+  padding: 18px 0;
+}
+.pairlist svg:last-child {
+  display: none;
+}
+.panorama .section > b {
+  font-size: clamp(13px, 3.3vw, 17px);
+}
+/* Gauge — instruments with the section controls below. */
+body.gauge {
+  grid-template-rows: clamp(98px, 19vh, 155px) minmax(0, 1fr) 57px auto;
+}
+.gauge nav {
+  grid-row: 3;
+  border-block: 1px solid var(--edge);
+  justify-content: space-around;
+  padding: 0;
+}
+.gauge header {
+  padding-bottom: 9px;
+}
+.gauge h1 {
+  font-size: clamp(28px, 6.8vw, 37px);
+  margin-top: 3px;
+}
+.gauge nav button {
+  flex-direction: column;
+  flex: 1;
+  gap: 4px;
+  font-size: 11px;
+}
+.gauge nav button svg,
+.pocket nav button svg {
+  display: block;
+}
+.gauges,
+.figures {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.gauges {
+  padding-top: 15px;
+}
+.instrument,
+.stat,
+.tile,
+.mini {
+  flex-direction: column;
+  min-width: 0;
+}
+.instrument {
+  padding: 0;
+  gap: 6px;
+  font-size: 12px;
+}
+.dial {
+  display: grid;
+  place-items: center;
+  width: clamp(80px, 19vw, 112px);
+  aspect-ratio: 1;
+  position: relative;
+  border-radius: 50%;
+  background: conic-gradient(from 215deg, var(--primary) calc(var(--angle)*0.8), var(--edge) 80%, transparent 80%);
+}
+.dial:before {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  background: var(--coal);
+  border-radius: 50%;
+}
+.dial b {
+  position: relative;
+  font:
+    700 clamp(17px, 4.5vw, 26px) Barlow,
+    sans-serif;
+}
+.gauge .section {
+  border: none;
+  padding-bottom: 4px;
+}
+.chart {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  gap: 20px;
+  padding: 7px 0;
+}
+.chart strong,
+.mini strong {
+  font-size: 27px;
+  letter-spacing: -1px;
+}
+.chart .bars {
+  height: 45px;
+  gap: 5px;
+}
+.gauge .dates {
+  margin: 9px 0 0;
+  padding: 10px 0;
+  border-block: 1px solid var(--edge);
+}
+/* Ledger — launch controls are directly under the name. */
+body.ledger {
+  grid-template-rows: clamp(100px, 21vh, 155px) auto 42px minmax(0, 1fr);
+}
+.ledger footer {
+  grid-row: 2;
+  border: 0;
+  flex-direction: row-reverse;
+  padding-block: 9px;
+}
+.ledger nav {
+  grid-row: 3;
+}
+.ledger main {
+  grid-row: 4;
+}
+.ledger .section:first-child {
+  border: none;
+  padding-bottom: 4px;
+}
+.ledger .section:first-child b {
+  font-size: 17px;
+}
+.timeline {
+  position: relative;
+}
+.timeline:before {
+  content: "";
+  position: absolute;
+  top: 20px;
+  bottom: 20px;
+  left: 15px;
+  width: 1px;
+  background: var(--edge);
+}
+.event {
+  position: relative;
+  border: none;
+  padding: 10px 0;
+}
+.event svg:first-child {
+  box-sizing: content-box;
+  background: var(--surface);
+  padding: 6px;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+}
+.figures {
+  margin: 10px 0;
+}
+.stat {
+  gap: 3px;
+  padding: 5px;
+}
+.stat b {
+  font-size: 16px;
+}
+/* Switchyard — Info becomes the section launcher. */
+.switchyard.overview {
+  grid-template-rows: clamp(115px, 26vh, 235px) minmax(0, 1fr) auto;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  padding-top: var(--pad);
+}
+.study .tile {
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  align-items: start;
+  gap: 4px;
+  padding: clamp(10px, 2.4vh, 20px) 11px;
+  text-align: left;
+}
+.tile svg {
+  width: 22px;
+  height: 22px;
+  margin-bottom: 5px;
+}
+.tile small {
+  margin: 0;
+  font-size: 12px;
+  width: 100%;
+  white-space: normal;
+  font-weight: 400;
+}
+/* Pocket — fixed vertical navigation keeps the overview narrow. */
+body.pocket {
+  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-rows: clamp(120px, 25vh, 180px) minmax(0, 1fr) auto;
+}
+.pocket header,
+.pocket footer {
+  grid-column: 1/-1;
+}
+.pocket nav {
+  flex-direction: column;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--edge);
+  overflow: auto;
+}
+.pocket nav button {
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  min-height: 48px;
+  border: 0;
+}
+.pocket nav button[aria-current="true"] {
+  background: var(--wash);
+  box-shadow: inset 3px 0 var(--gold);
+}
+.digest {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  padding: 15px 0 4px;
+}
+.mini {
+  align-items: stretch;
+  text-align: left;
+  padding: 0;
+  gap: 3px;
+  justify-content: start;
+}
+.mini .bars,
+.mini .track {
+  width: 100%;
+  height: 23px;
+  flex: none;
+  margin-top: 5px;
+}
+.mini .track {
+  background: linear-gradient(to right, var(--primary) 38%, var(--soft) 38% 68%, var(--secondary) 68%);
+  height: 7px;
+  margin-top: 14px;
+}
+.pocket .quick {
+  padding: 10px 0;
+}
+@media (max-width: 440px) {
+  .study .quick,
+  .study .release,
+  .study .backup {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .study .quick small,
+  .event small,
+  .stat small {
+    font-size: 11px;
+  }
+  .study .quick > svg:last-child {
+    display: none;
+  }
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .study .tile {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 8px;
+    padding: 12px 8px;
+  }
+  .tile svg {
+    grid-row: 1/3;
+    margin: 0;
+    width: 17px;
+  }
+  .tile small {
+    font-size: 10px;
+  }
+  .study .section {
+    padding: 9px 0;
+  }
+  .study .row {
+    flex-wrap: wrap;
+  }
+  .stat b {
+    font-size: 13px;
+  }
+  .study #edition {
+    font-size: 11px;
+  }
+}
+@media (max-height: 550px) {
+  .ledger .event {
+    padding-block: 5px;
+  }
+  .ledger .figures {
+    margin: 1px 0;
+  }
+  .ledger .stat {
+    padding-block: 2px;
+  }
+  .gauge .dates {
+    padding-block: 6px;
+  }
+  .gauge .chart {
+    padding-block: 3px;
+  }
+  .gauge .chart .bars {
+    height: 33px;
+  }
+  .gauge .chart strong {
+    font-size: 22px;
+  }
+  .study #tools {
+    top: 7px;
+  }
+  .study footer {
+    padding-block: 9px;
+  }
+  .study .quick,
+  .event {
+    padding-block: 8px;
+  }
+  .study .section {
+    padding-block: 7px;
+  }
+  .gauge .dates {
+    margin-top: 0;
+  }
+  .gauges {
+    padding-top: 8px;
+  }
+  .instrument {
+    gap: 0;
+  }
+  .dial {
+    width: 74px;
+  }
+  .study .tile {
+    padding-block: 9px;
+  }
+  .digest {
+    padding-top: 7px;
+  }
+  .study.active .meters {
+    padding-bottom: 5px;
+  }
+  .study .nighthead {
+    padding-block: 6px;
+  }
+}

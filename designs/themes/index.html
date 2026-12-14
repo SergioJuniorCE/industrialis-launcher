@@ -1,0 +1,1848 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Industrialis · Theme workshop</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: var(--foreground, #dedfe3);
+      font: 14px var(--font-sans, system-ui);
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      background: var(--secondary, #252830);
+      border: 1px solid var(--border, #454956);
+      cursor: pointer;
+      border-radius: 6px;
+      padding: 6px 10px;
+    }
+    button:hover,
+    select:hover {
+      border-color: currentColor;
+    }
+    button[aria-pressed="true"] {
+      box-shadow: 0 0 0 2px var(--foreground, #eee);
+      border-color: transparent;
+    }
+    #bar,
+    .group,
+    .options,
+    .title,
+    .row,
+    .actions,
+    .hotbar,
+    .side,
+    .status,
+    .summary {
+      display: flex;
+      align-items: center;
+    }
+    #bar {
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 3px 0 12px;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 0 auto 0 0;
+      letter-spacing: -0.4px;
+    }
+    #bar button,
+    #bar select {
+      font-size: 12px;
+    }
+    #choices {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+      margin: 0 3px 12px;
+    }
+    .group {
+      display: block;
+      min-width: 0;
+    }
+    .group label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .options {
+      gap: 5px;
+    }
+    .options button {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      height: 31px;
+      padding: 0;
+      border: 1px solid #8886;
+      overflow: hidden;
+    }
+    .options i {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(115deg, var(--base) 40%, var(--tone) 41% 66%, var(--pop) 67%);
+    }
+    .options button[aria-pressed="true"] i:after {
+      content: "✓";
+      position: absolute;
+      color: var(--pop);
+      font: bold 12px system-ui;
+      left: 8%;
+      top: 22%;
+    }
+    #desc {
+      font-size: 12px;
+      line-height: 1.45;
+      margin: 9px 0 0;
+      min-height: 36px;
+      opacity: 0.9;
+    }
+    #frame {
+      container-type: inline-size;
+    }
+    #app {
+      background: var(--bg);
+      color: var(--fg);
+      font:
+        1.25cqw "Segoe UI",
+        system-ui,
+        sans-serif;
+      display: grid;
+      grid-template-columns: 7.4% 40.6% 52%;
+      grid-template-rows: 4.8cqw 54cqw 2.6cqw;
+      border-radius: 1cqw;
+      overflow: hidden;
+      box-shadow: 0 0 0 1px #8884;
+      --wash: color-mix(in srgb, var(--p) 13%, var(--c));
+    }
+    .side,
+    .title,
+    .status {
+      background: var(--c);
+      color: var(--cf);
+      gap: 1.4cqw;
+    }
+    .side {
+      grid-row: 1/4;
+      flex-direction: column;
+      padding: 1.1cqw 0.5cqw;
+      gap: 1cqw;
+      border-right: 1px solid var(--line);
+      color: var(--weak);
+      font-size: 1cqw;
+    }
+    .side img {
+      width: 3cqw;
+      margin-bottom: 1cqw;
+    }
+    .side div {
+      text-align: center;
+      width: 100%;
+      padding: 0.8cqw 0;
+    }
+    .side b {
+      display: block;
+      font-size: 2cqw;
+      line-height: 1.4;
+    }
+    #app svg {
+      width: 1.5cqw;
+      height: 1.5cqw;
+      vertical-align: middle;
+    }
+    #app .side svg {
+      width: 1.8cqw;
+      height: 1.8cqw;
+    }
+    #bar button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .side .active,
+    .row.active,
+    .slot.active {
+      background: var(--wash);
+      color: var(--p);
+      border-radius: var(--r);
+    }
+    .side .active {
+      box-shadow: -0.28cqw 0 var(--p);
+    }
+    .title,
+    .status {
+      grid-column: 2/4;
+      border-bottom: 1px solid var(--line);
+      padding: 0 1.45cqw;
+    }
+    .title strong {
+      font-size: 1.4cqw;
+    }
+    em {
+      background: var(--p);
+      color: var(--onp);
+      font-style: normal;
+      border-radius: var(--r);
+      padding: 0.7cqw 1.1cqw;
+      font-weight: 600;
+    }
+    .title em {
+      margin-left: auto;
+    }
+    .status {
+      border-top: 1px solid var(--line);
+      justify-content: space-between;
+      font-size: 1cqw;
+      color: var(--weak);
+    }
+    #library {
+      padding: 1.3cqw 1.6cqw;
+      border-right: 1px solid var(--line);
+    }
+    .grid #library {
+      background-image: linear-gradient(90deg, var(--grid) 1px, transparent 1px), linear-gradient(var(--grid) 1px, transparent 1px);
+      background-size: 2.2cqw 2.2cqw;
+    }
+    small {
+      font-size: 1.06cqw;
+      color: var(--weak);
+    }
+    .search {
+      border: 1px solid var(--field);
+      background: var(--sec);
+      padding: 0.65cqw 1cqw;
+      margin: 0.85cqw 0 1.4cqw;
+      border-radius: var(--r);
+      color: var(--weak);
+    }
+    .row {
+      gap: 1.1cqw;
+      height: 5.8cqw;
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      padding: 0 1cqw;
+      background: var(--c);
+      margin-top: 0.7cqw;
+      color: var(--cf);
+    }
+    .row.active,
+    .slot.active {
+      border-color: var(--p);
+    }
+    .row.active strong {
+      color: var(--cf);
+    }
+    .row img {
+      width: 3.7cqw;
+      height: 3.7cqw;
+      object-fit: cover;
+      border-radius: var(--r);
+    }
+    .row small {
+      display: block;
+      margin-top: 0.34cqw;
+    }
+    kbd {
+      margin-left: auto;
+      background: var(--sec);
+      color: var(--ons);
+      border-radius: 0.35cqw;
+      padding: 0.35cqw 0.65cqw;
+      font: 1cqw monospace;
+    }
+    #inspector {
+      position: relative;
+      background: var(--c);
+      color: var(--cf);
+    }
+    .hero {
+      position: relative;
+      height: 25.2cqw;
+      background: #111;
+      color: white;
+      padding: 1.4cqw;
+      isolation: isolate;
+    }
+    .hero img,
+    .hero:after {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: -1;
+    }
+    .hero:after {
+      content: "";
+      background: linear-gradient(#06101d55, transparent 34%, #050816ed);
+    }
+    .hero span {
+      background: #090e18ac;
+      border-radius: 2cqw;
+      padding: 0.4cqw 0.85cqw;
+      font-size: 1.08cqw;
+    }
+    .hero p {
+      margin: 7.8cqw 0 0 0.8cqw;
+      color: #ffdf9e;
+      font-weight: 600;
+    }
+    h1 {
+      font-size: 3.48cqw;
+      margin: 0.4cqw 0 0.45cqw 0.7cqw;
+      letter-spacing: -0.13cqw;
+    }
+    .sheet {
+      position: absolute;
+      inset: 23cqw 0 0;
+      background: var(--c);
+      border-radius: 2cqw 2cqw 0 0;
+      padding: 0.8cqw 1.45cqw;
+    }
+    .grip {
+      width: 4cqw;
+      height: 0.4cqw;
+      margin: auto auto 0.85cqw;
+      background: var(--weak);
+      border-radius: 1cqw;
+    }
+    .hotbar {
+      gap: 0.64cqw;
+    }
+    .slot {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      gap: 0.4cqw;
+      padding: 1cqw 0.2cqw;
+      background: var(--sec);
+      color: var(--ons);
+      font-size: 1.1cqw;
+      font-weight: 600;
+      border-radius: var(--r);
+      border: 1px solid var(--line);
+    }
+    .slot img {
+      width: 2.8cqw;
+      height: 2.8cqw;
+      image-rendering: pixelated;
+    }
+    .summary {
+      padding: 1.25cqw 0;
+    }
+    .summary div {
+      flex: 1;
+    }
+    .summary b {
+      display: block;
+      font-size: 2.2cqw;
+    }
+    .notice {
+      border: 1px solid color-mix(in srgb, var(--p) 55%, var(--line));
+      background: var(--wash);
+      border-radius: var(--r);
+      padding: 0.8cqw 1.1cqw;
+      font-size: 1.16cqw;
+    }
+    .notice span,
+    .actions strong {
+      float: right;
+      border-radius: var(--r);
+      padding: 0.65cqw 1.25cqw;
+      background: var(--sec);
+      color: var(--ons);
+    }
+    .actions {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      gap: 0.8cqw;
+      padding: 1cqw 1.45cqw;
+      border-top: 1px solid var(--line);
+    }
+    .actions em,
+    .actions strong {
+      padding: 1.1cqw 1.7cqw;
+      text-align: center;
+    }
+    .actions em {
+      flex: 1;
+    }
+    @media (max-width: 540px) {
+      #choices {
+        grid-template-columns: 1fr 1fr;
+        gap: 9px;
+      }
+      h2 {
+        width: 100%;
+      }
+    }
+  </style>
+  <div id="bar">
+    <h2 id="name"></h2>
+    <button id="prev" aria-label="Previous theme">←</button><button id="next" aria-label="Next theme">→</button><button id="mode">Light</button
+    ><select id="scene" aria-label="Background">
+      <option>Dawn</option>
+      <option>Dusk</option>
+      <option>Night</option>
+      <option>Eclipse</option></select
+    ><button id="pin">Pin</button><button id="compare" disabled>Compare</button>
+  </div>
+  <div id="choices"></div>
+  <div id="frame">
+    <div id="app">
+      <div class="side">
+        <img src="../../apps/launcher/crates/app/assets/brand.png" alt="" />
+        <div>
+          <b
+            ><svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect width="18" height="18" x="3" y="3" rx="2" />
+              <path d="M3 9h18" />
+              <path d="M9 21V9" /></svg></b
+          >Home
+        </div>
+        <div class="active">
+          <b
+            ><svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z" />
+              <path d="m7 16.5-4.74-2.85" />
+              <path d="m7 16.5 5-3" />
+              <path d="M7 16.5v5.17" />
+              <path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z" />
+              <path d="m17 16.5-5-3" />
+              <path d="m17 16.5 4.74-2.85" />
+              <path d="M17 16.5v5.17" />
+              <path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z" />
+              <path d="M12 8 7.26 5.15" />
+              <path d="m12 8 4.74-2.85" />
+              <path d="M12 13.5V8" /></svg></b
+          >Instances
+        </div>
+        <div>
+          <b
+            ><svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></svg></b
+          >Processes
+        </div>
+        <div style="margin-top: auto">
+          <b
+            ><svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+              <circle cx="9" cy="7" r="4" /></svg></b
+          >Accounts
+        </div>
+        <b
+          ><svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path
+              d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"
+            />
+            <circle cx="12" cy="12" r="3" /></svg></b
+        ><b
+          ><svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2" />
+            <path d="M12 20v2" />
+            <path d="m4.93 4.93 1.41 1.41" />
+            <path d="m17.66 17.66 1.41 1.41" />
+            <path d="M2 12h2" />
+            <path d="M20 12h2" />
+            <path d="m6.34 17.66-1.41 1.41" />
+            <path d="m19.07 4.93-1.41 1.41" /></svg
+        ></b>
+      </div>
+      <div class="title">
+        <strong>Industrialis</strong><small>/　 Instances</small><em>＋ Add</em
+        ><svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <circle cx="12" cy="12" r="10" />
+          <circle cx="12" cy="10" r="3" />
+          <path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662" />
+        </svg>
+        ForgePilot
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M5 12h14" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect width="18" height="18" x="3" y="3" rx="2" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M18 6 6 18" />
+          <path d="m6 6 12 12" />
+        </svg>
+      </div>
+      <div id="library">
+        <strong style="font-size: 1.8cqw"
+          ><svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z" />
+            <path d="m7 16.5-4.74-2.85" />
+            <path d="m7 16.5 5-3" />
+            <path d="M7 16.5v5.17" />
+            <path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z" />
+            <path d="m17 16.5-5-3" />
+            <path d="m17 16.5 4.74-2.85" />
+            <path d="M17 16.5v5.17" />
+            <path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z" />
+            <path d="M12 8 7.26 5.15" />
+            <path d="m12 8 4.74-2.85" />
+            <path d="M12 13.5V8" />
+          </svg>
+          Library</strong
+        >　<small>6</small>
+        <div class="search">Search instances, groups or versions</div>
+        <small>⌄　 SURVIVAL　 02</small>
+        <div class="row active">
+          <img alt="" src="../../apps/launcher/crates/app/assets/dusk.jpg" />
+          <div><strong>Overworld Foundry</strong><small>2.9.0　·　6.4 GB</small></div>
+          <kbd>1</kbd>
+        </div>
+        <div class="row">
+          <img alt="" src="../../apps/launcher/crates/app/assets/dawn.jpg" />
+          <div><strong>Steam Age Hardcore</strong><small>2.9.0　·　4.8 GB</small></div>
+          <kbd>2</kbd>
+        </div>
+        <div style="margin: 1.3cqw 0 0.3cqw"><small>⌄　 TESTING & CREATIVE　 04</small></div>
+        <div class="row">
+          <img alt="" src="../../apps/launcher/crates/app/assets/night.jpg" />
+          <div><strong>Nightly Test Bench</strong><small>2.9.0　·　5.2 GB</small></div>
+          <kbd>3</kbd>
+        </div>
+        <div class="row">
+          <img alt="" src="../../apps/launcher/crates/app/assets/eclipse.jpg" />
+          <div><strong>Modernity Sandbox</strong><small>2.9.0　·　3.1 GB</small></div>
+          <kbd>4</kbd>
+        </div>
+        <div class="row">
+          <img alt="" src="../../apps/launcher/crates/app/assets/night.jpg" />
+          <div><strong>Sky Factory</strong><small>2.9.0　·　2.7 GB</small></div>
+          <kbd>5</kbd>
+        </div>
+        <div class="row">
+          <img alt="" src="../../apps/launcher/crates/app/assets/dawn.jpg" />
+          <div><strong>Creative Laboratory</strong><small>2.9.0　·　4.2 GB</small></div>
+          <kbd>6</kbd>
+        </div>
+      </div>
+      <div id="inspector">
+        <div class="hero">
+          <img alt="" src="../../apps/launcher/crates/app/assets/dawn.jpg" /><img hidden alt="" src="../../apps/launcher/crates/app/assets/dusk.jpg" /><img
+            hidden
+            alt=""
+            src="../../apps/launcher/crates/app/assets/night.jpg"
+          /><img hidden alt="" src="../../apps/launcher/crates/app/assets/eclipse.jpg" /><span>●　Ready</span><span style="float: right">☆　　 ×</span>
+          <p>GT New Horizons 2.9.0</p>
+          <h1>Overworld Foundry</h1>
+          　142h played　 ·　 Survival
+        </div>
+        <div class="sheet">
+          <div class="grip"></div>
+          <div class="hotbar">
+            <div class="slot active"><img alt="" src="../../apps/launcher/crates/app/assets/hotbar-info.png" />Info</div>
+            <div class="slot"><img alt="" src="../../apps/launcher/crates/app/assets/hotbar-settings.png" />Settings</div>
+            <div class="slot"><img alt="" src="../../apps/launcher/crates/app/assets/hotbar-logs.png" />Logs</div>
+            <div class="slot"><img alt="" src="../../apps/launcher/crates/app/assets/hotbar-files.png" />Files</div>
+            <div class="slot"><img alt="" src="../../apps/launcher/crates/app/assets/hotbar-addons.png" />Add-ons</div>
+            <div class="slot"><img alt="" src="../../apps/launcher/crates/app/assets/hotbar-backups.png" />Backups</div>
+          </div>
+          <div class="summary">
+            <div><small>Time played</small><b>142 h</b></div>
+            <div><small>Disk usage</small><b>6.4 GB</b></div>
+          </div>
+          <div class="notice"><span>Update</span><strong>GTNH 2.9.3 available</strong><br /><small>Installed 2.9.0</small></div>
+          <div class="actions">
+            <em
+              ><svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z" /></svg
+              >　Launch</em
+            ><strong
+              ><svg
+                xmlns="http://www.w3.org/2000/svg"
+                width="24"
+                height="24"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M10 5H3" />
+                <path d="M12 19H3" />
+                <path d="M14 3v4" />
+                <path d="M16 17v4" />
+                <path d="M21 12h-9" />
+                <path d="M21 19h-5" />
+                <path d="M21 5h-7" />
+                <path d="M8 10v4" />
+                <path d="M8 12H3" /></svg
+              >　Manage</strong
+            >
+          </div>
+        </div>
+      </div>
+      <div class="status">All instances stopped <span>Java 21　 ·　 6 GB allocated</span></div>
+    </div>
+  </div>
+  <div id="desc"></div>
+  <script>
+    const data = [
+      {
+        id: "astra-fern-gully",
+        name: "Fern Gully",
+        description: "Lime fern tips and cool moss on deep evergreen, with pale birch in daylight.",
+        builtin: false,
+        background_effect: "none",
+        dark: {
+          background: "#091913",
+          foreground: "#EEF9E7",
+          card: "#10261D",
+          card_foreground: "#E7F4E0",
+          popover: "#193427",
+          popover_foreground: "#F6FFEF",
+          primary: "#BAE86A",
+          primary_foreground: "#152205",
+          secondary: "#203D30",
+          secondary_foreground: "#E0F2DB",
+          muted: "#183126",
+          muted_foreground: "#A9C4AE",
+          accent: "#2F4E36",
+          accent_foreground: "#E2FFBC",
+          destructive: "#F79079",
+          destructive_foreground: "#320C0D",
+          border: "#325244",
+          input: "#4D715E",
+          ring: "#D3F991",
+          radius: "0.625rem",
+        },
+        light: {
+          background: "#E6ECDD",
+          foreground: "#1C3022",
+          card: "#F8FAEE",
+          card_foreground: "#1B3527",
+          popover: "#FFFFEB",
+          popover_foreground: "#203325",
+          primary: "#375D0B",
+          primary_foreground: "#F9FFE8",
+          secondary: "#DCE8CD",
+          secondary_foreground: "#263F20",
+          muted: "#E8EDDC",
+          muted_foreground: "#4F664F",
+          accent: "#C9E2AB",
+          accent_foreground: "#1C3D19",
+          destructive: "#A13428",
+          destructive_foreground: "#FFF9F2",
+          border: "#B6C6A9",
+          input: "#859B7B",
+          ring: "#527F23",
+          radius: "0.625rem",
+        },
+      },
+      {
+        id: "astra-alpenglow",
+        name: "Alpenglow",
+        description: "Apricot light on slate peaks, violet shadows and a soft wash of snow.",
+        builtin: false,
+        background_effect: "none",
+        dark: {
+          background: "#16162B",
+          foreground: "#F9EDF0",
+          card: "#22223D",
+          card_foreground: "#F9F1F1",
+          popover: "#302D4C",
+          popover_foreground: "#FFF4EB",
+          primary: "#FFA981",
+          primary_foreground: "#36182A",
+          secondary: "#343354",
+          secondary_foreground: "#EDE9FF",
+          muted: "#2A2A47",
+          muted_foreground: "#BBB9D6",
+          accent: "#513E60",
+          accent_foreground: "#FFE4DC",
+          destructive: "#FF829D",
+          destructive_foreground: "#3A0920",
+          border: "#484867",
+          input: "#6B6888",
+          ring: "#FFC08C",
+          radius: "0.375rem",
+        },
+        light: {
+          background: "#F6E4DD",
+          foreground: "#382437",
+          card: "#FFF7F2",
+          card_foreground: "#38233A",
+          popover: "#FFFEFA",
+          popover_foreground: "#332039",
+          primary: "#A53717",
+          primary_foreground: "#FFFFFA",
+          secondary: "#EADDDC",
+          secondary_foreground: "#422B4B",
+          muted: "#F2E7E8",
+          muted_foreground: "#715465",
+          accent: "#E3D8F1",
+          accent_foreground: "#492B61",
+          destructive: "#A51C45",
+          destructive_foreground: "#FFFFFF",
+          border: "#D9BFC3",
+          input: "#B293A2",
+          ring: "#A75133",
+          radius: "0.375rem",
+        },
+      },
+      {
+        id: "astra-blue-ice",
+        name: "Blue Ice",
+        description: "Cobalt crevasses cut through layers of clear glacier ice and chalk white.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#071424",
+          foreground: "#E7F5FF",
+          card: "#0E223C",
+          card_foreground: "#ECF6FF",
+          popover: "#17335B",
+          popover_foreground: "#F3FAFF",
+          primary: "#83C5FF",
+          primary_foreground: "#071C36",
+          secondary: "#193A62",
+          secondary_foreground: "#E1EFFF",
+          muted: "#132D4B",
+          muted_foreground: "#A0C4DF",
+          accent: "#234F7E",
+          accent_foreground: "#E7F7FF",
+          destructive: "#FF8F74",
+          destructive_foreground: "#331211",
+          border: "#294A6B",
+          input: "#47739A",
+          ring: "#AEDEFF",
+          radius: "0.125rem",
+        },
+        light: {
+          background: "#E2EFFA",
+          foreground: "#0D2342",
+          card: "#F5FBFF",
+          card_foreground: "#102846",
+          popover: "#FFFFFF",
+          popover_foreground: "#081731",
+          primary: "#1249AB",
+          primary_foreground: "#FFFFFF",
+          secondary: "#D2E6FA",
+          secondary_foreground: "#143960",
+          muted: "#E6F0FC",
+          muted_foreground: "#405E7B",
+          accent: "#C4E4F3",
+          accent_foreground: "#09334B",
+          destructive: "#B42F20",
+          destructive_foreground: "#FFFFFF",
+          border: "#A4BED7",
+          input: "#678AB2",
+          ring: "#1768C9",
+          radius: "0.125rem",
+        },
+      },
+      {
+        id: "astra-tourmaline",
+        name: "Tourmaline",
+        description: "Raspberry crystal and plum stone with flecks of mint green.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#230F1D",
+          foreground: "#FFE9F3",
+          card: "#321729",
+          card_foreground: "#FFE9F5",
+          popover: "#48203C",
+          popover_foreground: "#FFF3F7",
+          primary: "#FF96C0",
+          primary_foreground: "#390D21",
+          secondary: "#4D2640",
+          secondary_foreground: "#FCE0F0",
+          muted: "#3F2133",
+          muted_foreground: "#DAB1C8",
+          accent: "#284C45",
+          accent_foreground: "#BEFFE0",
+          destructive: "#FF966C",
+          destructive_foreground: "#421406",
+          border: "#653A54",
+          input: "#885576",
+          ring: "#85DAB6",
+          radius: "0.5rem",
+        },
+        light: {
+          background: "#F4DFE9",
+          foreground: "#411634",
+          card: "#FFF5FA",
+          card_foreground: "#401C30",
+          popover: "#FFFEFC",
+          popover_foreground: "#361027",
+          primary: "#9B1655",
+          primary_foreground: "#FFF7FC",
+          secondary: "#F4D6E4",
+          secondary_foreground: "#57213D",
+          muted: "#F7E6EE",
+          muted_foreground: "#765065",
+          accent: "#CAEADC",
+          accent_foreground: "#133B31",
+          destructive: "#AB3014",
+          destructive_foreground: "#FFFFFF",
+          border: "#D7ACBF",
+          input: "#AF7E96",
+          ring: "#217455",
+          radius: "0.5rem",
+        },
+      },
+      {
+        id: "astra-tidal-pool",
+        name: "Tidal Pool",
+        description: "Sea glass and bronze kelp against deep water and warm sand.",
+        builtin: false,
+        background_effect: "none",
+        dark: {
+          background: "#051E24",
+          foreground: "#EAF8EE",
+          card: "#0B3036",
+          card_foreground: "#E3F7F1",
+          popover: "#12454B",
+          popover_foreground: "#F4FFFB",
+          primary: "#62E4CE",
+          primary_foreground: "#052D29",
+          secondary: "#17474C",
+          secondary_foreground: "#DAF4EC",
+          muted: "#123A40",
+          muted_foreground: "#9DCAC6",
+          accent: "#554225",
+          accent_foreground: "#FFE49E",
+          destructive: "#FF937F",
+          destructive_foreground: "#3D0C0C",
+          border: "#2E585B",
+          input: "#4B7777",
+          ring: "#FFD074",
+          radius: "0.875rem",
+        },
+        light: {
+          background: "#F2EAD4",
+          foreground: "#173835",
+          card: "#FFFCEF",
+          card_foreground: "#123633",
+          popover: "#FFFFF8",
+          popover_foreground: "#12312E",
+          primary: "#006259",
+          primary_foreground: "#F1FFFB",
+          secondary: "#D1E8DE",
+          secondary_foreground: "#073B39",
+          muted: "#EEEBD9",
+          muted_foreground: "#466461",
+          accent: "#F6D698",
+          accent_foreground: "#4A3104",
+          destructive: "#AC361D",
+          destructive_foreground: "#FFFFFF",
+          border: "#BCCBBE",
+          input: "#819B93",
+          ring: "#926017",
+          radius: "0.875rem",
+        },
+      },
+      {
+        id: "opus-risograph",
+        name: "Riso",
+        description: "Fluoro pink and federal blue, overprinted on newsprint.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#10142e",
+          foreground: "#f3eee2",
+          card: "#161b3d",
+          card_foreground: "#f3eee2",
+          popover: "#1b2147",
+          popover_foreground: "#f3eee2",
+          primary: "#ff5cb4",
+          primary_foreground: "#1a0b16",
+          secondary: "#1e2550",
+          secondary_foreground: "#f3eee2",
+          muted: "#131837",
+          muted_foreground: "#a9b0d6",
+          accent: "#26306a",
+          accent_foreground: "#ffe9f5",
+          destructive: "#ff6b6b",
+          destructive_foreground: "#1a0606",
+          border: "#2b3466",
+          input: "#3b4680",
+          ring: "#ff5cb4",
+          radius: "0.25rem",
+        },
+        light: {
+          background: "#f2ecdf",
+          foreground: "#1c2f78",
+          card: "#faf6ec",
+          card_foreground: "#1c2f78",
+          popover: "#fffbf2",
+          popover_foreground: "#1c2f78",
+          primary: "#c4187a",
+          primary_foreground: "#fff4fa",
+          secondary: "#e7dfcd",
+          secondary_foreground: "#1c2f78",
+          muted: "#ece5d4",
+          muted_foreground: "#4a5590",
+          accent: "#f7d3e6",
+          accent_foreground: "#1c2f78",
+          destructive: "#b3261e",
+          destructive_foreground: "#ffffff",
+          border: "#d9cfb9",
+          input: "#a99f8a",
+          ring: "#c4187a",
+          radius: "0.25rem",
+        },
+      },
+      {
+        id: "opus-bauhaus",
+        name: "Dessau",
+        description: "Primary red, chrome yellow and black on a strict grid.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#121110",
+          foreground: "#f1ece1",
+          card: "#1b1a18",
+          card_foreground: "#f1ece1",
+          popover: "#222120",
+          popover_foreground: "#f1ece1",
+          primary: "#f2c230",
+          primary_foreground: "#121110",
+          secondary: "#262421",
+          secondary_foreground: "#f1ece1",
+          muted: "#171614",
+          muted_foreground: "#a8a195",
+          accent: "#c8241a",
+          accent_foreground: "#ffffff",
+          destructive: "#ff5a4c",
+          destructive_foreground: "#121110",
+          border: "#33302c",
+          input: "#4a4640",
+          ring: "#f2c230",
+          radius: "0rem",
+        },
+        light: {
+          background: "#efe9dc",
+          foreground: "#111111",
+          card: "#ffffff",
+          card_foreground: "#111111",
+          popover: "#ffffff",
+          popover_foreground: "#111111",
+          primary: "#c8241a",
+          primary_foreground: "#ffffff",
+          secondary: "#e2dac8",
+          secondary_foreground: "#111111",
+          muted: "#e8e1d1",
+          muted_foreground: "#5a554c",
+          accent: "#1d4fa0",
+          accent_foreground: "#ffffff",
+          destructive: "#a3170f",
+          destructive_foreground: "#ffffff",
+          border: "#111111",
+          input: "#111111",
+          ring: "#1d4fa0",
+          radius: "0rem",
+        },
+      },
+      {
+        id: "opus-ukiyo",
+        name: "Ukiyo",
+        description: "Prussian-blue woodblock, washi paper and a vermilion seal.",
+        builtin: false,
+        background_effect: "none",
+        dark: {
+          background: "#0b1624",
+          foreground: "#e9e2d0",
+          card: "#102033",
+          card_foreground: "#e9e2d0",
+          popover: "#14273d",
+          popover_foreground: "#e9e2d0",
+          primary: "#ef6a43",
+          primary_foreground: "#1a0a04",
+          secondary: "#173049",
+          secondary_foreground: "#e9e2d0",
+          muted: "#0e1c2d",
+          muted_foreground: "#9fb0c2",
+          accent: "#1f3d5c",
+          accent_foreground: "#f4ede0",
+          destructive: "#f2785f",
+          destructive_foreground: "#1a0603",
+          border: "#1e3550",
+          input: "#2c4a6b",
+          ring: "#ef6a43",
+          radius: "0.25rem",
+        },
+        light: {
+          background: "#efe7d4",
+          foreground: "#14263f",
+          card: "#f8f2e3",
+          card_foreground: "#14263f",
+          popover: "#fbf6ea",
+          popover_foreground: "#14263f",
+          primary: "#b8321a",
+          primary_foreground: "#fff7f0",
+          secondary: "#e3d9c2",
+          secondary_foreground: "#14263f",
+          muted: "#e7dec9",
+          muted_foreground: "#4c5d73",
+          accent: "#cfdbe6",
+          accent_foreground: "#14263f",
+          destructive: "#9a2614",
+          destructive_foreground: "#ffffff",
+          border: "#d3c7ab",
+          input: "#a39a84",
+          ring: "#1f4e79",
+          radius: "0.25rem",
+        },
+      },
+      {
+        id: "opus-deco",
+        name: "Gilt",
+        description: "Art Deco onyx and gold leaf, ivory and emerald by day.",
+        builtin: false,
+        background_effect: "none",
+        dark: {
+          background: "#0c0d0c",
+          foreground: "#efe6cf",
+          card: "#131512",
+          card_foreground: "#efe6cf",
+          popover: "#181a17",
+          popover_foreground: "#efe6cf",
+          primary: "#d4af5a",
+          primary_foreground: "#14110a",
+          secondary: "#1b1d19",
+          secondary_foreground: "#efe6cf",
+          muted: "#101210",
+          muted_foreground: "#a99f86",
+          accent: "#123c32",
+          accent_foreground: "#f0dca5",
+          destructive: "#e06a5a",
+          destructive_foreground: "#170605",
+          border: "#2a2a22",
+          input: "#3d3a2c",
+          ring: "#d4af5a",
+          radius: "0.125rem",
+        },
+        light: {
+          background: "#f4efe2",
+          foreground: "#0f2a24",
+          card: "#fbf8ef",
+          card_foreground: "#0f2a24",
+          popover: "#ffffff",
+          popover_foreground: "#0f2a24",
+          primary: "#0f5a48",
+          primary_foreground: "#f6ecd0",
+          secondary: "#ebe3cf",
+          secondary_foreground: "#0f2a24",
+          muted: "#ede6d4",
+          muted_foreground: "#5a5a48",
+          accent: "#e8d7a6",
+          accent_foreground: "#0f2a24",
+          destructive: "#a8321f",
+          destructive_foreground: "#ffffff",
+          border: "#d8ccae",
+          input: "#a8996f",
+          ring: "#9a7420",
+          radius: "0.125rem",
+        },
+      },
+      {
+        id: "opus-memphis",
+        name: "Memphis",
+        description: "Eighties squiggles: teal, coral and lilac at full volume.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#1a1230",
+          foreground: "#f5f0ff",
+          card: "#231a3e",
+          card_foreground: "#f5f0ff",
+          popover: "#2a2049",
+          popover_foreground: "#f5f0ff",
+          primary: "#2ee6c5",
+          primary_foreground: "#0f1a24",
+          secondary: "#2f2552",
+          secondary_foreground: "#f5f0ff",
+          muted: "#1f1638",
+          muted_foreground: "#b3a8d6",
+          accent: "#ff7a6b",
+          accent_foreground: "#1a0a08",
+          destructive: "#ff5c8a",
+          destructive_foreground: "#1a0610",
+          border: "#3a2e62",
+          input: "#4d3f7e",
+          ring: "#ffd23f",
+          radius: "0.75rem",
+        },
+        light: {
+          background: "#fdf6ec",
+          foreground: "#1b1530",
+          card: "#ffffff",
+          card_foreground: "#1b1530",
+          popover: "#ffffff",
+          popover_foreground: "#1b1530",
+          primary: "#6a3fd1",
+          primary_foreground: "#ffffff",
+          secondary: "#d9f6ef",
+          secondary_foreground: "#1b1530",
+          muted: "#f4ecf9",
+          muted_foreground: "#5b5373",
+          accent: "#ffd23f",
+          accent_foreground: "#1b1530",
+          destructive: "#c2185b",
+          destructive_foreground: "#ffffff",
+          border: "#1b1530",
+          input: "#1b1530",
+          ring: "#ff6b5a",
+          radius: "0.75rem",
+        },
+      },
+      {
+        id: "neon-vfd-phosphor",
+        name: "VFD Phosphor",
+        description: "Vacuum fluorescent cyan glass in dark; brushed lab-enamel teal in light.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#071113",
+          foreground: "#e7faf7",
+          card: "#0d1a1d",
+          card_foreground: "#e7faf7",
+          popover: "#132428",
+          popover_foreground: "#effdfa",
+          primary: "#2cefd1",
+          primary_foreground: "#041514",
+          secondary: "#16292e",
+          secondary_foreground: "#def7f3",
+          muted: "#0f1f22",
+          muted_foreground: "#8fbab6",
+          accent: "#19343a",
+          accent_foreground: "#effdfa",
+          destructive: "#ff6170",
+          destructive_foreground: "#170306",
+          border: "#213c42",
+          input: "#4d7e86",
+          ring: "#2cefd1",
+          radius: "0.25rem",
+        },
+        light: {
+          background: "#e8f1ef",
+          foreground: "#0b1c1f",
+          card: "#f6fbfa",
+          card_foreground: "#0b1c1f",
+          popover: "#ffffff",
+          popover_foreground: "#0b1c1f",
+          primary: "#007067",
+          primary_foreground: "#ffffff",
+          secondary: "#dce9e6",
+          secondary_foreground: "#0f2428",
+          muted: "#e2eeec",
+          muted_foreground: "#3c595c",
+          accent: "#cde3df",
+          accent_foreground: "#091a1d",
+          destructive: "#c21e34",
+          destructive_foreground: "#ffffff",
+          border: "#bdd4cf",
+          input: "#5a827d",
+          ring: "#007067",
+          radius: "0.25rem",
+        },
+      },
+      {
+        id: "neon-candy-cab",
+        name: "Candy Cab",
+        description: "Japanese arcade CRT attract mode in dark; glossy pearl-ivory cabinet shell in light.",
+        builtin: false,
+        background_effect: "none",
+        dark: {
+          background: "#120c17",
+          foreground: "#fbf2f8",
+          card: "#1c1324",
+          card_foreground: "#fbf2f8",
+          popover: "#261a30",
+          popover_foreground: "#fff7fc",
+          primary: "#ff5cb0",
+          primary_foreground: "#18030e",
+          secondary: "#2b1e36",
+          secondary_foreground: "#f7e8f3",
+          muted: "#1f1528",
+          muted_foreground: "#c2a8c0",
+          accent: "#382442",
+          accent_foreground: "#fff5fb",
+          destructive: "#ff6e59",
+          destructive_foreground: "#1c0402",
+          border: "#463257",
+          input: "#7a5c8f",
+          ring: "#ff5cb0",
+          radius: "0.75rem",
+        },
+        light: {
+          background: "#f3ece1",
+          foreground: "#1d1222",
+          card: "#fffcf7",
+          card_foreground: "#1d1222",
+          popover: "#ffffff",
+          popover_foreground: "#1d1222",
+          primary: "#bc1063",
+          primary_foreground: "#ffffff",
+          secondary: "#eae0d3",
+          secondary_foreground: "#24162b",
+          muted: "#efe6da",
+          muted_foreground: "#5c4959",
+          accent: "#f5dbe9",
+          accent_foreground: "#260c1b",
+          destructive: "#c4271b",
+          destructive_foreground: "#ffffff",
+          border: "#d7cab9",
+          input: "#806e64",
+          ring: "#bc1063",
+          radius: "0.75rem",
+        },
+      },
+      {
+        id: "neon-transflective",
+        name: "Transflective",
+        description: "Electroluminescent chartreuse hardware in dark; sunlit reflective LCD olive in light.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#0a110b",
+          foreground: "#edf7e4",
+          card: "#121d13",
+          card_foreground: "#edf7e4",
+          popover: "#19281b",
+          popover_foreground: "#f3fce9",
+          primary: "#c8f236",
+          primary_foreground: "#0b1403",
+          secondary: "#1c2d1e",
+          secondary_foreground: "#e5f2da",
+          muted: "#152216",
+          muted_foreground: "#9fb99b",
+          accent: "#253b24",
+          accent_foreground: "#f2fce6",
+          destructive: "#ff6b57",
+          destructive_foreground: "#1a0402",
+          border: "#293f2b",
+          input: "#597d5b",
+          ring: "#c8f236",
+          radius: "0.125rem",
+        },
+        light: {
+          background: "#d3ddb7",
+          foreground: "#16200d",
+          card: "#e0e8c6",
+          card_foreground: "#16200d",
+          popover: "#eaf0d5",
+          popover_foreground: "#16200d",
+          primary: "#275412",
+          primary_foreground: "#f4f9e6",
+          secondary: "#c7d3a8",
+          secondary_foreground: "#16200d",
+          muted: "#cdd8af",
+          muted_foreground: "#364627",
+          accent: "#bac897",
+          accent_foreground: "#111a09",
+          destructive: "#9e1f15",
+          destructive_foreground: "#fff7f5",
+          border: "#a1b07d",
+          input: "#596a3b",
+          ring: "#275412",
+          radius: "0.125rem",
+        },
+      },
+      {
+        id: "neon-dichroic",
+        name: "Dichroic",
+        description: "Ultraviolet optical bench in dark; borosilicate crown-glass indigo in light.",
+        builtin: false,
+        background_effect: "grid",
+        dark: {
+          background: "#0b0e1c",
+          foreground: "#eff1ff",
+          card: "#13172b",
+          card_foreground: "#eff1ff",
+          popover: "#1b213b",
+          popover_foreground: "#f5f6ff",
+          primary: "#a694ff",
+          primary_foreground: "#0c081f",
+          secondary: "#1f2542",
+          secondary_foreground: "#e7eaff",
+          muted: "#161b31",
+          muted_foreground: "#a8b0d9",
+          accent: "#282d54",
+          accent_foreground: "#f5f6ff",
+          destructive: "#ff6180",
+          destructive_foreground: "#1a0309",
+          border: "#2c3359",
+          input: "#636ea8",
+          ring: "#a694ff",
+          radius: "0.5rem",
+        },
+        light: {
+          background: "#eef1fa",
+          foreground: "#11142b",
+          card: "#fafbff",
+          card_foreground: "#11142b",
+          popover: "#ffffff",
+          popover_foreground: "#11142b",
+          primary: "#4d2ce0",
+          primary_foreground: "#ffffff",
+          secondary: "#e1e5f5",
+          secondary_foreground: "#151833",
+          muted: "#e6eaf7",
+          muted_foreground: "#484f73",
+          accent: "#d7d7f7",
+          accent_foreground: "#16103b",
+          destructive: "#c41b40",
+          destructive_foreground: "#ffffff",
+          border: "#c4cbe3",
+          input: "#687199",
+          ring: "#4d2ce0",
+          radius: "0.5rem",
+        },
+      },
+      {
+        id: "neon-safelight",
+        name: "Safelight",
+        description: "633 nm laser darkroom in dark; silver-gelatin baryta contact sheet in light.",
+        builtin: false,
+        background_effect: "none",
+        dark: {
+          background: "#100607",
+          foreground: "#fcf0ee",
+          card: "#1b0b0d",
+          card_foreground: "#fcf0ee",
+          popover: "#261013",
+          popover_foreground: "#fff5f3",
+          primary: "#ff6b61",
+          primary_foreground: "#1a0403",
+          secondary: "#33171b",
+          secondary_foreground: "#f9e7e4",
+          muted: "#210e10",
+          muted_foreground: "#d4aba8",
+          accent: "#451e23",
+          accent_foreground: "#fff3f1",
+          destructive: "#f5a623",
+          destructive_foreground: "#170b00",
+          border: "#54242b",
+          input: "#945258",
+          ring: "#ff6b61",
+          radius: "0rem",
+        },
+        light: {
+          background: "#f3ece7",
+          foreground: "#1b0c0d",
+          card: "#fffcfb",
+          card_foreground: "#1b0c0d",
+          popover: "#ffffff",
+          popover_foreground: "#1b0c0d",
+          primary: "#b51424",
+          primary_foreground: "#ffffff",
+          secondary: "#e9ded8",
+          secondary_foreground: "#241012",
+          muted: "#efe5df",
+          muted_foreground: "#5e4745",
+          accent: "#f5d8d5",
+          accent_foreground: "#2b080b",
+          destructive: "#b03d00",
+          destructive_foreground: "#ffffff",
+          border: "#d6c5be",
+          input: "#826965",
+          ring: "#b51424",
+          radius: "0rem",
+        },
+      },
+      {
+        id: "deepseek-signal-yellow",
+        name: "Signal Yellow",
+        description: "Satin safety-yellow signage over coal-black enamel, reversed onto chalk plates by day.",
+        builtin: false,
+        background_effect: "none",
+        font_family: "Barlow Condensed",
+        mono_font_family: "Share Tech Mono",
+        dark: {
+          background: "#111214",
+          foreground: "#f4f2e8",
+          card: "#1a1b1e",
+          card_foreground: "#f4f2e8",
+          popover: "#202226",
+          popover_foreground: "#f7f5ec",
+          primary: "#ffd21f",
+          primary_foreground: "#15140c",
+          secondary: "#26282c",
+          secondary_foreground: "#f3f1e7",
+          muted: "#202225",
+          muted_foreground: "#aeb3b8",
+          accent: "#2f3237",
+          accent_foreground: "#faf8ef",
+          destructive: "#ff5a4f",
+          destructive_foreground: "#2a0806",
+          border: "#3a3d43",
+          input: "#666c75",
+          ring: "#ffd21f",
+          radius: "0.125rem",
+        },
+        light: {
+          background: "#f0eee6",
+          foreground: "#141517",
+          card: "#fbfaf5",
+          card_foreground: "#141517",
+          popover: "#ffffff",
+          popover_foreground: "#141517",
+          primary: "#17181a",
+          primary_foreground: "#ffd21f",
+          secondary: "#e5e2d7",
+          secondary_foreground: "#17181a",
+          muted: "#eceae1",
+          muted_foreground: "#55585e",
+          accent: "#ffd21f",
+          accent_foreground: "#17181a",
+          destructive: "#b4231d",
+          destructive_foreground: "#fff7f2",
+          border: "#c9c5b8",
+          input: "#807c70",
+          ring: "#17181a",
+          radius: "0.125rem",
+        },
+      },
+      {
+        id: "deepseek-tapping-floor",
+        name: "Tapping Floor",
+        description: "Blast-furnace soot and white-hot orange, cooled to refractory cream and iron-oxide red.",
+        builtin: false,
+        background_effect: "none",
+        font_family: null,
+        mono_font_family: null,
+        dark: {
+          background: "#100b09",
+          foreground: "#f7e9da",
+          card: "#1a1210",
+          card_foreground: "#f7e9da",
+          popover: "#211713",
+          popover_foreground: "#fcefe2",
+          primary: "#ff8a3d",
+          primary_foreground: "#211006",
+          secondary: "#2b1b15",
+          secondary_foreground: "#f7e9da",
+          muted: "#231712",
+          muted_foreground: "#bda999",
+          accent: "#472418",
+          accent_foreground: "#ffddc2",
+          destructive: "#f25a45",
+          destructive_foreground: "#260a04",
+          border: "#44271d",
+          input: "#8a5947",
+          ring: "#ff9d57",
+          radius: "0.375rem",
+        },
+        light: {
+          background: "#f0e6d8",
+          foreground: "#211713",
+          card: "#fbf4e9",
+          card_foreground: "#211713",
+          popover: "#fff9f0",
+          popover_foreground: "#211713",
+          primary: "#a83a12",
+          primary_foreground: "#fff6e9",
+          secondary: "#e8d8c2",
+          secondary_foreground: "#2a1a12",
+          muted: "#eadbc7",
+          muted_foreground: "#5f4636",
+          accent: "#f2b35e",
+          accent_foreground: "#2a1608",
+          destructive: "#b0261c",
+          destructive_foreground: "#fff5ef",
+          border: "#d8c2a8",
+          input: "#927557",
+          ring: "#a83a12",
+          radius: "0.375rem",
+        },
+      },
+      {
+        id: "deepseek-night-tram",
+        name: "Night Tram",
+        description: "Tunnel green and sodium-amber lamps at night; a cream timetable with rail green and route red by day.",
+        builtin: false,
+        background_effect: "none",
+        font_family: "Barlow Condensed",
+        mono_font_family: null,
+        dark: {
+          background: "#07110f",
+          foreground: "#f5f0e1",
+          card: "#0e1b17",
+          card_foreground: "#f5f0e1",
+          popover: "#13221d",
+          popover_foreground: "#fbf6e8",
+          primary: "#f2c14e",
+          primary_foreground: "#1a1407",
+          secondary: "#1a2b25",
+          secondary_foreground: "#f5f0e1",
+          muted: "#13221d",
+          muted_foreground: "#a7b6aa",
+          accent: "#1d342c",
+          accent_foreground: "#f5f0e1",
+          destructive: "#ff5f52",
+          destructive_foreground: "#2a0806",
+          border: "#2a4038",
+          input: "#4f7466",
+          ring: "#f2c14e",
+          radius: "0.5rem",
+        },
+        light: {
+          background: "#eee9dc",
+          foreground: "#14211d",
+          card: "#faf6ea",
+          card_foreground: "#14211d",
+          popover: "#fffdf5",
+          popover_foreground: "#14211d",
+          primary: "#0d5c46",
+          primary_foreground: "#f8f3e4",
+          secondary: "#e1dccb",
+          secondary_foreground: "#14211d",
+          muted: "#e7e2d3",
+          muted_foreground: "#495a51",
+          accent: "#b12a25",
+          accent_foreground: "#fff6ec",
+          destructive: "#9f1d1b",
+          destructive_foreground: "#fff4ee",
+          border: "#d1c8b4",
+          input: "#8b7f65",
+          ring: "#0d5c46",
+          radius: "0.5rem",
+        },
+      },
+      {
+        id: "deepseek-layout-blue",
+        name: "Layout Blue",
+        description: "Machinist's Dykem blue, ground steel and brass swarf on a scribed layout table.",
+        builtin: false,
+        background_effect: "grid",
+        font_family: null,
+        mono_font_family: "Share Tech Mono",
+        dark: {
+          background: "#07111b",
+          foreground: "#e9f0f4",
+          card: "#0d1c2c",
+          card_foreground: "#e9f0f4",
+          popover: "#102338",
+          popover_foreground: "#eff6fa",
+          primary: "#f0b64b",
+          primary_foreground: "#1b1407",
+          secondary: "#14283e",
+          secondary_foreground: "#e9f0f4",
+          muted: "#0f2136",
+          muted_foreground: "#9db2c4",
+          accent: "#1c4e80",
+          accent_foreground: "#eff7fc",
+          destructive: "#f26457",
+          destructive_foreground: "#2a0806",
+          border: "#24415f",
+          input: "#4774a0",
+          ring: "#f0b64b",
+          radius: "0.25rem",
+        },
+        light: {
+          background: "#e8edf0",
+          foreground: "#0f1b26",
+          card: "#f7fafb",
+          card_foreground: "#0f1b26",
+          popover: "#ffffff",
+          popover_foreground: "#0f1b26",
+          primary: "#124f86",
+          primary_foreground: "#f4f9fd",
+          secondary: "#dde6ec",
+          secondary_foreground: "#0f1b26",
+          muted: "#e3eaee",
+          muted_foreground: "#455766",
+          accent: "#e3ae48",
+          accent_foreground: "#211607",
+          destructive: "#b3261e",
+          destructive_foreground: "#fff6f3",
+          border: "#c2d0d9",
+          input: "#718898",
+          ring: "#124f86",
+          radius: "0.25rem",
+        },
+      },
+      {
+        id: "deepseek-kilovolt",
+        name: "Kilovolt",
+        description: "Glazed porcelain insulators, copper busbars and transformer-oil black, charged with electric teal.",
+        builtin: false,
+        background_effect: "none",
+        font_family: null,
+        mono_font_family: null,
+        dark: {
+          background: "#0b0d11",
+          foreground: "#eef2f3",
+          card: "#121924",
+          card_foreground: "#eef2f3",
+          popover: "#182231",
+          popover_foreground: "#f4f7f8",
+          primary: "#e9a56f",
+          primary_foreground: "#201007",
+          secondary: "#1c293a",
+          secondary_foreground: "#eef2f3",
+          muted: "#172231",
+          muted_foreground: "#a4b4c1",
+          accent: "#3bb7c9",
+          accent_foreground: "#06181c",
+          destructive: "#f26464",
+          destructive_foreground: "#2a0806",
+          border: "#2b3c52",
+          input: "#506e90",
+          ring: "#e9a56f",
+          radius: "0.75rem",
+        },
+        light: {
+          background: "#edf1f0",
+          foreground: "#172029",
+          card: "#fbfcfb",
+          card_foreground: "#172029",
+          popover: "#ffffff",
+          popover_foreground: "#172029",
+          primary: "#0d6470",
+          primary_foreground: "#f3fbfb",
+          secondary: "#dfe9e8",
+          secondary_foreground: "#172029",
+          muted: "#e6eded",
+          muted_foreground: "#45595d",
+          accent: "#c47a48",
+          accent_foreground: "#261207",
+          destructive: "#b02a24",
+          destructive_foreground: "#fff6f2",
+          border: "#c4d4d4",
+          input: "#6e8b8b",
+          ring: "#0d6470",
+          radius: "0.75rem",
+        },
+      },
+    ];
+    const el = (id) => document.getElementById(id);
+    let index = 0,
+      pin = null,
+      mode = "dark";
+    const buttons = [];
+    for (const group of ["Astra", "Opus", "Neon", "DeepSeek"]) {
+      if (!data.some((theme) => theme.id.startsWith(group.toLowerCase() + "-"))) continue;
+      const box = document.createElement("div");
+      box.className = "group";
+      box.innerHTML = "<label>" + group + '</label><div class="options"></div>';
+      el("choices").append(box);
+      data.forEach((theme, i) => {
+        if (!theme.id.startsWith(group.toLowerCase() + "-")) return;
+        const b = document.createElement("button");
+        b.title = b.ariaLabel = theme.name;
+        b.innerHTML = "<i></i>";
+        b.onclick = () => show(i);
+        buttons[i] = b;
+        box.lastChild.append(b);
+      });
+    }
+    function show(n) {
+      index = (n + data.length) % data.length;
+      const theme = data[index],
+        t = theme[mode];
+      el("name").textContent = theme.name;
+      el("desc").textContent = theme.description;
+      el("mode").textContent = mode === "light" ? "Dark" : "Light";
+      el("app").classList.toggle("grid", theme.background_effect === "grid");
+      const map = {
+        bg: t.background,
+        fg: t.foreground,
+        c: t.card,
+        cf: t.card_foreground,
+        p: t.primary,
+        onp: t.primary_foreground,
+        sec: t.secondary,
+        ons: t.secondary_foreground,
+        line: t.border,
+        weak: t.muted_foreground,
+        field: t.input,
+        r: parseFloat(t.radius) * (t.radius.endsWith("rem") ? 1.45 : 0.09) + "cqw",
+        grid: t.border + "50",
+      };
+      for (const [key, value] of Object.entries(map)) el("app").style.setProperty("--" + key, value);
+      buttons.forEach((b, i) => {
+        const x = data[i][mode];
+        b.style.cssText = "--base:" + x.background + ";--tone:" + x.accent + ";--pop:" + x.primary;
+        b.setAttribute("aria-pressed", i === index);
+      });
+      el("pin").textContent = pin === index ? "Unpin" : "Pin";
+      el("compare").disabled = pin === null || pin === index;
+      el("compare").textContent = pin === null ? "Compare" : "↔ " + data[pin].name;
+    }
+    el("pin").onclick = () => {
+      pin = pin === index ? null : index;
+      show(index);
+    };
+    el("compare").onclick = () => {
+      const x = pin;
+      pin = index;
+      show(x);
+    };
+    el("prev").onclick = () => show(index - 1);
+    el("next").onclick = () => show(index + 1);
+    el("mode").onclick = () => {
+      mode = mode === "dark" ? "light" : "dark";
+      show(index);
+    };
+    el("scene").onchange = () => document.querySelectorAll(".hero img").forEach((img, i) => (img.hidden = i !== el("scene").selectedIndex));
+    document.addEventListener("keydown", (e) => {
+      if (e.target.tagName !== "SELECT" && ["ArrowRight", "ArrowLeft"].includes(e.key)) show(index + (e.key === "ArrowRight" ? 1 : -1));
+    });
+    show(0);
+  </script>
+</html>

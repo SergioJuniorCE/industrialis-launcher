@@ -3216,6 +3216,7 @@ dependencies = [
  "chrono",
  "directories",
  "flate2",
+ "image",
  "industrialis-core",
  "json5",
  "libloading",

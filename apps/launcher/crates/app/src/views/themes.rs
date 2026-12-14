@@ -2,7 +2,7 @@ use super::LauncherRoot;
 use crate::{
     input::{NativeField, NativeFieldEvent},
     theme::ActiveTheme,
-    ui::{btn, button_base, card, icon, ButtonVariant},
+    ui::{btn, button_base, card, icon, icon_btn, ButtonVariant},
 };
 use gpui::{div, prelude::*, px, Context, Div, FontWeight};
 use industrialis_core::{
@@ -248,6 +248,11 @@ mod tests {
         );
         {
             let mut visual = VisualTestContext::from_window(handle.into(), cx);
+            let tile = visual.debug_bounds("theme-row:custom-existing").unwrap();
+            let select = visual.debug_bounds("theme-select:custom-existing").unwrap();
+            let edge = gpui::point(tile.center().x, tile.bottom() - px(3.));
+            assert!(select.contains(&edge));
+            visual.simulate_click(edge, Default::default());
             let delete = visual.debug_bounds("theme-delete:custom-existing").unwrap();
             visual.simulate_click(delete.center(), Default::default());
             let confirm = visual
@@ -509,6 +514,7 @@ impl LauncherRoot {
         );
         div()
             .id("appearance-theme-gallery")
+            .items_start()
             .flex()
             .flex_wrap()
             .gap_2()
@@ -524,14 +530,17 @@ impl LauncherRoot {
                 };
                 let mut tile = card(t)
                     .id(format!("theme-row:{id}"))
+                    .debug_selector({
+                        let id = id.clone();
+                        move || format!("theme-row:{id}").into()
+                    })
+                    .relative()
                     .w(gpui::relative(0.32))
                     .min_w(px(156.))
                     .flex_shrink_0()
-                    .p_2()
                     .border_color(if selected { t.primary() } else { t.border() })
                     .flex()
                     .flex_col()
-                    .gap_2()
                     .child(
                         button_base(&self.theme, "")
                             .id(selector.clone())
@@ -541,8 +550,8 @@ impl LauncherRoot {
                             .h_auto()
                             .w_full()
                             .min_w_0()
-                            .px_1()
-                            .py_0()
+                            .px_3()
+                            .py_2()
                             .flex_col()
                             .items_stretch()
                             .gap_2()
@@ -561,7 +570,7 @@ impl LauncherRoot {
                                             .min_w_0()
                                             .text_xs()
                                             .text_ellipsis()
-                                            .child(preset.name),
+                                            .child(preset.name.clone()),
                                     )
                                     .when(selected, |row| row.child(icon("check", 12.))),
                             )
@@ -577,69 +586,62 @@ impl LauncherRoot {
                 if !builtin {
                     let edit = id.clone();
                     let remove = id.clone();
-                    tile = tile.child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_1()
-                            .child(
-                                btn(t, "Edit", ButtonVariant::Ghost)
-                                    .h(px(24.))
-                                    .px_2()
-                                    .text_xs()
-                                    .aria_label(format!("Edit {}", preset.id))
-                                    .debug_selector({
-                                        let id = id.clone();
-                                        move || format!("theme-edit:{id}").into()
-                                    })
-                                    .on_click(cx.listener(move |v, _, _, cx| {
-                                        v.clear_theme_drafts();
-                                        if let Some(raw) = v
-                                            .data
-                                            .settings
-                                            .custom_theme_presets
-                                            .iter()
-                                            .find(|raw| raw["id"].as_str() == Some(&edit))
-                                        {
-                                            v.themes_ui.drafts.insert(
-                                                "name".into(),
-                                                raw["name"].as_str().unwrap_or_default().into(),
-                                            );
-                                            v.themes_ui.drafts.insert(
-                                                "description".into(),
-                                                raw["description"]
-                                                    .as_str()
-                                                    .unwrap_or_default()
-                                                    .into(),
-                                            );
-                                            v.themes_ui.editing = Some(edit.clone());
-                                            v.themes_ui.editor_open = true;
-                                            v.themes_ui.advanced_open = true;
-                                            v.set_theme(
-                                                v.saved_theme_mode(&edit),
-                                                edit.clone(),
-                                                cx,
-                                            );
-                                        }
-                                    })),
-                            )
-                            .child(
-                                btn(t, "Delete", ButtonVariant::Ghost)
-                                    .h(px(24.))
-                                    .px_2()
-                                    .text_xs()
-                                    .aria_label(format!("Delete {}", preset.id))
-                                    .id(format!("theme-delete:{id}"))
-                                    .debug_selector({
-                                        let id = id.clone();
-                                        move || format!("theme-delete:{id}").into()
-                                    })
-                                    .on_click(cx.listener(move |v, _, _, cx| {
-                                        v.themes_ui.delete = Some(remove.clone());
-                                        cx.notify();
-                                    })),
-                            ),
-                    );
+                    tile = tile
+                        .child(
+                            icon_btn(t, "pencil", ButtonVariant::Ghost)
+                                .id(format!("theme-edit:{id}"))
+                                .absolute()
+                                .top(px(3.))
+                                .left(px(3.))
+                                .size(px(26.))
+                                .text_color(t.muted_foreground())
+                                .aria_label(format!("Edit {}", preset.name))
+                                .debug_selector({
+                                    let id = id.clone();
+                                    move || format!("theme-edit:{id}").into()
+                                })
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.clear_theme_drafts();
+                                    if let Some(raw) = v
+                                        .data
+                                        .settings
+                                        .custom_theme_presets
+                                        .iter()
+                                        .find(|raw| raw["id"].as_str() == Some(&edit))
+                                    {
+                                        v.themes_ui.drafts.insert(
+                                            "name".into(),
+                                            raw["name"].as_str().unwrap_or_default().into(),
+                                        );
+                                        v.themes_ui.drafts.insert(
+                                            "description".into(),
+                                            raw["description"].as_str().unwrap_or_default().into(),
+                                        );
+                                        v.themes_ui.editing = Some(edit.clone());
+                                        v.themes_ui.editor_open = true;
+                                        v.themes_ui.advanced_open = true;
+                                        v.set_theme(v.saved_theme_mode(&edit), edit.clone(), cx);
+                                    }
+                                })),
+                        )
+                        .child(
+                            icon_btn(t, "trash-2", ButtonVariant::Ghost)
+                                .id(format!("theme-delete:{id}"))
+                                .absolute()
+                                .top(px(3.))
+                                .right(px(3.))
+                                .size(px(26.))
+                                .text_color(t.muted_foreground())
+                                .aria_label(format!("Delete {}", preset.name))
+                                .debug_selector({
+                                    let id = id.clone();
+                                    move || format!("theme-delete:{id}").into()
+                                })
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    v.themes_ui.delete = Some(remove.clone());
+                                    cx.notify();
+                                })),
+                        );
                 }
                 if self.themes_ui.delete.as_deref() == Some(&id) {
                     let confirm = id;
@@ -647,7 +649,7 @@ impl LauncherRoot {
                         div()
                             .border_t_1()
                             .border_color(t.border())
-                            .pt_2()
+                            .p_2()
                             .flex()
                             .flex_col()
                             .gap_2()

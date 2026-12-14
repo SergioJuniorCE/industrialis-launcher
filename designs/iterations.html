@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en" data-palette="industrialis-dark">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Industrialis · Foundry studies</title>
+  <link rel="stylesheet" href="palettes.css" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: var(--coal);
+      color: var(--text);
+      font:
+        14px "Segoe UI",
+        sans-serif;
+      margin: 0;
+    }
+    header,
+    nav,
+    aside,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    header {
+      justify-content: space-between;
+      flex-wrap: wrap;
+      background: var(--surface);
+      border-bottom: 1px solid var(--edge);
+      padding: 12px 18px;
+    }
+    h1 {
+      font-size: 17px;
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    nav {
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    button,
+    select,
+    a {
+      cursor: pointer;
+      border: 0;
+      font:
+        600 13px "Segoe UI",
+        sans-serif;
+      background: var(--secondary);
+      color: var(--text);
+      padding: 8px 10px;
+      border-radius: var(--radius);
+      text-decoration: none;
+    }
+    a {
+      background: none;
+    }
+    a:hover {
+      background: var(--secondary);
+    }
+    a[aria-current],
+    button[aria-pressed="true"] {
+      background: var(--primary);
+      color: var(--ink);
+    }
+    main {
+      display: flex;
+      gap: 18px;
+      justify-content: center;
+      align-items: start;
+      padding: 18px 10px;
+      flex-wrap: wrap;
+    }
+    article {
+      width: min(100%, 560px);
+      min-width: 0;
+    }
+    main.compact article {
+      width: min(100%, 370px);
+    }
+    iframe {
+      width: 100%;
+      height: 630px;
+      display: block;
+      border: none;
+      background: var(--surface);
+      box-shadow: 0 0 0 1px var(--edge);
+      border-radius: var(--radius);
+    }
+    .compact iframe {
+      height: 510px;
+    }
+    footer {
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    footer span {
+      font-weight: 600;
+    }
+    footer button {
+      margin-left: auto;
+    }
+    [hidden] {
+      display: none;
+    }
+    p {
+      text-align: center;
+      margin: 0 0 18px;
+      color: var(--soft);
+      font-size: 12px;
+    }
+    @media (max-width: 750px) {
+      header {
+        padding: 8px;
+      }
+      h1 {
+        display: none;
+      }
+      nav,
+      aside {
+        width: 100%;
+        justify-content: space-between;
+      }
+      a,
+      select,
+      button {
+        font-size: 12px;
+        padding: 7px 5px;
+      }
+      main {
+        padding: 12px 6px;
+      }
+      aside {
+        gap: 4px;
+      }
+    }
+  </style>
+  <header>
+    <h1><img width="28" src="../apps/launcher/crates/app/assets/brand.png" alt="" />Foundry studies</h1>
+    <nav aria-label="Layout"></nav>
+    <aside>
+      <select aria-label="Theme" id="palette">
+        <option>Industrialis</option>
+        <option>Midnight</option>
+        <option>Sandstone</option>
+        <option>Monochrome</option>
+        <option>Evangelion</option>
+      </select>
+      <button id="mode">Light mode</button>
+      <button id="compact" aria-pressed="false">Compact</button>
+      <button id="compare" aria-pressed="false">Compare</button>
+    </aside>
+  </header>
+  <main></main>
+  <p>Simulated instance actions · Changes reset on reload</p>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const names = ["Panorama", "Gauge", "Ledger", "Switchyard", "Pocket"];
+    let mode = "dark",
+      compare = false,
+      second = 1,
+      selected = 0;
+    const cards = names.map((name, i) => {
+      const id = name.toLowerCase();
+      $("nav").insertAdjacentHTML("beforeend", '<a href="#' + id + '">' + name + "</a>");
+      const card = document.createElement("article");
+      card.innerHTML =
+        "<footer><span>" +
+        name +
+        '</span><select aria-label="Compare with" hidden></select><button>Reset</button></footer><iframe title="' +
+        name +
+        ' instance inspector"></iframe>';
+      const frame = card.querySelector("iframe");
+      const select = card.querySelector("select");
+      select.onchange = () => {
+        second = +select.value;
+        show();
+      };
+      function reset() {
+        frame.src = "panel-astra.html?design=" + id + "&palette=" + document.documentElement.dataset.palette;
+        card.querySelector("button").textContent = "Reset";
+        frame.hidden = false;
+      }
+      card.querySelector("button").onclick = reset;
+      window.addEventListener("message", (e) => {
+        if (e.source === frame.contentWindow && e.data === "close-panel") {
+          frame.hidden = true;
+          card.querySelector("button").textContent = "Reopen";
+        }
+      });
+      $("main").append(card);
+      return { card, frame, select, reset };
+    });
+    function show() {
+      selected = Math.max(
+        0,
+        names.findIndex((n) => "#" + n.toLowerCase() === location.hash),
+      );
+      if (selected === second) second = (selected + 1) % names.length;
+      cards.forEach(({ card, select, frame, reset }, i) => {
+        const link = $("nav").children[i];
+        if (i === selected) link.setAttribute("aria-current", "page");
+        else link.removeAttribute("aria-current");
+        card.hidden = i !== selected && (!compare || i !== second);
+        card.style.order = i === selected ? 0 : 1;
+        select.hidden = i === selected || !compare;
+        if (!select.hidden)
+          select.innerHTML = names
+            .map((n, k) => (k === selected ? "" : '<option value="' + k + '" ' + (k === i ? "selected" : "") + ">" + n + "</option>"))
+            .join("");
+        if (!card.hidden && !frame.hasAttribute("src")) reset();
+      });
+    }
+    function theme() {
+      const palette = $("#palette").value.toLowerCase() + "-" + mode;
+      document.documentElement.dataset.palette = palette;
+      cards.forEach(({ frame }) => frame.contentWindow.postMessage({ palette }, "*"));
+    }
+    $("#palette").onchange = theme;
+    $("#mode").onclick = () => {
+      mode = mode === "light" ? "dark" : "light";
+      $("#mode").textContent = mode === "dark" ? "Light mode" : "Dark mode";
+      theme();
+    };
+    $("#compact").onclick = () => $("#compact").setAttribute("aria-pressed", $("main").classList.toggle("compact"));
+    $("#compare").onclick = () => {
+      compare = !compare;
+      $("#compare").setAttribute("aria-pressed", compare);
+      show();
+    };
+    window.addEventListener("hashchange", show);
+    show();
+  </script>
+</html>

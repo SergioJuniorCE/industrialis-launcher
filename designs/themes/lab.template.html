@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Industrialis · Theme workshop</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: var(--foreground, #dedfe3);
+      font: 14px var(--font-sans, system-ui);
+    }
+    button,
+    select {
+      font: inherit;
+      color: inherit;
+      background: var(--secondary, #252830);
+      border: 1px solid var(--border, #454956);
+      cursor: pointer;
+      border-radius: 6px;
+      padding: 6px 10px;
+    }
+    button:hover,
+    select:hover {
+      border-color: currentColor;
+    }
+    button[aria-pressed="true"] {
+      box-shadow: 0 0 0 2px var(--foreground, #eee);
+      border-color: transparent;
+    }
+    #bar,
+    .group,
+    .options,
+    .title,
+    .row,
+    .actions,
+    .hotbar,
+    .side,
+    .status,
+    .summary {
+      display: flex;
+      align-items: center;
+    }
+    #bar {
+      gap: 6px;
+      flex-wrap: wrap;
+      margin: 3px 0 12px;
+    }
+    h2 {
+      font-size: 18px;
+      margin: 0 auto 0 0;
+      letter-spacing: -0.4px;
+    }
+    #bar button,
+    #bar select {
+      font-size: 12px;
+    }
+    #choices {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 12px;
+      margin: 0 3px 12px;
+    }
+    .group {
+      display: block;
+      min-width: 0;
+    }
+    .group label {
+      display: block;
+      margin-bottom: 5px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .options {
+      gap: 5px;
+    }
+    .options button {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      height: 31px;
+      padding: 0;
+      border: 1px solid #8886;
+      overflow: hidden;
+    }
+    .options i {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(115deg, var(--base) 40%, var(--tone) 41% 66%, var(--pop) 67%);
+    }
+    .options button[aria-pressed="true"] i:after {
+      content: "✓";
+      position: absolute;
+      color: var(--pop);
+      font: bold 12px system-ui;
+      left: 8%;
+      top: 22%;
+    }
+    #desc {
+      font-size: 12px;
+      line-height: 1.45;
+      margin: 9px 0 0;
+      min-height: 36px;
+      opacity: 0.9;
+    }
+    #frame {
+      container-type: inline-size;
+    }
+    #app {
+      background: var(--bg);
+      color: var(--fg);
+      font:
+        1.25cqw "Segoe UI",
+        system-ui,
+        sans-serif;
+      display: grid;
+      grid-template-columns: 7.4% 40.6% 52%;
+      grid-template-rows: 4.8cqw 54cqw 2.6cqw;
+      border-radius: 1cqw;
+      overflow: hidden;
+      box-shadow: 0 0 0 1px #8884;
+      --wash: color-mix(in srgb, var(--p) 13%, var(--c));
+    }
+    .side,
+    .title,
+    .status {
+      background: var(--c);
+      color: var(--cf);
+      gap: 1.4cqw;
+    }
+    .side {
+      grid-row: 1/4;
+      flex-direction: column;
+      padding: 1.1cqw 0.5cqw;
+      gap: 1cqw;
+      border-right: 1px solid var(--line);
+      color: var(--weak);
+      font-size: 1cqw;
+    }
+    .side img {
+      width: 3cqw;
+      margin-bottom: 1cqw;
+    }
+    .side div {
+      text-align: center;
+      width: 100%;
+      padding: 0.8cqw 0;
+    }
+    .side b {
+      display: block;
+      font-size: 2cqw;
+      line-height: 1.4;
+    }
+    #app svg {
+      width: 1.5cqw;
+      height: 1.5cqw;
+      vertical-align: middle;
+    }
+    #app .side svg {
+      width: 1.8cqw;
+      height: 1.8cqw;
+    }
+    #bar button:disabled {
+      opacity: 0.5;
+      cursor: default;
+    }
+    .side .active,
+    .row.active,
+    .slot.active {
+      background: var(--wash);
+      color: var(--p);
+      border-radius: var(--r);
+    }
+    .side .active {
+      box-shadow: -0.28cqw 0 var(--p);
+    }
+    .title,
+    .status {
+      grid-column: 2/4;
+      border-bottom: 1px solid var(--line);
+      padding: 0 1.45cqw;
+    }
+    .title strong {
+      font-size: 1.4cqw;
+    }
+    em {
+      background: var(--p);
+      color: var(--onp);
+      font-style: normal;
+      border-radius: var(--r);
+      padding: 0.7cqw 1.1cqw;
+      font-weight: 600;
+    }
+    .title em {
+      margin-left: auto;
+    }
+    .status {
+      border-top: 1px solid var(--line);
+      justify-content: space-between;
+      font-size: 1cqw;
+      color: var(--weak);
+    }
+    #library {
+      padding: 1.3cqw 1.6cqw;
+      border-right: 1px solid var(--line);
+    }
+    .grid #library {
+      background-image: linear-gradient(90deg, var(--grid) 1px, transparent 1px), linear-gradient(var(--grid) 1px, transparent 1px);
+      background-size: 2.2cqw 2.2cqw;
+    }
+    small {
+      font-size: 1.06cqw;
+      color: var(--weak);
+    }
+    .search {
+      border: 1px solid var(--field);
+      background: var(--sec);
+      padding: 0.65cqw 1cqw;
+      margin: 0.85cqw 0 1.4cqw;
+      border-radius: var(--r);
+      color: var(--weak);
+    }
+    .row {
+      gap: 1.1cqw;
+      height: 5.8cqw;
+      border: 1px solid var(--line);
+      border-radius: var(--r);
+      padding: 0 1cqw;
+      background: var(--c);
+      margin-top: 0.7cqw;
+      color: var(--cf);
+    }
+    .row.active,
+    .slot.active {
+      border-color: var(--p);
+    }
+    .row.active strong {
+      color: var(--cf);
+    }
+    .row img {
+      width: 3.7cqw;
+      height: 3.7cqw;
+      object-fit: cover;
+      border-radius: var(--r);
+    }
+    .row small {
+      display: block;
+      margin-top: 0.34cqw;
+    }
+    kbd {
+      margin-left: auto;
+      background: var(--sec);
+      color: var(--ons);
+      border-radius: 0.35cqw;
+      padding: 0.35cqw 0.65cqw;
+      font: 1cqw monospace;
+    }
+    #inspector {
+      position: relative;
+      background: var(--c);
+      color: var(--cf);
+    }
+    .hero {
+      position: relative;
+      height: 25.2cqw;
+      background: #111;
+      color: white;
+      padding: 1.4cqw;
+      isolation: isolate;
+    }
+    .hero img,
+    .hero:after {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: -1;
+    }
+    .hero:after {
+      content: "";
+      background: linear-gradient(#06101d55, transparent 34%, #050816ed);
+    }
+    .hero span {
+      background: #090e18ac;
+      border-radius: 2cqw;
+      padding: 0.4cqw 0.85cqw;
+      font-size: 1.08cqw;
+    }
+    .hero p {
+      margin: 7.8cqw 0 0 0.8cqw;
+      color: #ffdf9e;
+      font-weight: 600;
+    }
+    h1 {
+      font-size: 3.48cqw;
+      margin: 0.4cqw 0 0.45cqw 0.7cqw;
+      letter-spacing: -0.13cqw;
+    }
+    .sheet {
+      position: absolute;
+      inset: 23cqw 0 0;
+      background: var(--c);
+      border-radius: 2cqw 2cqw 0 0;
+      padding: 0.8cqw 1.45cqw;
+    }
+    .grip {
+      width: 4cqw;
+      height: 0.4cqw;
+      margin: auto auto 0.85cqw;
+      background: var(--weak);
+      border-radius: 1cqw;
+    }
+    .hotbar {
+      gap: 0.64cqw;
+    }
+    .slot {
+      flex: 1;
+      display: grid;
+      place-items: center;
+      gap: 0.4cqw;
+      padding: 1cqw 0.2cqw;
+      background: var(--sec);
+      color: var(--ons);
+      font-size: 1.1cqw;
+      font-weight: 600;
+      border-radius: var(--r);
+      border: 1px solid var(--line);
+    }
+    .slot img {
+      width: 2.8cqw;
+      height: 2.8cqw;
+      image-rendering: pixelated;
+    }
+    .summary {
+      padding: 1.25cqw 0;
+    }
+    .summary div {
+      flex: 1;
+    }
+    .summary b {
+      display: block;
+      font-size: 2.2cqw;
+    }
+    .notice {
+      border: 1px solid color-mix(in srgb, var(--p) 55%, var(--line));
+      background: var(--wash);
+      border-radius: var(--r);
+      padding: 0.8cqw 1.1cqw;
+      font-size: 1.16cqw;
+    }
+    .notice span,
+    .actions strong {
+      float: right;
+      border-radius: var(--r);
+      padding: 0.65cqw 1.25cqw;
+      background: var(--sec);
+      color: var(--ons);
+    }
+    .actions {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      gap: 0.8cqw;
+      padding: 1cqw 1.45cqw;
+      border-top: 1px solid var(--line);
+    }
+    .actions em,
+    .actions strong {
+      padding: 1.1cqw 1.7cqw;
+      text-align: center;
+    }
+    .actions em {
+      flex: 1;
+    }
+    @media (max-width: 540px) {
+      #choices {
+        grid-template-columns: 1fr 1fr;
+        gap: 9px;
+      }
+      h2 {
+        width: 100%;
+      }
+    }
+  </style>
+  <div id="bar">
+    <h2 id="name"></h2>
+    <button id="prev" aria-label="Previous theme">←</button><button id="next" aria-label="Next theme">→</button><button id="mode">Light</button
+    ><select id="scene" aria-label="Background">
+      <option>Dawn</option>
+      <option>Dusk</option>
+      <option>Night</option>
+      <option>Eclipse</option></select
+    ><button id="pin">Pin</button><button id="compare" disabled>Compare</button>
+  </div>
+  <div id="choices"></div>
+  <div id="frame">
+    <div id="app">
+      <div class="side">
+        <img src="@assets/brand.png" alt="" />
+        <div><b>@icon(panels-top-left)</b>Home</div>
+        <div class="active"><b>@icon(boxes)</b>Instances</div>
+        <div><b>@icon(activity)</b>Processes</div>
+        <div style="margin-top: auto"><b>@icon(users)</b>Accounts</div>
+        <b>@icon(settings)</b><b>@icon(sun)</b>
+      </div>
+      <div class="title">
+        <strong>Industrialis</strong><small>/　 Instances</small><em>＋ Add</em>@icon(user-circle) ForgePilot @icon(chevron-down) @icon(activity) @icon(minus)
+        @icon(square) @icon(x)
+      </div>
+      <div id="library">
+        <strong style="font-size: 1.8cqw">@icon(boxes) Library</strong>　<small>6</small>
+        <div class="search">Search instances, groups or versions</div>
+        <small>⌄　 SURVIVAL　 02</small>@rows
+      </div>
+      <div id="inspector">
+        <div class="hero">
+          @images<span>●　Ready</span><span style="float: right">☆　　 ×</span>
+          <p>GT New Horizons 2.9.0</p>
+          <h1>Overworld Foundry</h1>
+          　142h played　 ·　 Survival
+        </div>
+        <div class="sheet">
+          <div class="grip"></div>
+          <div class="hotbar">@slots</div>
+          <div class="summary">
+            <div><small>Time played</small><b>142 h</b></div>
+            <div><small>Disk usage</small><b>6.4 GB</b></div>
+          </div>
+          <div class="notice"><span>Update</span><strong>GTNH 2.9.3 available</strong><br /><small>Installed 2.9.0</small></div>
+          <div class="actions"><em>@icon(play)　Launch</em><strong>@icon(sliders-horizontal)　Manage</strong></div>
+        </div>
+      </div>
+      <div class="status">All instances stopped <span>Java 21　 ·　 6 GB allocated</span></div>
+    </div>
+  </div>
+  <div id="desc"></div>
+  <script>
+    const data=@data
+    const el=id=>document.getElementById(id)
+    let index=0,pin=null,mode='dark'
+    const buttons=[]
+    for(const group of ['Astra','Opus','Neon','DeepSeek']){
+     if(!data.some(theme=>theme.id.startsWith(group.toLowerCase()+'-')))continue
+     const box=document.createElement('div')
+     box.className='group'
+     box.innerHTML='<label>'+group+'</label><div class="options"></div>'
+     el('choices').append(box)
+     data.forEach((theme,i)=>{
+     if(!theme.id.startsWith(group.toLowerCase()+'-'))return
+     const b=document.createElement('button')
+     b.title=b.ariaLabel=theme.name
+     b.innerHTML='<i></i>'
+     b.onclick=()=>show(i)
+     buttons[i]=b
+     box.lastChild.append(b)
+     })
+    }
+    function show(n){
+     index=(n+data.length)%data.length
+     const theme=data[index],t=theme[mode]
+     el('name').textContent=theme.name
+     el('desc').textContent=theme.description
+     el('mode').textContent=mode==='light'?'Dark':'Light'
+     el('app').classList.toggle('grid',theme.background_effect==='grid')
+     const map={bg:t.background,fg:t.foreground,c:t.card,cf:t.card_foreground,p:t.primary,onp:t.primary_foreground,sec:t.secondary,ons:t.secondary_foreground,line:t.border,weak:t.muted_foreground,field:t.input,r:parseFloat(t.radius)*(t.radius.endsWith('rem')?1.45:0.09)+'cqw',grid:t.border+'50'}
+     for(const [key,value] of Object.entries(map))el('app').style.setProperty('--'+key,value)
+     buttons.forEach((b,i)=>{
+     const x=data[i][mode]
+     b.style.cssText='--base:'+x.background+';--tone:'+x.accent+';--pop:'+x.primary
+     b.setAttribute('aria-pressed',i===index)
+     })
+     el('pin').textContent=pin===index?'Unpin':'Pin'
+     el('compare').disabled=pin===null||pin===index
+     el('compare').textContent=pin===null?'Compare':'↔ '+data[pin].name
+    }
+    el('pin').onclick=()=>{pin=pin===index?null:index;show(index)}
+    el('compare').onclick=()=>{const x=pin;pin=index;show(x)}
+    el('prev').onclick=()=>show(index-1)
+    el('next').onclick=()=>show(index+1)
+    el('mode').onclick=()=>{mode=mode==='dark'?'light':'dark';show(index)}
+    el('scene').onchange=()=>document.querySelectorAll('.hero img').forEach((img,i)=>img.hidden=i!==el('scene').selectedIndex)
+    document.addEventListener('keydown',e=>{if(e.target.tagName!=='SELECT'&&['ArrowRight','ArrowLeft'].includes(e.key))show(index+(e.key==='ArrowRight'?1:-1))})
+    show(0)
+  </script>
+</html>

@@ -364,46 +364,6 @@ pub fn checkbox_with_id(
         .when(!label.is_empty(), |el| el.child(label.to_string()))
 }
 
-/// Architectural underline tab for workspace and inspector sub-navigation.
-#[track_caller]
-pub fn tab_btn(theme: &ActiveTheme, label: &str, selected: bool) -> gpui::Stateful<Div> {
-    let accent = theme.primary();
-    let hover_bg = tint(theme.accent(), 0.6);
-    let active_fg = theme.foreground();
-    button_base(theme, label)
-        .role(gpui::accesskit::Role::Tab)
-        .aria_selected(selected)
-        .relative()
-        .h(px(36.0))
-        .px(px(12.0))
-        .rounded(px(0.0))
-        .text_size(px(13.0))
-        .font_weight(if selected {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::MEDIUM
-        })
-        .bg(gpui::rgba(0x00000000))
-        .text_color(if selected {
-            active_fg
-        } else {
-            theme.muted_foreground()
-        })
-        .when(selected, |el| {
-            el.child(
-                div()
-                    .absolute()
-                    .left(px(8.0))
-                    .right(px(8.0))
-                    .bottom_0()
-                    .h(px(2.0))
-                    .rounded_full()
-                    .bg(accent),
-            )
-        })
-        .hover(move |style| style.bg(hover_bg).text_color(active_fg))
-}
-
 /// The button baseline. Filled and outlined variants share the same height,
 /// radius, focus ring and 1px token border; Ghost and menu rows stay quiet.
 #[track_caller]
@@ -744,7 +704,11 @@ pub fn folder_tab(theme: &ActiveTheme, label: &str, selected: bool) -> gpui::Sta
             }
         })
         .bg(gpui::rgba(0x00000000))
-        .text_color(if selected { fg } else { theme.muted_foreground() })
+        .text_color(if selected {
+            fg
+        } else {
+            theme.muted_foreground()
+        })
         .hover(move |style| style.bg(hover_bg).text_color(fg))
 }
 
