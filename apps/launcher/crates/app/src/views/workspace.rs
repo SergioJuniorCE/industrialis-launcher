@@ -1,16 +1,17 @@
 //! InstanceWorkspace, library tiles, header, Info panel and bottom action bar.
+mod background;
 use super::{
     instance_actions::MaintenanceKind,
-    instance_tile::{is_context_menu_key, TILE_HEIGHT, TILE_WIDTH},
+    instance_tile::{is_context_menu_key, LibraryView, TILE_WIDTH},
     DetailTab, LauncherRoot,
 };
 use crate::state::format_bytes;
 use crate::ui::{
-    btn, card, icon, icon_btn, mix, progress_bar, spinner, tab_btn, tint, ButtonVariant,
+    btn, button_base, card, icon, icon_btn, mix, progress_bar, spinner, tint, ButtonVariant,
 };
 use gpui::{
-    div, prelude::*, px, Context, Div, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, Window,
+    div, img, prelude::*, px, rgb, rgba, Context, Div, FontWeight, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Window,
 };
 use industrialis_backend::{instances::InstanceInfo, paths::LauncherPaths};
 use industrialis_core::{
@@ -28,16 +29,31 @@ pub(super) enum MenuTarget {
     Library,
     Instance(String),
     Group(String),
+    Background(String),
     File(
         String,
         industrialis_backend::minecraft_files::MinecraftEntry,
     ),
 }
 
+struct GripDrag {
+    start: Pixels,
+    height: f32,
+    moved: bool,
+}
+
 pub(super) struct WorkspaceUi {
     pub(super) drag: super::library_drag::LibraryDrag,
+    pub(super) library_view: LibraryView,
     fraction: f32,
     resizing: bool,
+    backgrounds: HashMap<String, String>,
+    custom_images: HashMap<String, String>,
+    importing: bool,
+    background_error: Option<String>,
+    sheet_heights: HashMap<String, f32>,
+    grip_start: Option<GripDrag>,
+    pub(super) favorites: HashSet<String>,
     pub(super) collapsed: HashSet<String>,
     pub(super) order: HashMap<String, Vec<String>>,
     pub(super) ungrouped: String,
@@ -81,11 +97,21 @@ impl WorkspaceUi {
 
         Self {
             drag: Default::default(),
+            library_view: LibraryView::parse(saved["libraryView"].as_str()),
             fraction: saved["fraction"]
                 .as_f64()
                 .filter(|v| v.is_finite() && (0.0..=1.0).contains(v))
-                .unwrap_or(0.54) as f32,
+                .unwrap_or(0.46) as f32,
             resizing: false,
+            backgrounds: serde_json::from_value(saved["backgrounds"].clone()).unwrap_or_default(),
+            custom_images: serde_json::from_value(saved["customImages"].clone())
+                .unwrap_or_default(),
+            importing: false,
+            background_error: None,
+            sheet_heights: serde_json::from_value(saved["sheetHeights"].clone())
+                .unwrap_or_default(),
+            grip_start: None,
+            favorites: serde_json::from_value(saved["favorites"].clone()).unwrap_or_default(),
             collapsed,
             order,
             menu: None,
@@ -220,6 +246,9 @@ impl LauncherRoot {
         let (target, position) = self.workspace_ui.menu.as_ref()?;
         if self.tab != super::Tab::Instances && !matches!(target, MenuTarget::File(..)) {
             return None;
+        }
+        if let MenuTarget::Background(id) = target {
+            return Some(self.background_menu(id, *position, window, cx));
         }
         if matches!(target, MenuTarget::Library) {
             let disabled = self.groups_ui.busy || self.closing.is_some();
@@ -379,7 +408,14 @@ impl LauncherRoot {
     }
     fn save_workspace(&self, cx: &mut Context<Self>) {
         let path = self.workspace_ui.path.clone();
-        let value = json!({"fraction": self.workspace_ui.fraction});
+        let value = json!({
+            "fraction": self.workspace_ui.fraction,
+            "libraryView": self.workspace_ui.library_view.key(),
+            "favorites": self.workspace_ui.favorites,
+            "sheetHeights": self.workspace_ui.sheet_heights,
+            "backgrounds": self.workspace_ui.backgrounds,
+            "customImages": self.workspace_ui.custom_images,
+        });
         let rt = self.data.rt.clone();
         let lock = self.workspace_ui.write_lock.clone();
         let generation = self.workspace_ui.write_generation.clone();
@@ -459,6 +495,24 @@ impl LauncherRoot {
             .collect()
     }
 
+    fn library_switcher(&self, cx: &mut Context<Self>) -> Div {
+        crate::ui::segmented_control(&self.theme).children(LibraryView::ALL.into_iter().map(
+            |view| {
+                let selected = view == self.workspace_ui.library_view;
+                crate::ui::segment(&self.theme, view.label(), selected)
+                    .debug_selector(move || format!("library-view:{}", view.key()).into())
+                    .aria_selected(selected)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if v.workspace_ui.library_view != view {
+                            v.workspace_ui.library_view = view;
+                            v.save_workspace(cx);
+                            cx.notify();
+                        }
+                    }))
+            },
+        ))
+    }
+
     pub(super) fn instances_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme.clone();
         let drag_focus = self
@@ -467,8 +521,22 @@ impl LauncherRoot {
             .focus
             .get_or_insert_with(|| cx.focus_handle())
             .clone();
-        let width = f32::from(window.viewport_size().width);
+        let width = f32::from(window.viewport_size().width) - super::shell::SIDEBAR_WIDTH;
         let library = library_width(width, self.workspace_ui.fraction);
+        let selected = self
+            .selected_id
+            .clone()
+            .filter(|id| self.data.selected_instance(Some(id)).is_some());
+        let full_size = selected.is_none().then(|| {
+            // Reserve room for the toolbar, search, first group heading and footer.
+            let bands = if t.preset_id == "evangelion" { 56. } else { 0. };
+            (
+                width,
+                (f32::from(window.viewport_size().height) - 200. - bands).max(0.),
+            )
+        });
+        let search = self.field("library-search", "Search instances, groups or versions", cx);
+        let query = self.library_search.text.trim().to_lowercase();
         let creating: Vec<_> = self
             .processes_ui
             .history
@@ -482,9 +550,86 @@ impl LauncherRoot {
                     )
             })
             .collect();
-        let ordered = self.library_order();
+        let mut ordered = self.library_order();
+        // Search is a view only. Slot numbers always refer to the full saved order.
         let slot_hints = self.launch_slot_hints();
-        let mut list = div().flex().flex_col().gap_4().px_5().pt_5().pb_6();
+        if !query.is_empty() {
+            for (group, items) in &mut ordered {
+                let label = if group.is_empty() {
+                    &self.workspace_ui.ungrouped
+                } else {
+                    &*group
+                };
+                if !label.to_lowercase().contains(&query) {
+                    items.retain(|info| {
+                        display_name(info).to_lowercase().contains(&query)
+                            || pack_version(info).to_lowercase().contains(&query)
+                    });
+                }
+            }
+            ordered.retain(|(_, items)| !items.is_empty());
+        }
+        let count = ordered.iter().map(|(_, items)| items.len()).sum::<usize>();
+        let search_row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().min_w_0().child(search))
+            .when(!self.library_search.text.is_empty(), |row| {
+                row.child(
+                    icon_btn(&t, "x", ButtonVariant::Ghost)
+                        .aria_label("Clear search")
+                        .on_click(cx.listener(|v, _, _, cx| {
+                            v.library_search = crate::input::FieldState::empty();
+                            cx.notify();
+                        })),
+                )
+            });
+        let header = div()
+            .flex_shrink_0()
+            .flex()
+            .gap_2()
+            .px_4()
+            .pt_3()
+            .pb_2()
+            .when(full_size.is_none(), |el| el.flex_col())
+            .when(full_size.is_some(), |el| el.items_center())
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
+                    .child(icon("boxes", 18.))
+                    .child(
+                        div()
+                            .text_size(px(20.))
+                            .font_weight(FontWeight::BOLD)
+                            .child("Library"),
+                    )
+                    .child(
+                        div()
+                            .text_color(t.muted_foreground())
+                            .child(count.to_string()),
+                    ),
+            )
+            .when(full_size.is_some(), |row| row.child(div().flex_1()))
+            .child(search_row.when(full_size.is_some(), |el| {
+                el.w(px((width - 475.).clamp(160., 360.)))
+            }))
+            .when(full_size.is_some(), |row| {
+                row.child(self.library_switcher(cx))
+            });
+        let mut list = div().flex().flex_col().gap_3().px_3().pt_1().pb_6();
+        if count == 0 && !query.is_empty() && !self.data.instances.is_empty() {
+            list = list.child(
+                div()
+                    .px_1()
+                    .py_3()
+                    .text_color(t.muted_foreground())
+                    .child("No matching instances"),
+            );
+        }
         if let Some(error) = &self.catalog_ui.error {
             list = list.child(
                 div()
@@ -534,7 +679,7 @@ impl LauncherRoot {
                     let key = (*key).to_string();
                     div()
                         .w(px(TILE_WIDTH))
-                        .h(px(TILE_HEIGHT))
+                        .h(px(148.))
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .px(px(14.0))
                         .py(px(14.0))
@@ -607,7 +752,13 @@ impl LauncherRoot {
                 cx,
             ));
             if !collapsed {
-                section = section.child(self.library_group_grid(&group, items, &slot_hints, cx));
+                section = section.child(self.library_group_grid(
+                    &group,
+                    items,
+                    &slot_hints,
+                    full_size,
+                    cx,
+                ));
             } else if self
                 .workspace_ui
                 .drag
@@ -615,8 +766,13 @@ impl LauncherRoot {
                 .as_ref()
                 .is_some_and(|target| target.group == group)
             {
-                section =
-                    section.child(self.library_group_grid(&group, Vec::new(), &slot_hints, cx));
+                section = section.child(self.library_group_grid(
+                    &group,
+                    Vec::new(),
+                    &slot_hints,
+                    full_size,
+                    cx,
+                ));
             }
             list = list.child(section);
         }
@@ -670,11 +826,7 @@ impl LauncherRoot {
                     ),
             );
         }
-        let selected = self
-            .selected_id
-            .clone()
-            .filter(|id| self.data.selected_instance(Some(id)).is_some());
-        let detail = selected.map(|id| self.detail_view(&id, width - library - 12., cx));
+        let detail = selected.map(|id| self.detail_view(&id, width - library - 12., window, cx));
         let details_open = detail.is_some();
         if !details_open {
             self.workspace_ui.resizing = false;
@@ -685,11 +837,18 @@ impl LauncherRoot {
             .min_h_0()
             .min_w_0()
             .flex()
-            .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(move |v, e: &MouseMoveEvent, window, cx| {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    v.move_grip(e.position.y, window, cx);
+                } else {
+                    v.workspace_ui.grip_start = None;
+                }
                 if v.workspace_ui.resizing && e.pressed_button == Some(MouseButton::Left) {
-                    v.workspace_ui.fraction =
-                        library_width(width, (f32::from(e.position.x) - 6.0) / (width - 12.0))
-                            / (width - 12.0);
+                    v.workspace_ui.fraction = library_width(
+                        width,
+                        (f32::from(e.position.x) - super::shell::SIDEBAR_WIDTH - 6.0)
+                            / (width - 12.0),
+                    ) / (width - 12.0);
                     cx.notify();
                 }
             }))
@@ -739,8 +898,17 @@ impl LauncherRoot {
                     .when(details_open, |el| el.w(px(library)).flex_shrink_0())
                     .when(!details_open, |el| el.flex_1().min_w_0())
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .child(list),
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(
+                        div()
+                            .id("library-rows")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .child(list),
+                    ),
             )
             .when(details_open, |el| {
                 el.child(
@@ -783,133 +951,408 @@ impl LauncherRoot {
             .children(detail)
     }
 
-    fn detail_view(&mut self, id: &str, panel_width: f32, cx: &mut Context<Self>) -> Div {
+    fn sheet_key(&self) -> &'static str {
+        match self.instance_ui.detail_tab {
+            DetailTab::Info => "info",
+            DetailTab::Settings => "settings",
+            DetailTab::Files => "files",
+            DetailTab::Mods => "addons",
+            DetailTab::Console => "logs",
+            DetailTab::Backups => "backups",
+        }
+    }
+
+    fn sheet_height(&self, window: &Window) -> f32 {
+        let available = f32::from(window.viewport_size().height) - 82.;
+        let default = if self.instance_ui.detail_tab == DetailTab::Info {
+            (available * 0.43).clamp(146., 330.)
+        } else {
+            54.
+        };
+        let height = self
+            .workspace_ui
+            .sheet_heights
+            .get(self.sheet_key())
+            .copied()
+            .unwrap_or(default);
+        height.clamp(54., (available - 258.).max(54.))
+    }
+
+    fn move_grip(&mut self, y: Pixels, window: &Window, cx: &mut Context<Self>) {
+        let Some(ref mut drag) = self.workspace_ui.grip_start else {
+            return;
+        };
+        let delta = f32::from(y - drag.start);
+        if !drag.moved && delta.abs() < 4. {
+            return;
+        }
+        drag.moved = true;
+        let height = (drag.height + delta).clamp(
+            54.,
+            (f32::from(window.viewport_size().height) - 340.).max(54.),
+        );
+        self.workspace_ui
+            .sheet_heights
+            .insert(self.sheet_key().into(), height);
+        cx.notify();
+    }
+
+    fn finish_grip(&mut self, y: Pixels, window: &Window, cx: &mut Context<Self>) {
+        self.move_grip(y, window, cx);
+        if let Some(drag) = self.workspace_ui.grip_start.take() {
+            if !drag.moved {
+                self.toggle_sheet(window, cx);
+            } else {
+                self.save_workspace(cx);
+            }
+        }
+    }
+
+    fn toggle_sheet(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let height = if self.sheet_height(window) < 150. {
+            ((f32::from(window.viewport_size().height) - 82.) * 0.43).clamp(150., 330.)
+        } else {
+            54.
+        };
+        self.workspace_ui
+            .sheet_heights
+            .insert(self.sheet_key().into(), height);
+        self.save_workspace(cx);
+        cx.notify();
+    }
+
+    fn daybreak_header(
+        &self,
+        info: &InstanceInfo,
+        height: f32,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = &self.theme;
+        let expanded = height < 150.;
+        let close_id = info.id.clone();
+        let favorite_id = info.id.clone();
+        let favorite = self.workspace_ui.favorites.contains(&info.id);
+        let running = self
+            .data
+            .running
+            .get(&info.id)
+            .is_some_and(|(_, alive)| *alive);
+        let status = if running {
+            "Running"
+        } else if self.data.launching.contains(&info.id) {
+            "Launching"
+        } else if self.instance_is_busy(&info.id) {
+            "Busy"
+        } else if !info.installed {
+            "Not installed"
+        } else {
+            "Ready"
+        };
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .bg(rgba(0x070914b0))
+                    .rounded_full()
+                    .px_3()
+                    .py_1()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(div().size(px(7.)).rounded_full().bg(rgb(if running {
+                        0x62dc9b
+                    } else {
+                        0xb6bdcb
+                    })))
+                    .child(status),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_ellipsis()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(expanded, |el| el.child(display_name(info))),
+            )
+            .child(self.background_button(info, cx))
+            .child(
+                icon_btn(
+                    t,
+                    if favorite { "star-filled" } else { "star" },
+                    ButtonVariant::Ghost,
+                )
+                .debug_selector(|| "instance-favorite".into())
+                .aria_label(if favorite {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                })
+                .size(px(32.))
+                .bg(rgba(0x070914aa))
+                .text_color(rgb(if favorite { 0xffca61 } else { 0xffffff }))
+                .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                    if !v.workspace_ui.favorites.remove(&favorite_id) {
+                        v.workspace_ui.favorites.insert(favorite_id.clone());
+                    }
+                    v.save_workspace(cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                icon_btn(t, "x", ButtonVariant::Ghost)
+                    .debug_selector(|| "instance-details-close".into())
+                    .aria_label("Close instance details")
+                    .size(px(32.))
+                    .bg(rgba(0x070914aa))
+                    .text_color(rgb(0xffffff))
+                    .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                        if v.selected_id.as_ref() == Some(&close_id) {
+                            v.selected_id = None;
+                            v.workspace_ui.grip_start = None;
+                        }
+                        cx.notify();
+                    })),
+            );
+        let version = if imported_frozen(info) {
+            pack_version(info).to_owned()
+        } else {
+            format!("GT New Horizons {}", pack_version(info))
+        };
+        let mut caption = if info.group.is_empty() {
+            self.workspace_ui.ungrouped.clone()
+        } else {
+            info.group.clone()
+        };
+        if info.settings.show_game_time && info.settings.total_play_seconds > 0 {
+            caption = format!(
+                "{} played  \u{b7}  {caption}",
+                format_play_time(info.settings.total_play_seconds as i64)
+            );
+        }
+        div()
+            .relative()
+            .flex_shrink_0()
+            .h(px(height))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(px(height + 24.))
+                    .overflow_hidden()
+                    .bg(rgb(0x192436))
+                    .child(
+                        self.header_image(&info.id)
+                            .absolute()
+                            .inset_0()
+                            .size_full()
+                            .object_fit(gpui::ObjectFit::Cover),
+                    )
+                    .child(div().absolute().inset_0().bg(gpui::linear_gradient(
+                        180.,
+                        gpui::linear_color_stop(rgba(0x050a1533), 0.),
+                        gpui::linear_color_stop(rgba(0x050a15e6), 1.),
+                    ))),
+            )
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .justify_between()
+                    .text_color(rgb(0xffffff))
+                    .px_4()
+                    .pt(px(11.))
+                    .pb(px(if compact { 18. } else { 28. }))
+                    .child(controls)
+                    .when(!expanded, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .px_2()
+                                .gap_1()
+                                .child(
+                                    div()
+                                        .text_ellipsis()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_size(px(13.))
+                                        .text_color(rgb(0xffda93))
+                                        .child(version),
+                                )
+                                .child(
+                                    div()
+                                        .text_ellipsis()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_size(px(if compact { 28. } else { 39. }))
+                                        .child(display_name(info)),
+                                )
+                                .child(div().text_size(px(13.)).text_ellipsis().child(caption)),
+                        )
+                    }),
+            )
+    }
+
+    fn instance_hotbar(
+        &self,
+        width: f32,
+        compact: bool,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let t = &self.theme;
+        let grip = button_base(t, "")
+            .id("sheet-grip")
+            .debug_selector(|| "sheet-grip".into())
+            .aria_label(if expanded {
+                "Collapse instance details"
+            } else {
+                "Expand instance details"
+            })
+            .w_full()
+            .h(px(24.))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .w(px(42.))
+                    .h(px(5.))
+                    .rounded_full()
+                    .bg(t.muted_foreground()),
+            )
+            .cursor(gpui::CursorStyle::ResizeUpDown)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|v, e: &MouseDownEvent, window, _| {
+                    v.workspace_ui.grip_start = Some(GripDrag {
+                        start: e.position.y,
+                        height: v.sheet_height(window),
+                        moved: false,
+                    });
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|v, e: &MouseUpEvent, window, cx| {
+                    v.finish_grip(e.position.y, window, cx)
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|v, e: &MouseUpEvent, window, cx| {
+                    v.finish_grip(e.position.y, window, cx)
+                }),
+            )
+            .on_click(cx.listener(|v, e: &gpui::ClickEvent, window, cx| {
+                if !matches!(e, gpui::ClickEvent::Mouse(_)) {
+                    v.toggle_sheet(window, cx);
+                }
+            }));
+        let tabs = [
+            (DetailTab::Info, "Info", "hotbar-info.png"),
+            (DetailTab::Settings, "Settings", "hotbar-settings.png"),
+            (DetailTab::Console, "Logs", "hotbar-logs.png"),
+            (DetailTab::Files, "Files", "hotbar-files.png"),
+            (DetailTab::Mods, "Add-ons", "hotbar-addons.png"),
+            (DetailTab::Backups, "Backups", "hotbar-backups.png"),
+        ];
+        let row = div()
+            .id("instance-detail-tabs")
+            .role(gpui::accesskit::Role::TabList)
+            .flex()
+            .px(px(if width < 420. { 6. } else { 16. }))
+            .gap(px(if width < 460. { 3. } else { 8. }))
+            .on_key_down(cx.listener(move |v, e: &gpui::KeyDownEvent, _, cx| {
+                if !e.keystroke.modifiers.modified() {
+                    if let Some(index) = e
+                        .keystroke
+                        .key
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=tabs.len()).contains(n))
+                    {
+                        v.instance_ui.detail_tab = tabs[index - 1].0;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }
+            }))
+            .children(tabs.into_iter().map(|(tab, label, art)| {
+                let active = self.instance_ui.detail_tab == tab;
+                let hover = t.primary();
+                button_base(t, "")
+                    .id(art)
+                    .debug_selector(move || art.into())
+                    .role(gpui::accesskit::Role::Tab)
+                    .aria_label(label)
+                    .aria_selected(active)
+                    .flex_1()
+                    .min_w_0()
+                    .flex_col()
+                    .px_0()
+                    .gap_1()
+                    .h(px(if compact { 58. } else { 76. }))
+                    .text_size(px(if width < 410. { 10. } else { 12. }))
+                    .text_color(t.foreground())
+                    .bg(t.secondary())
+                    .border_1()
+                    .border_color(t.border())
+                    .when(active, |b| {
+                        b.border_color(t.primary())
+                            .border_b(px(3.))
+                            .bg(mix(t.primary(), t.card(), 0.14))
+                            .text_color(t.primary())
+                    })
+                    .hover(move |s| s.border_color(hover))
+                    .child(img(art).size(px(if compact { 24. } else { 30. })))
+                    .child(label)
+                    .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                        v.instance_ui.detail_tab = tab;
+                        cx.notify();
+                    }))
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .child(grip)
+            .child(row)
+    }
+
+    fn detail_view(
+        &mut self,
+        id: &str,
+        panel_width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let t = self.theme.clone();
         let Some(info) = self.data.selected_instance(Some(id)).cloned() else {
             return div();
         };
-        let close_id = info.id.clone();
-        let pack_update = (!imported_frozen(&info))
-            .then(|| self.pack_status(pack_version(&info)))
-            .filter(|status| {
-                status.status == industrialis_core::pack_version::PackUpdateStatus::UpdateAvailable
-            });
-        let update_id = info.id.clone();
-        let header = div()
-            .pt_4()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .bg(t.window_surface(mix(t.card(), t.background(), 0.72)))
-            .border_b_1()
-            .border_color(tint(t.border(), 0.85))
-            .child(
-                div()
-                    .px_5()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .child(self.instance_avatar(&info, 48.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .text_size(px(18.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(t.foreground())
-                                    .text_ellipsis()
-                                    .child(display_name(&info)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .font_family(t.mono_font())
-                                    .text_size(px(11.0))
-                                    .text_color(t.muted_foreground())
-                                    .child(pack_version(&info).to_string())
-                                    .child(format_bytes(info.size_bytes))
-                                    .when(!info.group.is_empty(), |row| {
-                                        row.child(info.group.clone())
-                                    }),
-                            ),
-                    )
-                    .when_some(pack_update, |row, status| {
-                        let target = update_id.clone();
-                        let label = status
-                            .latest_version
-                            .map(|ver| format!("Update to {ver}"))
-                            .unwrap_or_else(|| "Update pack".into());
-                        row.child(
-                            btn(&t, "", ButtonVariant::Outline)
-                                .aria_label(label.clone())
-                                .h(px(30.0))
-                                .px(px(10.0))
-                                .text_size(px(12.0))
-                                .border_color(tint(t.primary(), 0.6))
-                                .text_color(t.primary())
-                                .child(icon("download", 13.0))
-                                .child(label)
-                                .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
-                                    v.open_maintenance(target.clone(), MaintenanceKind::Update, cx);
-                                })),
-                        )
-                    })
-                    .child(
-                        icon_btn(&t, "x", ButtonVariant::Ghost)
-                            .debug_selector(|| "instance-details-close".into())
-                            .aria_label("Close instance details")
-                            .size(px(32.0))
-                            .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
-                                if v.selected_id.as_ref() == Some(&close_id) {
-                                    v.selected_id = None;
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .id("instance-detail-tabs")
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap(px(2.0))
-                    .overflow_x_scroll()
-                    .children(
-                        [
-                            (DetailTab::Info, "Info"),
-                            (DetailTab::Settings, "Settings"),
-                            (DetailTab::Console, "Logs"),
-                            (DetailTab::Files, "Files"),
-                            (DetailTab::Mods, "Add-ons"),
-                            (DetailTab::Backups, "Backups"),
-                        ]
-                        .into_iter()
-                        .map(|(tab, label)| {
-                            tab_btn(&t, label, self.instance_ui.detail_tab == tab)
-                                .flex_shrink_0()
-                                .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
-                                    v.instance_ui.detail_tab = tab;
-                                    cx.notify();
-                                }))
-                        }),
-                    ),
-            );
+        let height = f32::from(window.viewport_size().height);
+        let compact = height < 680. || panel_width < 460.;
+        let hero_height = self.sheet_height(window);
+        let expanded = hero_height < 150.;
+        let header = self.daybreak_header(&info, hero_height, compact, cx);
+        let hotbar = self.instance_hotbar(panel_width, compact || expanded, expanded, cx);
         let content = match self.instance_ui.detail_tab {
-            DetailTab::Info => self.instance_info(&info, cx).into_any_element(),
+            DetailTab::Info => self.instance_info(&info, expanded, cx).into_any_element(),
             DetailTab::Settings => self.instance_settings_view(id, cx).into_any_element(),
             DetailTab::Console => self.console_view(id, cx).into_any_element(),
             DetailTab::Files => self.files_view(id, panel_width, cx).into_any_element(),
             DetailTab::Mods => self.add_ons_view(id, cx).into_any_element(),
-            DetailTab::Backups => self.instance_backups_view(id, cx).into_any_element(),
+            DetailTab::Backups => self
+                .instance_backups_view(id, cx)
+                .flex_1()
+                .min_h_0()
+                .into_any_element(),
         };
         div()
             .flex_1()
@@ -919,11 +1362,28 @@ impl LauncherRoot {
             .flex_col()
             .bg(t.window_surface(mix(t.card(), t.background(), 0.22)))
             .child(header)
-            .child(content)
-            .child(self.detail_actions(&info, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .rounded_t(px(22.))
+                    .overflow_hidden()
+                    .bg(t.card())
+                    .child(hotbar)
+                    .child(content)
+                    .child(self.detail_actions(&info, cx)),
+            )
     }
 
-    fn instance_info(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn instance_info(
+        &self,
+        info: &InstanceInfo,
+        expanded: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let t = &self.theme;
         let id = info.id.clone();
         let enabled = !self.instance_is_busy(&id);
@@ -962,11 +1422,13 @@ impl LauncherRoot {
                 .clone()
                 .unwrap_or_else(|| "Auto-detect".into())
         };
+        let mut can_update = false;
         let update_label = if imported_frozen(info) {
             "Frozen import".to_string()
         } else {
             use industrialis_core::pack_version::PackUpdateStatus;
             let status = self.pack_status(pack_version(info));
+            can_update = status.status == PackUpdateStatus::UpdateAvailable;
             match status.status {
                 PackUpdateStatus::UpdateAvailable => status
                     .latest_version
@@ -977,10 +1439,102 @@ impl LauncherRoot {
                 _ => "Unavailable".into(),
             }
         };
-        let mut rows = vec![
-            ("Pack version", pack_version(info).into()),
-            ("Update status", update_label),
-            ("Disk size", format_bytes(info.size_bytes)),
+        let show_time = info.settings.show_game_time;
+        let stat = |label: &'static str, value: String| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(t.muted_foreground())
+                        .child(label),
+                )
+                .child(
+                    div()
+                        .text_size(px(22.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_ellipsis()
+                        .child(value),
+                )
+        };
+        let stats = div()
+            .flex()
+            .gap_4()
+            .flex_shrink_0()
+            .when(show_time, |row| {
+                row.child(stat(
+                    "Time played",
+                    format_play_time(info.settings.total_play_seconds as i64),
+                ))
+            })
+            .child(stat("Disk usage", format_bytes(info.size_bytes)));
+        let update_id = info.id.clone();
+        let notice = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_3()
+            .border_1()
+            .rounded_md()
+            .border_color(if can_update {
+                tint(t.primary(), 0.55)
+            } else {
+                t.border()
+            })
+            .bg(if can_update {
+                mix(t.primary(), t.card(), 0.10)
+            } else {
+                t.secondary()
+            })
+            .px_3()
+            .py_2()
+            .child(icon(
+                if can_update {
+                    "arrow-up-circle"
+                } else {
+                    "info"
+                },
+                16.,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .text_ellipsis()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(update_label),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(t.muted_foreground())
+                            .text_ellipsis()
+                            .child(format!("Installed {}", pack_version(info))),
+                    ),
+            )
+            .when(can_update, |row| {
+                row.child(
+                    btn(t, "Update", ButtonVariant::Outline)
+                        .aria_label("Update pack")
+                        .tab_stop(enabled)
+                        .when(!enabled, |b| b.opacity(0.5).cursor_default())
+                        .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                            if !v.instance_is_busy(&update_id) {
+                                v.request_instance_action(update_id.clone(), 0, cx);
+                            }
+                        })),
+                )
+            });
+        let rows = [
             (
                 "Group",
                 if info.group.is_empty() {
@@ -1001,17 +1555,9 @@ impl LauncherRoot {
                     "Default (4096-6144 MB)".into()
                 },
             ),
+            ("Account", account),
+            ("Instance ID", info.id.clone()),
         ];
-        if info.settings.show_game_time
-            && (info.settings.override_game_time || info.settings.total_play_seconds > 0)
-        {
-            rows.push((
-                "Play time",
-                format_play_time(info.settings.total_play_seconds as i64),
-            ));
-        }
-        rows.push(("Account", account));
-        rows.push(("Instance ID", info.id.clone()));
         let imported = info.settings.imported;
         let frozen = imported_frozen(info);
         let gtnh_import = imported && info.settings.imported_gtnh;
@@ -1148,46 +1694,49 @@ impl LauncherRoot {
                         .child(value),
                 )
         };
-        let specs = card(t)
-            .overflow_hidden()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .children(rows.chunks(2).enumerate().map(|(index, pair)| {
-                        let mut row = div()
-                            .w_full()
-                            .flex()
-                            .when(index > 0, |row| {
-                                row.border_t_1().border_color(tint(t.border(), 0.8))
-                            })
-                            .child(cell(pair[0].0, pair[0].1.clone(), false));
-                        row = match pair.get(1) {
-                            Some((key, value)) => row.child(cell(key, value.clone(), true)),
-                            None => row.child(
-                                div()
-                                    .flex_1()
-                                    .border_l_1()
-                                    .border_color(tint(t.border(), 0.8)),
-                            ),
-                        };
-                        row
-                    })),
-            );
+        let specs =
+            card(t)
+                .flex_shrink_0()
+                .overflow_hidden()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(rows.chunks(2).enumerate().map(|(index, pair)| {
+                            let mut row = div()
+                                .w_full()
+                                .flex()
+                                .when(index > 0, |row| {
+                                    row.border_t_1().border_color(tint(t.border(), 0.8))
+                                })
+                                .child(cell(pair[0].0, pair[0].1.clone(), false));
+                            row = match pair.get(1) {
+                                Some((key, value)) => row.child(cell(key, value.clone(), true)),
+                                None => row.child(
+                                    div()
+                                        .flex_1()
+                                        .border_l_1()
+                                        .border_color(tint(t.border(), 0.8)),
+                                ),
+                            };
+                            row
+                        })),
+                );
         let has_maintenance = gtnh_import || show_reinstall || (imported && !gtnh_import);
         div()
             .id("instance-info")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_5()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(specs)
-            .when(has_maintenance, |el| {
+            .px_4().py_3()
+            .flex().flex_col().gap_3()
+            .child(stats)
+            .child(notice)
+            .when(expanded, |el| el.child(specs))
+            .when(has_maintenance && (expanded || imported), |el| {
                 el.child(
                     card(t)
+                        .flex_shrink_0()
                         .overflow_hidden()
                         .flex()
                         .flex_col()
@@ -1207,13 +1756,64 @@ impl LauncherRoot {
             })
     }
 
-    fn detail_actions(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> Div {
+    pub(super) fn launch_button(
+        &self,
+        info: &InstanceInfo,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         let t = &self.theme;
         let id = info.id.clone();
         let running = self.data.running.get(&id).is_some_and(|(_, alive)| *alive);
         let starting = self.data.launching.contains(&id);
         let busy = self.instance_is_busy(&id);
-        let mut bar = div()
+        let launch_disabled = starting || (!running && busy);
+        btn(
+            t,
+            "",
+            if running {
+                ButtonVariant::Danger
+            } else {
+                ButtonVariant::Primary
+            },
+        )
+        .aria_label(if starting {
+            "Launching"
+        } else if running {
+            "Stop"
+        } else {
+            "Launch"
+        })
+        .h(px(38.0))
+        .flex_1()
+        .text_size(px(14.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(if starting {
+            spinner(format!("launch-spinner:{id}"), "loader-circle", 16.0).into_any_element()
+        } else {
+            icon(if running { "square" } else { "play" }, 16.0).into_any_element()
+        })
+        .child(if starting {
+            "Launching…"
+        } else if running {
+            "Stop"
+        } else {
+            "Launch"
+        })
+        .when(launch_disabled, |el| el.opacity(0.5).cursor_default())
+        .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+            if !launch_disabled {
+                if running {
+                    v.kill(id.clone(), cx);
+                } else {
+                    v.play(id.clone(), cx);
+                }
+            }
+        }))
+    }
+    fn detail_actions(&self, info: &InstanceInfo, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let id = info.id.clone();
+        let bar = div()
             .flex_shrink_0()
             .border_t_1()
             .border_color(tint(t.border(), 0.85))
@@ -1247,76 +1847,18 @@ impl LauncherRoot {
                     .child(progress_bar(t, p.pct).h(px(6.0))),
             );
         }
-        let launch_disabled = starting || (!running && busy);
-        bar = bar.child(
-            btn(
-                t,
-                "",
-                if running {
-                    ButtonVariant::Danger
-                } else {
-                    ButtonVariant::Primary
-                },
-            )
-            .aria_label(if starting {
-                "Launching"
-            } else if running {
-                "Stop"
-            } else {
-                "Launch"
-            })
-            .h(px(38.0))
-            .flex_1()
-            .text_size(px(14.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(if starting {
-                spinner(format!("launch-spinner:{id}"), "loader-circle", 16.0).into_any_element()
-            } else {
-                icon(if running { "square" } else { "play" }, 16.0).into_any_element()
-            })
-            .child(if starting {
-                "Launching…"
-            } else if running {
-                "Stop"
-            } else {
-                "Launch"
-            })
-            .when(launch_disabled, |el| el.opacity(0.5).cursor_default())
-            .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
-                if !launch_disabled {
-                    if running {
-                        v.kill(id.clone(), cx);
-                    } else {
-                        v.play(id.clone(), cx);
-                    }
-                }
-            })),
-        );
-        let mut actions = vec![
-            ("arrow-up-circle", "Update pack", 0),
-            ("folder-open", "Open instance folder", 1),
-            ("copy", "Copy instance", 2),
-            ("trash-2", "Delete instance", 3),
-        ];
-        if imported_frozen(info) {
-            actions.retain(|(_, _, action)| *action != 0);
-        }
-        for (glyph, label, action) in actions {
-            let id = info.id.clone();
-            bar = bar.child(
-                icon_btn(t, glyph, ButtonVariant::Outline)
-                    .aria_label(label)
-                    .size(px(38.0))
-                    .tab_stop(!busy || action == 1)
-                    .when(busy && action != 1, |el| el.opacity(0.5).cursor_default())
-                    .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
-                        if action == 1 || !v.instance_is_busy(&id) {
-                            v.request_instance_action(id.clone(), action, cx);
-                        }
-                    })),
-            );
-        }
-        bar
+        bar.child(self.launch_button(info, cx).h(px(44.))).child(
+            btn(t, "", ButtonVariant::Outline)
+                .h(px(44.))
+                .aria_label("Manage instance")
+                .debug_selector(|| "instance-manage".into())
+                .child(icon("sliders-horizontal", 16.))
+                .child("Manage")
+                .on_click(cx.listener(move |v, e: &gpui::ClickEvent, _, cx| {
+                    v.workspace_ui.menu = Some((MenuTarget::Instance(id.clone()), e.position()));
+                    cx.notify();
+                })),
+        )
     }
 }
 
@@ -1325,6 +1867,242 @@ mod tests {
     use super::*;
     use crate::views::test_support::Fixture;
     use gpui::{size, TestAppContext, VisualTestContext};
+
+    #[gpui::test]
+    fn daybreak_hotbar_keeps_the_dock_visible_at_minimum_size(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["pack"]);
+        let (window, root) = fixture.open_sized(cx, size(px(960.), px(600.)), |v| {
+            v.selected_id = Some("pack".into());
+            v.workspace_ui.fraction = 0.68;
+        });
+        let mut dock = None;
+        for (selector, tab) in [
+            ("hotbar-settings.png", DetailTab::Settings),
+            ("hotbar-logs.png", DetailTab::Console),
+            ("hotbar-files.png", DetailTab::Files),
+            ("hotbar-addons.png", DetailTab::Mods),
+            ("hotbar-backups.png", DetailTab::Backups),
+            ("hotbar-info.png", DetailTab::Info),
+        ] {
+            Fixture::click(cx, window, selector);
+            assert!(
+                root.read_with(cx, |v, _| v.instance_ui.detail_tab == tab),
+                "{selector}"
+            );
+            assert_eq!(
+                root.read_with(cx, |v, _| !v
+                    .workspace_ui
+                    .sheet_heights
+                    .contains_key(v.sheet_key())
+                    && v.instance_ui.detail_tab != DetailTab::Info),
+                tab != DetailTab::Info
+            );
+            cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+                .unwrap();
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            let bounds = visual.debug_bounds("instance-manage").unwrap();
+            assert!(bounds.bottom() <= px(600.), "{selector}");
+            assert_eq!(*dock.get_or_insert(bounds), bounds, "{selector}");
+        }
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            let start = visual.debug_bounds("sheet-grip").unwrap().center();
+            let end = gpui::point(start.x, start.y - px(80.));
+            visual.simulate_mouse_down(start, MouseButton::Left, Default::default());
+            visual.simulate_mouse_move(end, MouseButton::Left, Default::default());
+            assert!(
+                (f32::from(visual.debug_bounds("sheet-grip").unwrap().center().y - end.y)).abs()
+                    < 2.
+            );
+            visual.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        }
+        assert!(
+            root.read_with(cx, |v, _| (v.workspace_ui.sheet_heights["info"] - 142.74)
+                .abs()
+                < 1.)
+        );
+        Fixture::click(cx, window, "sheet-grip");
+        assert!(root.read_with(cx, |v, _| v.workspace_ui.sheet_heights["info"] > 200.));
+        Fixture::click(cx, window, "instance-manage");
+        assert!(root.read_with(cx, |v, _| matches!(
+            &v.workspace_ui.menu, Some((MenuTarget::Instance(id), _)) if id == "pack"
+        )));
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    async fn instance_background_import_and_preset_round_trip(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["pack", "other"]);
+        let (window, root) = fixture.open(cx, |v| v.selected_id = Some("pack".into()));
+        Fixture::click(cx, window, "change-background");
+        Fixture::click(cx, window, "background-Night");
+        fixture
+            .until(cx, &root, |_| {
+                WorkspaceUi::load(&fixture.paths)
+                    .backgrounds
+                    .get("pack")
+                    .is_some_and(|v| v == "night.jpg")
+            })
+            .await;
+        let source = fixture.paths.base().join("test.png");
+        std::fs::write(&source, include_bytes!("../../assets/brand.png")).unwrap();
+        Fixture::click(cx, window, "change-background");
+        Fixture::click(cx, window, "background-import");
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| Some(vec![source.clone()]));
+        fixture
+            .until(cx, &root, |v| !v.workspace_ui.importing)
+            .await;
+        let key = root.read_with(cx, |v, _| v.workspace_ui.backgrounds["pack"].clone());
+        std::fs::remove_file(&source).unwrap();
+        assert!(
+            industrialis_backend::backgrounds::path(&fixture.paths, &key)
+                .unwrap()
+                .is_file()
+        );
+        Fixture::click(cx, window, "change-background");
+        Fixture::click(cx, window, "background-Dusk");
+        Fixture::click(cx, window, "change-background");
+        Fixture::click(cx, window, "background-My image");
+        fixture
+            .until(cx, &root, |_| {
+                WorkspaceUi::load(&fixture.paths).backgrounds.get("pack") == Some(&key)
+            })
+            .await;
+        assert!(!WorkspaceUi::load(&fixture.paths)
+            .backgrounds
+            .contains_key("other"));
+        std::fs::write(&source, b"bad image").unwrap();
+        Fixture::click(cx, window, "change-background");
+        Fixture::click(cx, window, "background-import");
+        cx.simulate_path_prompt_response(|_| Some(vec![source]));
+        fixture
+            .until(cx, &root, |v| !v.workspace_ui.importing)
+            .await;
+        root.read_with(cx, |v, _| {
+            assert!(v.workspace_ui.background_error.is_some());
+            assert_eq!(v.workspace_ui.backgrounds["pack"], key);
+        });
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    async fn favorites_persist_without_reordering_launch_slots(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["main", "sandbox"]);
+        let (window, root) = fixture.open(cx, |v| v.selected_id = Some("sandbox".into()));
+        let slots = root.read_with(cx, |v, _| v.launch_slot_ids());
+        Fixture::click(cx, window, "instance-favorite");
+        fixture
+            .until(cx, &root, |_| {
+                WorkspaceUi::load(&fixture.paths)
+                    .favorites
+                    .contains("sandbox")
+            })
+            .await;
+        assert_eq!(slots, root.read_with(cx, |v, _| v.launch_slot_ids()));
+        Fixture::click(cx, window, "instance-favorite");
+        fixture
+            .until(cx, &root, |_| {
+                !WorkspaceUi::load(&fixture.paths)
+                    .favorites
+                    .contains("sandbox")
+            })
+            .await;
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    fn wide_library_balances_covers_and_features_the_starred_instance(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["a", "b", "c", "d", "e", "f"]);
+        let (window, root) = fixture.open_sized(cx, size(px(2560.), px(1440.)), |v| {
+            v.workspace_ui.favorites.insert("e".into());
+        });
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+            .unwrap();
+        let slots = root.read_with(cx, |v, _| v.launch_slot_ids());
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            let first = visual.debug_bounds("instance-tile:a").unwrap();
+            let fourth = visual.debug_bounds("instance-tile:d").unwrap();
+            assert_eq!(first.left(), fourth.left());
+            assert!(first.bottom() < fourth.top());
+        }
+        Fixture::click(cx, window, "library-view:spotlight");
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            let favorite = visual.debug_bounds("instance-tile:e").unwrap();
+            let normal = visual.debug_bounds("instance-tile:a").unwrap();
+            assert!(favorite.size.height > normal.size.height);
+            assert!(favorite.right() < normal.left());
+        }
+        assert_eq!(slots, root.read_with(cx, |v, _| v.launch_slot_ids()));
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    async fn library_view_survives_inspection_and_restart(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["a", "b", "c", "d", "e", "f"]);
+        let (window, root) = fixture.open_sized(cx, size(px(960.), px(600.)), |_| {});
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+            .unwrap();
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            let first = visual.debug_bounds("instance-tile:a").unwrap();
+            let third = visual.debug_bounds("instance-tile:c").unwrap();
+            let last = visual.debug_bounds("instance-tile:f").unwrap();
+            assert_eq!(first.top(), third.top());
+            assert!(first.right() < third.left() && last.top() > first.bottom());
+            assert!(last.bottom() <= visual.debug_bounds("instance-library").unwrap().bottom());
+        }
+        for (selector, view) in [
+            ("library-view:spotlight", LibraryView::Spotlight),
+            ("library-view:details", LibraryView::Details),
+            ("library-view:grid", LibraryView::Grid),
+            ("library-view:posters", LibraryView::Posters),
+        ] {
+            Fixture::click(cx, window, selector);
+            assert_eq!(root.read_with(cx, |v, _| v.workspace_ui.library_view), view);
+        }
+        Fixture::click(cx, window, "instance-tile:a");
+        {
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            assert!(visual.debug_bounds("library-view:grid").is_none());
+            assert_eq!(
+                visual.debug_bounds("instance-tile:a").unwrap().size.height,
+                px(super::super::instance_tile::TILE_HEIGHT)
+            );
+        }
+        Fixture::click(cx, window, "instance-details-close");
+        assert_eq!(
+            root.read_with(cx, |v, _| v.workspace_ui.library_view),
+            LibraryView::Posters
+        );
+        fixture
+            .until(cx, &root, |_| {
+                WorkspaceUi::load(&fixture.paths).library_view == LibraryView::Posters
+            })
+            .await;
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
+    fn search_filters_rows_without_reassigning_slots(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["main", "sandbox"]);
+        let (window, root) = fixture.open(cx, |_| {});
+        let original = root.read_with(cx, |v, _| v.launch_slot_hints());
+        Fixture::click(cx, window, "field-library-search");
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual
+            .update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("SAND".into())));
+        visual.simulate_keystrokes("ctrl-v");
+        assert!(visual.debug_bounds("instance-tile:main").is_none());
+        assert!(visual.debug_bounds("instance-tile:sandbox").is_some());
+        assert_eq!(
+            original,
+            root.read_with(&visual, |v, _| v.launch_slot_hints())
+        );
+        fixture.cleanup();
+    }
 
     #[gpui::test]
     fn update_badge_keeps_instance_tiles_the_same_height(cx: &mut TestAppContext) {
@@ -1397,7 +2175,7 @@ mod tests {
 
     #[gpui::test]
     fn updating_instance_renders_a_progress_badge(cx: &mut TestAppContext) {
-        let fixture = Fixture::new(&["pack"]);
+        let fixture = Fixture::new(&["pack", "idle"]);
         let (window, _root) = fixture.open(cx, |v| {
             let token = v
                 .processes_ui
@@ -1419,7 +2197,14 @@ mod tests {
             .expect("active instance must show its progress badge");
         let tile = visual.debug_bounds("instance-tile:pack").unwrap();
         assert_eq!(badge.size.width, px(28.0));
-        assert_eq!(tile.size.height, px(TILE_HEIGHT));
+        assert_eq!(
+            tile.size.height,
+            visual
+                .debug_bounds("instance-tile:idle")
+                .unwrap()
+                .size
+                .height
+        );
         fixture.cleanup();
     }
 

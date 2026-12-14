@@ -29,12 +29,13 @@ mod backups;
 mod content;
 mod custom_mods;
 mod editor_window;
-mod file_explorer;
-mod file_actions;
 mod explorer_search;
+mod file_actions;
+mod file_explorer;
 mod hex_field;
-mod java_chooser;
+mod home;
 mod instance_tile;
+mod java_chooser;
 mod library_drag;
 mod library_groups;
 mod library_icons;
@@ -54,11 +55,14 @@ mod vsx_themes;
 use preferences::PreferencesUi;
 mod workspace;
 use workspace::WorkspaceUi;
-mod console;
 mod config_profile_ui;
+mod console;
 mod instance_actions;
 mod processes;
-use config_profile_ui::{ConfigProfilesUi, tweaks::{TweakDraft, Target as TweakTarget}};
+use config_profile_ui::{
+    tweaks::{Target as TweakTarget, TweakDraft},
+    ConfigProfilesUi,
+};
 use console::ConsoleUi;
 use processes::ProcessesUi;
 mod instance_settings;
@@ -73,6 +77,7 @@ use crate::ui::{section_title, ButtonVariant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Home,
     Instances,
     Processes,
     Accounts,
@@ -82,6 +87,7 @@ pub enum Tab {
 impl Tab {
     fn label(self) -> &'static str {
         match self {
+            Tab::Home => "Home",
             Tab::Instances => "Instances",
             Tab::Processes => "Processes",
             Tab::Accounts => "Accounts",
@@ -180,6 +186,7 @@ pub struct LauncherRoot {
     hex_text: [FieldState; 3],
     /// Filters the Settings section list.
     settings_search: FieldState,
+    library_search: FieldState,
     preferences_ui: PreferencesUi,
     themes_ui: themes::ThemesUi,
     vsx_ui: vsx_themes::OpenVsxUi,
@@ -254,6 +261,7 @@ impl LauncherRoot {
             settings_height,
             hex_text,
             settings_search: FieldState::empty(),
+            library_search: FieldState::empty(),
             preferences_ui: PreferencesUi::default(),
             themes_ui: Default::default(),
             vsx_ui: Default::default(),
@@ -711,6 +719,7 @@ impl LauncherRoot {
             (_, "hex-title") => &self.hex_text[1],
             (_, "hex-subtitle") => &self.hex_text[2],
             (_, "settings-search") => &self.settings_search,
+            (_, "library-search") => &self.library_search,
             (_, "mods-search") => &self.mods_ui.search,
             _ => &self.fallback_field,
         }
@@ -736,6 +745,7 @@ impl LauncherRoot {
             (_, "hex-title") => &mut self.hex_text[1],
             (_, "hex-subtitle") => &mut self.hex_text[2],
             (_, "settings-search") => &mut self.settings_search,
+            (_, "library-search") => &mut self.library_search,
             (_, "mods-search") => &mut self.mods_ui.search,
             _ => &mut self.fallback_field,
         }
@@ -1184,6 +1194,7 @@ impl Render for LauncherRoot {
         self.modal_visible = modal;
         let t = self.theme.clone();
         let content = match self.settings_under {
+            Tab::Home => self.home_view(window, cx).into_any_element(),
             Tab::Processes => self.processes_view(cx).into_any_element(),
             Tab::Accounts => self.accounts_view(cx).into_any_element(),
             Tab::Instances | Tab::Settings => self.instances_view(window, cx).into_any_element(),
@@ -1222,6 +1233,16 @@ impl Render for LauncherRoot {
                     return;
                 }
                 if !modal {
+                    if v.tab == Tab::Home
+                        && !v.accounts_ui.switcher_open
+                        && !v.processes_ui.dropdown
+                        && !event.keystroke.modifiers.modified()
+                        && matches!(event.keystroke.key.as_str(), "left" | "right")
+                    {
+                        v.step_home(event.keystroke.key == "right", cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     if let Some(slot) = v.launch_shortcut_slot(&event.keystroke) {
                         v.activate_launch_slot(slot, cx);
                         cx.stop_propagation();
@@ -1283,21 +1304,34 @@ impl Render for LauncherRoot {
                 }
             }))
             .flex()
-            .flex_col()
             .size_full()
             .bg(t.window_background())
             .text_color(t.foreground())
             .font_family(t.ui_font())
             .text_size(px(13.0))
             .line_height(gpui::relative(1.4))
-            .child(self.toolbar(window, cx))
-            .child(recovery)
-            .child(if t.preset_id == "evangelion" {
-                hex_field::workspace(&t, self.data.settings.hex_field.clone(), content, window, cx)
-            } else {
-                div().flex_1().min_h_0().flex().flex_col().child(content)
-            })
-            .child(self.footer(cx));
+            .child(self.sidebar(cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(self.toolbar(window, cx))
+                    .child(recovery)
+                    .child(if t.preset_id == "evangelion" {
+                        hex_field::workspace(
+                            &t,
+                            self.data.settings.hex_field.clone(),
+                            content,
+                            window,
+                            cx,
+                        )
+                    } else {
+                        div().flex_1().min_h_0().flex().flex_col().child(content)
+                    })
+                    .child(self.footer(cx)),
+            );
         if let Some(popup) = self
             .dialog
             .is_none()
@@ -1336,6 +1370,7 @@ impl Render for LauncherRoot {
             root = root.child(
                 div()
                     .id("active-dialog")
+                    .occlude()
                     .role(gpui::accesskit::Role::Dialog)
                     .aria_label("Launcher dialog")
                     .track_focus(&modal_focus)

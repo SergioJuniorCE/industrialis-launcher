@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en" data-palette="industrialis-dark">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Industrialis · Gantry studies</title>
+  <link rel="stylesheet" href="palettes.css" />
+  <link rel="stylesheet" href="gantry.css" />
+  <body>
+    <div id="picker">
+      <div>
+        <strong id="name"></strong>
+        <div id="caption"></div>
+      </div>
+      <nav id="choices"></nav>
+      <select id="theme" aria-label="Theme">
+        <option>Industrialis</option>
+        <option>Midnight</option>
+        <option>Sandstone</option>
+        <option>Monochrome</option>
+        <option>Evangelion</option>
+      </select>
+      <button id="mode">Light</button>
+    </div>
+    <div id="stage">
+      <div class="window">
+        <aside>
+          <img src="../apps/launcher/crates/app/assets/brand.png" width="34" alt="Industrialis" />
+          <div><i data-i="panels-top-left"></i>Home</div>
+          <button class="active" onclick="selectInstance(current)"><i data-i="boxes"></i>Instances</button>
+          <div><i data-i="activity"></i>Processes</div>
+          <div style="margin-top: auto"><i data-i="users"></i>Accounts</div>
+          <hr />
+          <i data-i="settings"></i><button id="sun" aria-label="Toggle theme"><i data-i="sun"></i></button>
+        </aside>
+        <header>
+          <b>Industrialis</b><span>/</span> Instances <span class="add">＋ &nbsp;Add</span><i data-i="user-circle"></i> ForgePilot ﹀ <i data-i="activity"></i
+          ><i data-i="minus"></i><i data-i="square"></i><i data-i="x"></i>
+        </header>
+        <section id="library">
+          <h2><i data-i="boxes"></i> Library <small id="count"></small></h2>
+          <input id="search" type="search" placeholder="Search instances, groups or versions" aria-label="Search library" />
+          <div id="list"></div>
+        </section>
+        <div id="detail"></div>
+        <footer><span id="status"></span><span>Java 21 &nbsp; · &nbsp; 6 GB allocated</span></footer>
+      </div>
+    </div>
+    <script>
+      const el = (id) => document.getElementById(id);
+      const styles = [
+        ["Gantry Sheet", "Original · Pull the handle to expand"],
+        ["Horizon", "A low shelf with quick facts"],
+        ["Night Ferry", "Centered title and a floating sheet"],
+        ["Bridge", "Launch sits across the seam"],
+        ["Switchyard", "Vertical tools beside the details"],
+        ["Daybreak", "Landscape with a bottom action dock"],
+        ["Hotbar", "Pixel shortcuts and a compact launch row"],
+        ["Signal Box", "A live console under the skyline"],
+        ["Glasshouse", "An inset, translucent control deck"],
+        ["Atlas", "A wide scene with a side-mounted title"],
+        ["Last Light", "Edge-to-edge artwork and a slim drawer"],
+        ["Daybreak Hotbar", "05 + 06 · Pull up for more details"],
+      ];
+      const items = ["Overworld Foundry", "Steam Age Hardcore", "Nightly Test Bench", "Modernity Sandbox", "Sky Factory", "Creative Laboratory"].map(
+        (title, i) => ({
+          title,
+          version: "2.9.0",
+          size: ["6.4", "4.8", "5.2", "3.1", "2.7", "4.2"][i],
+          art: ["dusk", "dawn", "night", "eclipse", "night", "dawn"][i],
+        }),
+      );
+      let current = 0,
+        light = false,
+        variant = location.hash ? Number(location.hash.slice(1)) : 11;
+      const assets = "../apps/launcher/crates/app/assets/";
+      document.querySelectorAll("[data-i]").forEach((i) => (i.style.backgroundImage = "url(" + assets + "icons/" + i.dataset.i + ".svg)"));
+      function send(x) {
+        items.forEach((item) => item.frame?.contentWindow.postMessage(x, "*"));
+      }
+      function choose(n) {
+        variant = (n + styles.length) % styles.length;
+        if (!styles[variant]) variant = 0;
+        el("name").textContent = styles[variant][0];
+        el("caption").textContent = styles[variant][1];
+        [...el("choices").children].forEach((b, i) => b.setAttribute("aria-pressed", i === variant));
+        send({ variant });
+        history.replaceState(null, "", "#" + variant);
+      }
+      styles.forEach(([name], i) => {
+        const b = document.createElement("button");
+        b.textContent = i === 11 ? "5 + 6" : i ? String(i).padStart(2, "0") : "Original";
+        b.title = name;
+        b.onclick = () => choose(i);
+        el("choices").append(b);
+      });
+      function palette() {
+        const p = el("theme").value.toLowerCase() + (light ? "-light" : "-dark");
+        document.documentElement.dataset.palette = p;
+        el("mode").textContent = light ? "Dark" : "Light";
+        send({ palette: p });
+      }
+      el("mode").onclick = el("sun").onclick = () => {
+        light = !light;
+        palette();
+      };
+      el("theme").onchange = palette;
+      const folded = new Set();
+      function library() {
+        const list = el("list");
+        list.replaceChildren();
+        let count = 0;
+        ["Survival", "Testing & creative"].forEach((g, k) => {
+          const group = items.filter(
+            (item, i) => (i < 2 ? 0 : 1) === k && [item.title, g, item.version].join(" ").toLowerCase().includes(el("search").value.trim().toLowerCase()),
+          );
+          if (!group.length) return;
+          count += group.length;
+          const fold = document.createElement("button");
+          fold.className = "group";
+          fold.textContent = (folded.has(g) ? "›" : "⌄") + "   " + g + "   " + group.length;
+          fold.onclick = () => {
+            if (folded.has(g)) folded.delete(g);
+            else folded.add(g);
+            library();
+          };
+          list.append(fold);
+          if (folded.has(g)) return;
+          group.forEach((item) => {
+            const i = items.indexOf(item),
+              b = document.createElement("button");
+            b.className = "instance" + (i === current && !el("detail").hidden ? " active" : "");
+            b.innerHTML =
+              '<img alt="" src="' +
+              assets +
+              item.art +
+              '.jpg"><span><b></b><small>' +
+              item.version +
+              "  ·  " +
+              item.size +
+              " GB</small></span>" +
+              (item.running ? "<em>● Running</em>" : item.version === "2.9.0" ? '<em title="Update available">↓</em>' : "") +
+              "<kbd>" +
+              (i + 1) +
+              "</kbd>";
+            b.querySelector("b").textContent = (item.favorite ? "★  " : "") + item.title;
+            b.onclick = () => selectInstance(i);
+            list.append(b);
+          });
+        });
+        el("count").textContent = count;
+        if (!count) list.textContent = "No matching instances";
+        const live = items.filter((x) => x.running).length;
+        el("status").textContent = live ? live + " running" : "All instances stopped";
+        const selected = items[current];
+        el("status").nextElementSibling.textContent = "Java " + (selected.java || 21) + "  ·  " + (selected.ram || 6144) / 1024 + " GB allocated";
+      }
+      function selectInstance(i) {
+        current = i;
+        const item = items[i],
+          detail = el("detail");
+        detail.hidden = false;
+        if (!item.frame) {
+          const f = (item.frame = document.createElement("iframe"));
+          f.title = item.title;
+          f.src =
+            "gantry-panel.html?layout=8&palette=" +
+            document.documentElement.dataset.palette +
+            "&variation=" +
+            variant +
+            "&disk=" +
+            item.size +
+            "&instance=" +
+            encodeURIComponent(item.title);
+          detail.append(f);
+        }
+        for (const f of detail.children) f.hidden = f !== item.frame;
+        library();
+      }
+      addEventListener("message", (e) => {
+        const i = items.findIndex((x) => x.frame?.contentWindow === e.source);
+        if (i < 0) return;
+        if (e.data === "close-panel" && i === current) {
+          el("detail").hidden = true;
+          library();
+        }
+        if (e.data?.gantry) {
+          const { title, version, favorite, running, ram, java } = e.data;
+          Object.assign(items[i], { title, version, favorite, running, ram, java });
+          library();
+        }
+        if (e.data?.direction) choose(variant + e.data.direction);
+      });
+      el("search").oninput = library;
+      addEventListener("keydown", (e) => {
+        if (e.target.closest("select,input")) return;
+        if (["ArrowLeft", "ArrowRight"].includes(e.key)) choose(variant + (e.key === "ArrowRight" ? 1 : -1));
+      });
+      function fit() {
+        const w = el("stage").clientWidth,
+          h = el("stage").clientHeight,
+          s = Math.min(1, w / 960, h / 600);
+        const shell = document.querySelector(".window");
+        shell.style.width = Math.min(1320, w / s) + "px";
+        shell.style.height = Math.min(820, h / s) + "px";
+        shell.style.transform = "translate(-50%,-50%) scale(" + s + ")";
+      }
+      choose(variant);
+      selectInstance(0);
+      new ResizeObserver(fit).observe(el("stage"));
+      fit();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,481 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Industrialis · Inspector studies</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      color-scheme: dark;
+      --ink: #edf0f3;
+      --dim: #96a0ae;
+      --gold: #f6a621;
+      --line: #25292e;
+      --chrome: #111317;
+    }
+    body {
+      margin: 0;
+      font:
+        14px "Segoe UI",
+        sans-serif;
+      background: #090b0d;
+      color: var(--ink);
+    }
+    button,
+    a {
+      font: inherit;
+      color: inherit;
+      background: none;
+      border: 0;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    header,
+    nav,
+    .tools,
+    .row,
+    .title,
+    .group,
+    footer {
+      display: flex;
+      align-items: center;
+    }
+    header {
+      background: var(--chrome);
+      height: 52px;
+      border-bottom: 1px solid var(--line);
+      justify-content: space-between;
+      padding: 0 16px;
+      gap: 10px;
+    }
+    .title {
+      gap: 9px;
+      white-space: nowrap;
+    }
+    .title span,
+    footer,
+    .group,
+    .tools {
+      color: var(--dim);
+    }
+    nav {
+      gap: 3px;
+    }
+    nav a,
+    .tools button {
+      padding: 7px 12px;
+      border-radius: 5px;
+      color: #b7bec8;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    nav a:hover,
+    .tools button:hover {
+      background: #262b32;
+      color: white;
+    }
+    nav a[aria-current] {
+      background: #343942;
+      color: white;
+    }
+    .tools {
+      gap: 6px;
+    }
+    .tools button {
+      border: 1px solid #393f48;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 82px 1fr 10px var(--panel, 51%);
+      grid-template-rows: 52px minmax(0, 1fr) 34px;
+      height: 100dvh;
+      max-width: 1800px;
+      margin: auto;
+    }
+    header {
+      grid-column: 2/-1;
+    }
+    aside {
+      grid-area: 1/1/-1/2;
+      background: var(--chrome);
+      border-right: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-direction: column;
+      padding: 15px 6px;
+    }
+    aside span {
+      width: 100%;
+      height: 62px;
+      display: grid;
+      place-content: center;
+      justify-items: center;
+      color: var(--dim);
+      gap: 6px;
+      font-size: 11px;
+    }
+    aside .selected {
+      background: #2d2518;
+      color: var(--gold);
+      border-radius: 7px;
+      position: relative;
+    }
+    .selected:before {
+      content: "";
+      background: var(--gold);
+      position: absolute;
+      left: -6px;
+      top: 10px;
+      bottom: 10px;
+      width: 3px;
+    }
+    aside img {
+      margin-bottom: 18px;
+    }
+    i {
+      display: inline-block;
+      width: 19px;
+      height: 19px;
+      background: var(--icon) center/contain no-repeat;
+      filter: invert(67%);
+    }
+    .selected i {
+      filter: invert(71%) sepia(86%) saturate(1178%) hue-rotate(345deg);
+    }
+    aside .lower {
+      margin-top: auto;
+    }
+    aside .small {
+      height: 40px;
+    }
+    section {
+      padding: 16px 12px 16px 16px;
+      overflow: auto;
+      min-width: 0;
+      scrollbar-width: thin;
+    }
+    h1 {
+      font-size: 19px;
+      font-weight: 500;
+      margin: 0 0 10px;
+      display: flex;
+      gap: 9px;
+      align-items: center;
+    }
+    small {
+      font-size: 12px;
+      color: var(--dim);
+    }
+    input {
+      width: 100%;
+      border-radius: 6px;
+      border: 1px solid #626871;
+      background: #1b1e22;
+      padding: 8px 10px;
+      font:
+        13px "Segoe UI",
+        sans-serif;
+    }
+    .group {
+      font-size: 11px;
+      gap: 8px;
+      margin: 18px 3px 14px;
+    }
+    .group i {
+      width: 14px;
+      height: 14px;
+    }
+    .group:after {
+      content: "";
+      background: var(--line);
+      height: 1px;
+      flex: 1;
+    }
+    .row {
+      border: 1px solid var(--line);
+      background: var(--chrome);
+      border-radius: 8px;
+      text-align: left;
+      gap: 14px;
+      padding: 12px;
+      margin: 8px 0;
+      width: 100%;
+      height: 72px;
+    }
+    button.row {
+      background: #2a2214;
+      border-color: var(--gold);
+    }
+    .row b {
+      border-radius: 8px;
+      width: 40px;
+      height: 40px;
+      background: #2c261b;
+      display: grid;
+      place-items: center;
+      color: var(--gold);
+      border: 1px solid #504126;
+      flex-shrink: 0;
+    }
+    .row span {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .row small {
+      display: block;
+      margin-top: 5px;
+      font:
+        11px Consolas,
+        monospace;
+    }
+    kbd {
+      margin-left: auto;
+      background: #1d2024;
+      padding: 5px 7px;
+      border-radius: 4px;
+      color: var(--dim);
+      font-size: 11px;
+    }
+    #split {
+      cursor: col-resize;
+      touch-action: none;
+      display: grid;
+      place-items: center;
+      background: linear-gradient(90deg, transparent 45%, var(--line) 45% 55%, transparent 55%);
+    }
+    #split:before {
+      content: "";
+      width: 4px;
+      height: 38px;
+      border-radius: 4px;
+      background: #424851;
+    }
+    #split:hover:before,
+    #split:focus:before {
+      background: var(--gold);
+    }
+    #panel {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      position: absolute;
+      inset: 0;
+      background: #101216;
+    }
+    iframe[inert] {
+      visibility: hidden;
+    }
+    #reopen {
+      position: absolute;
+      inset: 0;
+      margin: auto;
+      height: 44px;
+      width: max-content;
+      background: #23272e;
+      padding: 0 18px;
+      border-radius: 6px;
+    }
+    footer {
+      grid-column: 2/-1;
+      padding: 0 16px;
+      background: var(--chrome);
+      border-top: 1px solid var(--line);
+      font-size: 12px;
+      justify-content: space-between;
+    }
+    body.dragging iframe {
+      pointer-events: none;
+    }
+    body.dragging {
+      cursor: col-resize;
+      user-select: none;
+    }
+    [hidden] {
+      display: none;
+    }
+    @media (max-width: 900px) {
+      .title {
+        display: none;
+      }
+      header {
+        padding: 0 8px;
+      }
+      nav a,
+      .tools button {
+        padding: 7px 8px;
+      }
+      main {
+        grid-template-columns: 70px 1fr 10px var(--panel, 50%);
+      }
+      section {
+        padding: 12px 6px;
+      }
+      .row {
+        padding: 7px;
+        gap: 9px;
+      }
+    }
+    @media (max-width: 740px) {
+      main {
+        display: flex;
+        flex-direction: column;
+        min-width: 350px;
+      }
+      header {
+        flex-shrink: 0;
+        justify-content: center;
+      }
+      aside,
+      section,
+      #split,
+      .tools,
+      footer span:last-child {
+        display: none;
+      }
+      #panel {
+        flex: 1;
+      }
+      footer {
+        height: 28px;
+      }
+    }
+    @media (max-width: 1030px) {
+      .title span {
+        display: none;
+      }
+    }
+    @media (max-width: 500px) {
+      nav {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        width: 100%;
+        text-align: center;
+      }
+      header {
+        height: 74px;
+      }
+    }
+  </style>
+  <main>
+    <aside aria-hidden="true">
+      <img width="32" src="../apps/launcher/crates/app/assets/brand.png" alt="" />
+      <span><i data-icon="panels-top-left"></i>Home</span>
+      <span class="selected"><i data-icon="boxes"></i>Instances</span>
+      <span><i data-icon="activity"></i>Processes</span>
+      <span class="lower"><i data-icon="users"></i>Accounts</span>
+      <span class="small"><i data-icon="settings"></i></span>
+      <span class="small"><i data-icon="sun"></i></span>
+    </aside>
+    <header>
+      <div class="title">Industrialis <span>/ Inspector studies</span></div>
+      <nav aria-label="Panel design"></nav>
+      <div class="tools"><button id="reset">Reset panel</button></div>
+    </header>
+    <section>
+      <h1><i data-icon="boxes"></i>Library <small>6</small></h1>
+      <input type="search" placeholder="Search instances" aria-label="Search sample library" />
+      <div class="group"><i data-icon="chevron-down"></i>UNGROUPED</div>
+      <div id="rows"></div>
+    </section>
+    <div id="split" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize inspector"></div>
+    <div id="panel"><button id="reopen" hidden>Reopen Overworld Foundry</button></div>
+    <footer><span>Interactive panel · Sample data · Simulated actions</span><span id="size"></span></footer>
+  </main>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const main = $("main"),
+      panel = $("#panel"),
+      split = $("#split");
+    const models = ["Ember", "Nightshift", "Astra", "Opus", "Neon", "DeepSeek"];
+    const frames = new Map();
+    for (const icon of document.querySelectorAll("i")) {
+      icon.style.setProperty("--icon", 'url("../apps/launcher/crates/app/assets/icons/' + icon.dataset.icon + '.svg")');
+    }
+    const names = ["Overworld Foundry", "Steam Age Hardcore", "Nightly Test Bench", "Modernity Sandbox", "Sky Factory", "Creative Laboratory"];
+    names.forEach((name, i) => {
+      const row = document.createElement(i ? "div" : "button");
+      row.className = "row";
+      row.innerHTML =
+        "<b>" + name[0] + "</b><span>" + name + "<small>2.9.0 · " + [6.4, 3.1, 4.2, 1.8, 7.3, 2.2][i] + " GB</small></span><kbd>" + (i + 1) + "</kbd>";
+      if (!i) row.onclick = show;
+      $("#rows").append(row);
+    });
+    $("input").oninput = (e) =>
+      document.querySelectorAll(".row").forEach((r) => (r.hidden = !r.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase())));
+    for (const name of models) {
+      const link = document.createElement("a");
+      link.href = "#" + name.toLowerCase();
+      link.textContent = name;
+      link.onclick = () => {
+        if (link.hash === location.hash) show();
+      };
+      $("nav").append(link);
+    }
+    let active;
+    function show() {
+      const link = [...$("nav").children].find((a) => a.hash === location.hash) || $("nav").firstChild;
+      for (const a of $("nav").children) a.removeAttribute("aria-current");
+      link.setAttribute("aria-current", "page");
+      if (active) active.inert = true;
+      if (!frames.has(link.hash)) {
+        const frame = document.createElement("iframe");
+        frame.title = link.textContent + " inspector";
+        const id = link.hash.slice(1);
+        frame.src = ["ember", "nightshift"].includes(id) ? "panel-astra.html?design=" + id : "panel-" + id + ".html";
+        panel.append(frame);
+        frames.set(link.hash, frame);
+      }
+      active = frames.get(link.hash);
+      active.inert = false;
+      $("#reopen").hidden = true;
+    }
+    window.addEventListener("hashchange", show);
+    window.addEventListener("message", (e) => {
+      if (e.source === active.contentWindow && e.data === "close-panel") {
+        active.inert = true;
+        $("#reopen").hidden = false;
+      }
+    });
+    $("#reopen").onclick = show;
+    $("#reset").onclick = () => {
+      show();
+      active.src = active.src;
+    };
+    function resize(width) {
+      const max = main.clientWidth - $("aside").offsetWidth - 270;
+      main.style.setProperty("--panel", Math.min(max, Math.max(370, width)) + "px");
+    }
+    split.onpointerdown = (e) => {
+      split.setPointerCapture(e.pointerId);
+      document.body.classList.add("dragging");
+    };
+    split.onpointermove = (e) => {
+      if (split.hasPointerCapture(e.pointerId)) resize(main.getBoundingClientRect().right - e.clientX - 5);
+    };
+    split.onlostpointercapture = () => document.body.classList.remove("dragging");
+    split.ondblclick = () => main.style.removeProperty("--panel");
+    split.onkeydown = (e) => {
+      if (["ArrowLeft", "ArrowRight"].includes(e.key)) {
+        e.preventDefault();
+        resize(panel.clientWidth + (e.key === "ArrowLeft" ? 20 : -20));
+      }
+    };
+    window.onresize = () => {
+      if (main.clientWidth > 740 && main.style.getPropertyValue("--panel")) resize(panel.clientWidth);
+    };
+    new ResizeObserver(() => {
+      $("#size").textContent = "Drag the divider to resize · " + panel.clientWidth + " × " + panel.clientHeight;
+      split.setAttribute("aria-valuenow", Math.round((panel.clientWidth / main.clientWidth) * 100));
+    }).observe(panel);
+    show();
+  </script>
+</html>

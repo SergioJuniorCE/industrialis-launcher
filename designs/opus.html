@@ -1,0 +1,3567 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Industrialis — World-first redesign concept</title>
+    <style>
+      :root {
+        --accent: #ff9a4d;
+        --accent-ink: #1a0d04;
+        --text: #f4efe8;
+        --dim: rgba(244, 239, 232, 0.66);
+        --mute: rgba(244, 239, 232, 0.42);
+        --line: rgba(255, 255, 255, 0.1);
+        --line2: rgba(255, 255, 255, 0.16);
+        --glass: rgba(10, 9, 16, 0.52);
+        --glass2: rgba(14, 13, 22, 0.74);
+        --display: "Bahnschrift", "DIN Alternate", "DIN Condensed", "Barlow Condensed", "Arial Narrow", sans-serif;
+        --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+        --mono: "Cascadia Mono", "JetBrains Mono", Consolas, ui-monospace, monospace;
+        --strip: 104px;
+        --pad: 40px;
+        --top: 52px;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #05040a;
+        color: var(--text);
+        font: 13px/1.45 var(--ui);
+        overflow: hidden;
+        -webkit-font-smoothing: antialiased;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        border: 0;
+        background: none;
+      }
+      ::selection {
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14);
+        border-radius: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      /* ---------- stage ---------- */
+      #stage {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        transition:
+          opacity 0.5s ease,
+          filter 0.5s ease,
+          transform 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      #stage.swap {
+        opacity: 0;
+        filter: blur(8px);
+        transform: scale(1.035);
+      }
+      .scrim {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background:
+          radial-gradient(120% 90% at 70% 40%, transparent 40%, rgba(0, 0, 0, 0.55) 100%),
+          linear-gradient(90deg, rgba(4, 3, 8, 0.84) 0%, rgba(4, 3, 8, 0.45) 40%, transparent 64%),
+          linear-gradient(0deg, rgba(4, 3, 8, 0.9) 0%, rgba(4, 3, 8, 0.25) 30%, transparent 48%), linear-gradient(180deg, rgba(4, 3, 8, 0.55), transparent 16%);
+      }
+      .grain {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        opacity: 0.07;
+        mix-blend-mode: overlay;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+      }
+      .flash {
+        position: fixed;
+        inset: 0;
+        pointer-events: none;
+        background: radial-gradient(circle at 50% 55%, var(--accent), transparent 70%);
+        opacity: 0;
+        mix-blend-mode: screen;
+      }
+      .flash.go {
+        animation: flash 1.2s ease-out;
+      }
+      @keyframes flash {
+        0% {
+          opacity: 0;
+        }
+        15% {
+          opacity: 0.55;
+        }
+        100% {
+          opacity: 0;
+        }
+      }
+
+      /* ---------- shell ---------- */
+      #app {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        grid-template-columns: 68px 1fr;
+      }
+      .rail {
+        position: relative;
+        z-index: 5;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 12px 0 14px;
+        gap: 4px;
+        background: linear-gradient(180deg, rgba(8, 7, 13, 0.72), rgba(8, 7, 13, 0.5));
+        backdrop-filter: blur(22px) saturate(1.2);
+        border-right: 1px solid var(--line);
+      }
+      .logo {
+        width: 38px;
+        height: 38px;
+        margin-bottom: 14px;
+        display: grid;
+        place-items: center;
+        color: var(--accent);
+      }
+      .logo svg {
+        width: 34px;
+        height: 34px;
+        filter: drop-shadow(0 0 12px color-mix(in srgb, var(--accent) 50%, transparent));
+      }
+      .nav {
+        position: relative;
+        width: 52px;
+        height: 54px;
+        border-radius: 12px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 3px;
+        color: var(--mute);
+        transition:
+          color 0.2s,
+          background 0.2s;
+      }
+      .nav svg {
+        width: 20px;
+        height: 20px;
+      }
+      .nav span {
+        font: 600 9.5px/1 var(--display);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .nav:hover {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.05);
+      }
+      .nav.on {
+        color: var(--text);
+        background: rgba(255, 255, 255, 0.08);
+      }
+      .nav.on::before {
+        content: "";
+        position: absolute;
+        left: -8px;
+        top: 14px;
+        bottom: 14px;
+        width: 3px;
+        border-radius: 3px;
+        background: var(--accent);
+        box-shadow: 0 0 12px var(--accent);
+      }
+      .nav .badge {
+        position: absolute;
+        top: 6px;
+        right: 8px;
+        min-width: 15px;
+        height: 15px;
+        padding: 0 4px;
+        border-radius: 8px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font: 700 9.5px/15px var(--ui);
+        display: none;
+      }
+      .nav .badge.show {
+        display: block;
+        animation: pulse 2s infinite;
+      }
+      @keyframes pulse {
+        50% {
+          box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent);
+        }
+      }
+      .rail .grow {
+        flex: 1;
+      }
+      .avatar {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+        font: 700 13px var(--display);
+        background: linear-gradient(135deg, #6a8a3a, #3a5a24);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+        image-rendering: pixelated;
+      }
+      .rail .avatar {
+        margin-top: 8px;
+        cursor: pointer;
+      }
+
+      main {
+        position: relative;
+        min-width: 0;
+        overflow: hidden;
+      }
+      .topbar {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 0;
+        height: var(--top);
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 0 6px 0 var(--pad);
+        z-index: 4;
+      }
+      .crumb {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        min-width: 0;
+      }
+      .crumb b {
+        font: 600 13px var(--display);
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+      }
+      .crumb small {
+        color: var(--mute);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .topbar .grow {
+        flex: 1;
+        align-self: stretch;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        height: 30px;
+        padding: 0 12px;
+        border-radius: 15px;
+        background: var(--glass);
+        border: 1px solid var(--line);
+        backdrop-filter: blur(14px);
+        color: var(--dim);
+        white-space: nowrap;
+        transition:
+          border-color 0.2s,
+          color 0.2s;
+      }
+      .chip:hover {
+        color: var(--text);
+        border-color: var(--line2);
+      }
+      .chip .dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        box-shadow: 0 0 8px var(--accent);
+      }
+      .chip .avatar {
+        width: 20px;
+        height: 20px;
+        border-radius: 6px;
+        font-size: 10px;
+      }
+      .winctl {
+        display: flex;
+        margin-left: 6px;
+      }
+      .winctl button {
+        width: 40px;
+        height: 32px;
+        display: grid;
+        place-items: center;
+        color: var(--mute);
+        border-radius: 6px;
+      }
+      .winctl button:hover {
+        background: rgba(255, 255, 255, 0.07);
+        color: var(--text);
+      }
+      .winctl button:last-child:hover {
+        background: #c42b1c;
+        color: #fff;
+      }
+      .winctl svg {
+        width: 11px;
+        height: 11px;
+      }
+
+      .view {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(10px);
+        transition:
+          opacity 0.35s ease,
+          transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1),
+          visibility 0s 0.35s;
+      }
+      .view.on {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+        transition:
+          opacity 0.35s ease,
+          transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      .view.sheet {
+        background: linear-gradient(180deg, rgba(6, 5, 11, 0.55), rgba(6, 5, 11, 0.82));
+        backdrop-filter: blur(26px) saturate(1.15);
+      }
+      .sheet-inner {
+        position: absolute;
+        inset: var(--top) 0 0 0;
+        overflow: auto;
+        padding: 14px var(--pad) 32px;
+      }
+
+      /* ---------- worlds (home) ---------- */
+      .hero {
+        position: absolute;
+        left: var(--pad);
+        bottom: calc(var(--strip) + 56px);
+        width: min(560px, calc(100% - 300px - var(--pad) * 2 - 48px));
+      }
+      .eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font: 600 11px var(--display);
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+      .eyebrow::before {
+        content: "";
+        width: 28px;
+        height: 1px;
+        background: var(--accent);
+      }
+      .hero h1 {
+        margin: 10px 0 10px;
+        font: 600 clamp(44px, 7.2vh, 64px)/0.95 var(--display);
+        letter-spacing: -0.01em;
+        text-shadow: 0 2px 40px rgba(0, 0, 0, 0.5);
+      }
+      .hero h1 .ln {
+        display: block;
+        overflow: hidden;
+      }
+      .hero h1 .ln i {
+        display: block;
+        font-style: normal;
+        animation: rise 0.8s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+      }
+      .hero h1 .ln:nth-child(2) i {
+        animation-delay: 0.07s;
+      }
+      @keyframes rise {
+        from {
+          transform: translateY(105%);
+        }
+      }
+      .hero p {
+        margin: 0 0 18px;
+        color: var(--dim);
+        font-size: 14px;
+        max-width: 460px;
+        animation: fade 0.8s 0.15s both;
+      }
+      @keyframes fade {
+        from {
+          opacity: 0;
+          transform: translateY(6px);
+        }
+      }
+      .stats {
+        display: flex;
+        gap: 0;
+        animation: fade 0.8s 0.22s both;
+      }
+      .stat {
+        padding: 0 18px;
+        border-left: 1px solid var(--line2);
+      }
+      .stat:first-child {
+        padding-left: 0;
+        border: 0;
+      }
+      .stat b {
+        display: block;
+        font: 500 20px/1.1 var(--display);
+        letter-spacing: 0.01em;
+      }
+      .stat small {
+        color: var(--mute);
+        font-size: 10.5px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .tags {
+        display: flex;
+        gap: 8px;
+        margin-top: 16px;
+        flex-wrap: wrap;
+        animation: fade 0.8s 0.28s both;
+      }
+      .tag {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding: 0 10px;
+        border-radius: 12px;
+        font-size: 11.5px;
+        background: rgba(255, 255, 255, 0.07);
+        border: 1px solid var(--line);
+        color: var(--dim);
+      }
+      .tag.ok::before,
+      .tag.warn::before,
+      .tag.info::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+      }
+      .tag.ok::before {
+        background: #6ee7a5;
+      }
+      .tag.warn::before {
+        background: #ffc35a;
+      }
+      .tag.info::before {
+        background: var(--accent);
+      }
+      button.tag:hover {
+        color: var(--text);
+        border-color: var(--line2);
+      }
+
+      .dock {
+        position: absolute;
+        right: 28px;
+        bottom: calc(var(--strip) + 56px);
+        width: 300px;
+        padding: 16px;
+        border-radius: 18px;
+        background: var(--glass);
+        border: 1px solid var(--line);
+        backdrop-filter: blur(24px) saturate(1.25);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+      }
+      .drow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 2px;
+        border-bottom: 1px solid var(--line);
+      }
+      .drow:last-of-type {
+        border: 0;
+      }
+      .drow .k {
+        color: var(--mute);
+        font-size: 11px;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        width: 64px;
+        flex: none;
+      }
+      .drow .v {
+        flex: 1;
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .drow button.v {
+        text-align: left;
+      }
+      .drow button.v:hover {
+        color: var(--accent);
+      }
+      .drow .sub {
+        color: var(--mute);
+        font-size: 11px;
+      }
+      input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 4px;
+        border-radius: 4px;
+        background: linear-gradient(90deg, var(--accent) var(--p, 50%), rgba(255, 255, 255, 0.14) var(--p, 50%));
+        outline: none;
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #fff;
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent);
+        cursor: pointer;
+      }
+      .launch {
+        position: relative;
+        overflow: hidden;
+        width: 100%;
+        height: 58px;
+        margin-top: 12px;
+        border-radius: 13px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        font: 700 18px var(--display);
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        box-shadow:
+          0 10px 40px color-mix(in srgb, var(--accent) 45%, transparent),
+          inset 0 1px 0 rgba(255, 255, 255, 0.4);
+        transition:
+          transform 0.15s,
+          box-shadow 0.3s,
+          background 0.3s;
+      }
+      .launch:hover {
+        transform: translateY(-1px);
+        box-shadow:
+          0 14px 50px color-mix(in srgb, var(--accent) 60%, transparent),
+          inset 0 1px 0 rgba(255, 255, 255, 0.4);
+      }
+      .launch:active {
+        transform: translateY(1px);
+      }
+      .launch svg {
+        width: 18px;
+        height: 18px;
+      }
+      .launch .fill {
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 0;
+        background: rgba(255, 255, 255, 0.35);
+        transition: width 0.3s linear;
+      }
+      .launch .lbl {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .launch.busy {
+        background: color-mix(in srgb, var(--accent) 55%, #14121c);
+        color: #fff;
+        letter-spacing: 0.08em;
+        font-size: 14px;
+      }
+      .launch.busy .fill {
+        background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 80%, #fff));
+      }
+      .launch.running {
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text);
+        box-shadow: inset 0 0 0 1px var(--line2);
+        letter-spacing: 0.14em;
+        font-size: 15px;
+      }
+      .launch.running:hover {
+        background: rgba(255, 80, 80, 0.18);
+        box-shadow: inset 0 0 0 1px rgba(255, 90, 90, 0.5);
+      }
+      .launch.installing {
+        background: rgba(255, 255, 255, 0.06);
+        color: var(--dim);
+        cursor: default;
+        font-size: 14px;
+      }
+      .dstatus {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 10px;
+        font-size: 11.5px;
+        color: var(--mute);
+        min-height: 17px;
+      }
+      .dstatus b {
+        color: var(--text);
+        font-weight: 500;
+      }
+      .livelog {
+        margin-top: 8px;
+        height: 0;
+        overflow: hidden;
+        font: 11px/1.55 var(--mono);
+        color: var(--dim);
+        transition: height 0.35s ease;
+        mask-image: linear-gradient(180deg, transparent, #000 40%);
+      }
+      .livelog.show {
+        height: 70px;
+      }
+      .livelog div {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .livelog div:last-child {
+        color: var(--text);
+      }
+      .dmini {
+        display: flex;
+        gap: 6px;
+        margin-top: 10px;
+      }
+      .ghost {
+        flex: 1;
+        height: 32px;
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--line);
+        color: var(--dim);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-size: 12px;
+        transition: 0.2s;
+      }
+      .ghost:hover {
+        color: var(--text);
+        border-color: var(--line2);
+        background: rgba(255, 255, 255, 0.1);
+      }
+      .ghost svg {
+        width: 14px;
+        height: 14px;
+      }
+
+      .strip {
+        position: absolute;
+        left: var(--pad);
+        right: 28px;
+        bottom: 24px;
+        height: var(--strip);
+        display: flex;
+        gap: 12px;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scrollbar-width: none;
+        padding-top: 4px;
+      }
+      .strip::-webkit-scrollbar {
+        display: none;
+      }
+      .wcard {
+        position: relative;
+        flex: none;
+        width: 184px;
+        height: calc(var(--strip) - 6px);
+        border-radius: 12px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        background: #111;
+        transition:
+          transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1),
+          border-color 0.2s,
+          box-shadow 0.3s;
+        text-align: left;
+      }
+      .wcard canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      .wcard::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(0deg, rgba(0, 0, 0, 0.85), transparent 70%);
+      }
+      .wcard:hover {
+        transform: translateY(-3px);
+        border-color: var(--line2);
+      }
+      .wcard:hover canvas {
+        transform: scale(1.06);
+      }
+      .wcard.sel {
+        border-color: var(--accent);
+        box-shadow:
+          0 0 0 1px var(--accent),
+          0 10px 30px color-mix(in srgb, var(--accent) 30%, transparent);
+      }
+      .wcard .cap {
+        position: absolute;
+        left: 12px;
+        right: 10px;
+        bottom: 9px;
+        z-index: 1;
+      }
+      .wcard .cap b {
+        display: block;
+        font: 600 14px/1.15 var(--display);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .wcard .cap small {
+        color: var(--dim);
+        font-size: 11px;
+      }
+      .wcard .live {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        z-index: 1;
+        display: none;
+        align-items: center;
+        gap: 5px;
+        height: 18px;
+        padding: 0 7px;
+        border-radius: 9px;
+        background: rgba(0, 0, 0, 0.6);
+        font: 600 9.5px/1 var(--display);
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+      }
+      .wcard .live::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #6ee7a5;
+        box-shadow: 0 0 6px #6ee7a5;
+      }
+      .wcard.is-live .live {
+        display: inline-flex;
+      }
+      .wcard .bar {
+        position: absolute;
+        left: 0;
+        bottom: 0;
+        height: 3px;
+        background: var(--accent);
+        z-index: 2;
+        transition: width 0.3s;
+      }
+      .wcard.add {
+        display: grid;
+        place-items: center;
+        background: rgba(255, 255, 255, 0.04);
+        border-style: dashed;
+        color: var(--mute);
+        width: 120px;
+      }
+      .wcard.add::after {
+        display: none;
+      }
+      .wcard.add:hover {
+        color: var(--text);
+      }
+      .wcard.add div {
+        text-align: center;
+        font: 600 12px var(--display);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .wcard.add svg {
+        width: 22px;
+        height: 22px;
+        display: block;
+        margin: 0 auto 6px;
+      }
+
+      /* ---------- generic sheet content ---------- */
+      .shead {
+        display: flex;
+        align-items: flex-end;
+        gap: 16px;
+        margin: 6px 0 18px;
+      }
+      .shead h2 {
+        margin: 0;
+        font: 600 34px/1 var(--display);
+        letter-spacing: 0.005em;
+      }
+      .shead p {
+        margin: 6px 0 0;
+        color: var(--mute);
+      }
+      .shead .grow {
+        flex: 1;
+      }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 34px;
+        padding: 0 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--line);
+        min-width: 220px;
+      }
+      .search:focus-within {
+        border-color: var(--accent);
+      }
+      .search input {
+        flex: 1;
+        background: none;
+        border: 0;
+        outline: none;
+        min-width: 0;
+      }
+      .search svg {
+        width: 15px;
+        height: 15px;
+        color: var(--mute);
+      }
+      .search kbd {
+        font: 10px var(--mono);
+        color: var(--mute);
+        border: 1px solid var(--line2);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+      .btn {
+        height: 34px;
+        padding: 0 14px;
+        border-radius: 10px;
+        background: var(--accent);
+        color: var(--accent-ink);
+        font-weight: 600;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        white-space: nowrap;
+      }
+      .btn svg {
+        width: 15px;
+        height: 15px;
+      }
+      .btn.sec {
+        background: rgba(255, 255, 255, 0.07);
+        color: var(--text);
+        border: 1px solid var(--line);
+      }
+      .btn.sec:hover {
+        background: rgba(255, 255, 255, 0.12);
+      }
+      .btn.danger {
+        background: rgba(255, 80, 80, 0.14);
+        color: #ff9a9a;
+        border: 1px solid rgba(255, 90, 90, 0.35);
+      }
+      .seg {
+        display: inline-flex;
+        padding: 3px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.06);
+        border: 1px solid var(--line);
+      }
+      .seg button {
+        height: 26px;
+        padding: 0 11px;
+        border-radius: 7px;
+        color: var(--dim);
+        font-size: 12px;
+      }
+      .seg button.on {
+        background: rgba(255, 255, 255, 0.12);
+        color: var(--text);
+      }
+      .group-h {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 18px 0 10px;
+        font: 600 11px var(--display);
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--mute);
+      }
+      .group-h::after {
+        content: "";
+        flex: 1;
+        height: 1px;
+        background: var(--line);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+        gap: 14px;
+      }
+      .icard {
+        position: relative;
+        border-radius: 14px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--line);
+        text-align: left;
+        transition:
+          transform 0.3s cubic-bezier(0.2, 0.7, 0.2, 1),
+          border-color 0.2s;
+      }
+      .icard:hover {
+        transform: translateY(-3px);
+        border-color: var(--line2);
+      }
+      .icard .art {
+        position: relative;
+        height: 118px;
+        overflow: hidden;
+      }
+      .icard .art canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+        transition: transform 0.6s;
+      }
+      .icard:hover .art canvas {
+        transform: scale(1.05);
+      }
+      .icard .art::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(0deg, rgba(10, 9, 16, 0.9), transparent 60%);
+      }
+      .icard .body {
+        padding: 10px 14px 14px;
+        margin-top: -30px;
+        position: relative;
+      }
+      .icard h3 {
+        margin: 0;
+        font: 600 18px/1.15 var(--display);
+      }
+      .icard .meta {
+        color: var(--mute);
+        font-size: 11.5px;
+        margin-top: 2px;
+      }
+      .icard .row {
+        display: flex;
+        gap: 6px;
+        margin-top: 10px;
+        flex-wrap: wrap;
+      }
+      .icard .acts {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        display: flex;
+        gap: 6px;
+        opacity: 0;
+        transition: opacity 0.2s;
+        z-index: 2;
+      }
+      .icard:hover .acts {
+        opacity: 1;
+      }
+      .iconbtn {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
+        display: grid;
+        place-items: center;
+        background: rgba(0, 0, 0, 0.55);
+        border: 1px solid var(--line);
+        color: var(--text);
+        backdrop-filter: blur(8px);
+      }
+      .iconbtn:hover {
+        background: var(--accent);
+        color: var(--accent-ink);
+      }
+      .iconbtn svg {
+        width: 14px;
+        height: 14px;
+      }
+      .icard .prog {
+        height: 3px;
+        background: rgba(255, 255, 255, 0.08);
+        border-radius: 3px;
+        margin-top: 10px;
+        overflow: hidden;
+      }
+      .icard .prog i {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+        transition: width 0.3s;
+      }
+
+      .empty {
+        display: grid;
+        place-items: center;
+        text-align: center;
+        padding: 60px 20px;
+        color: var(--mute);
+        border: 1px dashed var(--line2);
+        border-radius: 16px;
+      }
+      .empty h3 {
+        margin: 10px 0 4px;
+        color: var(--text);
+        font: 600 22px var(--display);
+      }
+      .empty svg {
+        width: 40px;
+        height: 40px;
+        opacity: 0.6;
+      }
+
+      .proc {
+        display: grid;
+        grid-template-columns: 200px 1fr;
+        gap: 0;
+        border-radius: 16px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--line);
+        margin-bottom: 14px;
+      }
+      .proc .art {
+        position: relative;
+      }
+      .proc .art canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .proc .pbody {
+        padding: 14px 16px;
+        min-width: 0;
+      }
+      .proc .ptop {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .proc h3 {
+        margin: 0;
+        font: 600 20px var(--display);
+      }
+      .proc .pmeta {
+        display: flex;
+        gap: 18px;
+        margin: 8px 0 10px;
+        color: var(--mute);
+        font-size: 11.5px;
+        flex-wrap: wrap;
+      }
+      .proc .pmeta b {
+        color: var(--text);
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+      .proc .console {
+        height: 118px;
+        overflow: hidden;
+        border-radius: 10px;
+        background: rgba(0, 0, 0, 0.45);
+        border: 1px solid var(--line);
+        padding: 8px 10px;
+        font: 11px/1.6 var(--mono);
+        color: var(--dim);
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+      }
+      .proc .console div {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .proc .console .w {
+        color: #ffcf73;
+      }
+      .proc .console .i {
+        color: #9fd8ff;
+      }
+      .spark {
+        width: 120px;
+        height: 30px;
+      }
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 22px;
+        padding: 0 9px;
+        border-radius: 11px;
+        font: 600 10px var(--display);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        background: rgba(110, 231, 165, 0.12);
+        color: #8ff0bb;
+      }
+      .pill::before {
+        content: "";
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: currentColor;
+        box-shadow: 0 0 6px currentColor;
+      }
+      .pill.amber {
+        background: rgba(255, 195, 90, 0.12);
+        color: #ffcf73;
+      }
+      .bg-task {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--line);
+        margin-bottom: 8px;
+      }
+      .bg-task .t {
+        flex: 1;
+        min-width: 0;
+      }
+      .bg-task .t small {
+        color: var(--mute);
+      }
+      .bg-task .prog {
+        width: 160px;
+        height: 4px;
+        background: rgba(255, 255, 255, 0.1);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .bg-task .prog i {
+        display: block;
+        height: 100%;
+        background: var(--accent);
+        transition: width 0.5s;
+      }
+
+      .acct {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding: 16px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--line);
+        margin-bottom: 10px;
+        cursor: pointer;
+        transition: border-color 0.2s;
+      }
+      .acct:hover {
+        border-color: var(--line2);
+      }
+      .acct.on {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 8%, transparent);
+      }
+      .acct .avatar {
+        width: 46px;
+        height: 46px;
+        border-radius: 12px;
+        font-size: 20px;
+      }
+      .acct .t {
+        flex: 1;
+      }
+      .acct .t b {
+        font: 600 18px var(--display);
+      }
+      .acct .t div {
+        color: var(--mute);
+        font-size: 12px;
+      }
+      .radio {
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        border: 2px solid var(--line2);
+        display: grid;
+        place-items: center;
+      }
+      .acct.on .radio {
+        border-color: var(--accent);
+      }
+      .acct.on .radio::after {
+        content: "";
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--accent);
+      }
+      .two {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr;
+        gap: 20px;
+        align-items: start;
+      }
+      .panel {
+        padding: 18px;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--line);
+      }
+      .panel h4 {
+        margin: 0 0 6px;
+        font: 600 16px var(--display);
+      }
+      .panel p {
+        margin: 0 0 12px;
+        color: var(--mute);
+      }
+      .code {
+        font: 600 28px var(--mono);
+        letter-spacing: 0.2em;
+        padding: 14px;
+        text-align: center;
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.4);
+        border: 1px dashed var(--line2);
+        margin: 10px 0;
+      }
+
+      /* ---------- overlays ---------- */
+      .overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: grid;
+        place-items: center;
+        background: rgba(3, 2, 7, 0.55);
+        backdrop-filter: blur(6px);
+        opacity: 0;
+        visibility: hidden;
+        transition:
+          opacity 0.25s,
+          visibility 0s 0.25s;
+      }
+      .overlay.on {
+        opacity: 1;
+        visibility: visible;
+        transition: opacity 0.25s;
+      }
+      .modal {
+        width: min(760px, calc(100vw - 48px));
+        height: min(520px, calc(100vh - 64px));
+        border-radius: 18px;
+        background: var(--glass2);
+        border: 1px solid var(--line2);
+        backdrop-filter: blur(30px) saturate(1.2);
+        box-shadow: 0 40px 120px rgba(0, 0, 0, 0.6);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        transform: translateY(12px) scale(0.98);
+        transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      .overlay.on .modal {
+        transform: none;
+      }
+      .mhead {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 14px 16px;
+        border-bottom: 1px solid var(--line);
+      }
+      .mhead h3 {
+        margin: 0;
+        font: 600 18px var(--display);
+        flex: none;
+      }
+      .mhead .search {
+        flex: 1;
+      }
+      .mbody {
+        flex: 1;
+        display: grid;
+        grid-template-columns: 180px 1fr;
+        min-height: 0;
+      }
+      .mnav {
+        padding: 10px;
+        border-right: 1px solid var(--line);
+        overflow: auto;
+      }
+      .mnav button {
+        display: flex;
+        width: 100%;
+        align-items: center;
+        gap: 9px;
+        height: 34px;
+        padding: 0 10px;
+        border-radius: 8px;
+        color: var(--dim);
+        text-align: left;
+      }
+      .mnav button svg {
+        width: 15px;
+        height: 15px;
+      }
+      .mnav button.on {
+        background: rgba(255, 255, 255, 0.08);
+        color: var(--text);
+      }
+      .mnav button:hover {
+        color: var(--text);
+      }
+      .mnav button .n {
+        margin-left: auto;
+        font-size: 10px;
+        color: var(--mute);
+      }
+      .mcontent {
+        overflow: auto;
+        padding: 6px 20px 20px;
+      }
+      .sec-h {
+        margin: 16px 0 4px;
+        font: 600 11px var(--display);
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        color: var(--accent);
+      }
+      .srow {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        padding: 12px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .srow .t {
+        flex: 1;
+        min-width: 0;
+      }
+      .srow .t div {
+        color: var(--mute);
+        font-size: 12px;
+      }
+      .srow select,
+      .field {
+        height: 32px;
+        padding: 0 10px;
+        border-radius: 8px;
+        background: rgba(0, 0, 0, 0.35);
+        border: 1px solid var(--line2);
+        outline: none;
+        min-width: 150px;
+      }
+      .srow select:focus,
+      .field:focus {
+        border-color: var(--accent);
+      }
+      .srow input[type="range"] {
+        width: 150px;
+      }
+      .srow .rv {
+        width: 52px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        color: var(--dim);
+      }
+      mark {
+        background: color-mix(in srgb, var(--accent) 40%, transparent);
+        color: inherit;
+        border-radius: 3px;
+        padding: 0 1px;
+      }
+      .tog {
+        position: relative;
+        width: 38px;
+        height: 22px;
+        border-radius: 11px;
+        background: rgba(255, 255, 255, 0.14);
+        flex: none;
+        transition: background 0.2s;
+      }
+      .tog::after {
+        content: "";
+        position: absolute;
+        left: 3px;
+        top: 3px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #fff;
+        transition: transform 0.25s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      .tog.on {
+        background: var(--accent);
+      }
+      .tog.on::after {
+        transform: translateX(16px);
+      }
+
+      .drawer {
+        position: fixed;
+        top: var(--top);
+        right: 0;
+        bottom: 0;
+        border-top-left-radius: 16px;
+        overflow: hidden;
+        z-index: 15;
+        width: min(440px, calc(100vw - 68px));
+        background: var(--glass2);
+        border-left: 1px solid var(--line2);
+        backdrop-filter: blur(30px) saturate(1.2);
+        box-shadow: -30px 0 80px rgba(0, 0, 0, 0.5);
+        transform: translateX(102%);
+        transition: transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
+        display: flex;
+        flex-direction: column;
+      }
+      .drawer.on {
+        transform: none;
+      }
+      .dhero {
+        position: relative;
+        height: 150px;
+        flex: none;
+      }
+      .dhero canvas {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      .dhero::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(0deg, rgba(14, 13, 22, 0.98), transparent 70%);
+      }
+      .dhero .t {
+        position: absolute;
+        left: 20px;
+        bottom: 10px;
+        z-index: 1;
+      }
+      .dhero h3 {
+        margin: 0;
+        font: 600 26px var(--display);
+      }
+      .dhero .t small {
+        color: var(--dim);
+      }
+      .dhero .iconbtn {
+        position: absolute;
+        top: 12px;
+        right: 12px;
+        z-index: 2;
+      }
+      .tabs {
+        display: flex;
+        gap: 2px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--line);
+        flex: none;
+      }
+      .tabs button {
+        height: 40px;
+        padding: 0 12px;
+        color: var(--mute);
+        position: relative;
+        font-weight: 500;
+      }
+      .tabs button.on {
+        color: var(--text);
+      }
+      .tabs button.on::after {
+        content: "";
+        position: absolute;
+        left: 10px;
+        right: 10px;
+        bottom: -1px;
+        height: 2px;
+        background: var(--accent);
+      }
+      .dbody {
+        flex: 1;
+        overflow: auto;
+        padding: 14px 20px 20px;
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+      }
+      .kv div {
+        padding: 10px 12px;
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid var(--line);
+      }
+      .kv small {
+        display: block;
+        color: var(--mute);
+        font-size: 10.5px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+      }
+      .kv b {
+        font: 500 15px var(--display);
+      }
+      .dacts {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 14px;
+      }
+      .list .li {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 9px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .list .li .t {
+        flex: 1;
+        min-width: 0;
+      }
+      .list .li .t div {
+        color: var(--mute);
+        font-size: 11.5px;
+      }
+      .list .li.off .t {
+        opacity: 0.45;
+      }
+      .mi {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        display: grid;
+        place-items: center;
+        font: 700 11px var(--display);
+        flex: none;
+      }
+
+      .install-list {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+      .ver {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        background: rgba(255, 255, 255, 0.03);
+        text-align: left;
+      }
+      .ver.on {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--accent) 9%, transparent);
+      }
+      .ver .t {
+        flex: 1;
+      }
+      .ver .t div {
+        color: var(--mute);
+        font-size: 12px;
+      }
+      .mfoot {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 12px 16px;
+        border-top: 1px solid var(--line);
+      }
+      .mfoot .grow {
+        flex: 1;
+      }
+
+      .toasts {
+        position: fixed;
+        left: 50%;
+        bottom: 20px;
+        transform: translateX(-50%);
+        z-index: 30;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        pointer-events: none;
+      }
+      .toast {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 16px;
+        border-radius: 12px;
+        background: rgba(16, 14, 24, 0.9);
+        border: 1px solid var(--line2);
+        backdrop-filter: blur(16px);
+        box-shadow: 0 14px 40px rgba(0, 0, 0, 0.5);
+        animation: tin 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+      }
+      .toast::before {
+        content: "";
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--accent);
+        box-shadow: 0 0 8px var(--accent);
+      }
+      .toast.out {
+        opacity: 0;
+        transform: translateY(8px);
+        transition: 0.3s;
+      }
+      @keyframes tin {
+        from {
+          opacity: 0;
+          transform: translateY(10px);
+        }
+      }
+
+      /* ---------- compact (960×600) ---------- */
+      @media (max-height: 660px) {
+        :root {
+          --strip: 88px;
+          --top: 46px;
+        }
+        .hero {
+          bottom: calc(var(--strip) + 40px);
+        }
+        .dock {
+          bottom: calc(var(--strip) + 40px);
+          padding: 12px 14px;
+        }
+        .drow {
+          padding: 6px 2px;
+        }
+        .launch {
+          height: 50px;
+          margin-top: 10px;
+        }
+        .hero p {
+          font-size: 13px;
+          margin-bottom: 14px;
+        }
+        .tags {
+          margin-top: 12px;
+        }
+        .wcard {
+          width: 160px;
+        }
+        .livelog.show {
+          height: 52px;
+        }
+        .modal {
+          height: calc(100vh - 48px);
+        }
+        .dhero {
+          height: 120px;
+        }
+      }
+      @media (max-width: 1040px) {
+        :root {
+          --pad: 30px;
+        }
+        .dock {
+          width: 272px;
+          right: 22px;
+        }
+        .hero {
+          width: min(540px, calc(100% - 272px - var(--pad) - 22px - 36px));
+        }
+        .stat {
+          padding: 0 13px;
+        }
+        .stat b {
+          font-size: 18px;
+        }
+        .two {
+          grid-template-columns: 1fr 1fr;
+        }
+        .proc {
+          grid-template-columns: 150px 1fr;
+        }
+        .mbody {
+          grid-template-columns: 150px 1fr;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage" aria-hidden="true"></canvas>
+    <div class="scrim"></div>
+    <div class="grain"></div>
+    <div class="flash" id="flash"></div>
+
+    <div id="app">
+      <nav class="rail" aria-label="Primary">
+        <div class="logo" title="Industrialis">
+          <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M20 3l14.7 8.5v17L20 37 5.3 28.5v-17z" />
+            <path d="M15 13h10M15 27h10M20 13v14" stroke-linecap="round" />
+          </svg>
+        </div>
+        <button class="nav on" data-view="worlds">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M2 19l6-8 4 5 3-3 7 6z" />
+            <circle cx="16.5" cy="7" r="2.5" /></svg
+          ><span>Worlds</span><i class="badge" id="b-run"></i>
+        </button>
+        <button class="nav" data-view="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <rect x="14" y="14" width="7" height="7" rx="1.5" /></svg
+          ><span>Library</span>
+        </button>
+        <button class="nav" data-view="running">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 12h4l3-7 4 14 3-7h4" /></svg><span>Running</span
+          ><i class="badge" id="b-proc"></i>
+        </button>
+        <button class="nav" data-view="accounts">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" /></svg
+          ><span>Accounts</span>
+        </button>
+        <div class="grow"></div>
+        <button class="nav" id="open-settings" title="Settings (Ctrl+,)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <circle cx="12" cy="12" r="3" />
+            <path
+              d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"
+            /></svg
+          ><span>Settings</span>
+        </button>
+        <div class="avatar" id="rail-avatar" data-view="accounts" title="Account">S</div>
+      </nav>
+
+      <main>
+        <header class="topbar">
+          <div class="crumb"><b id="crumb-t">Worlds</b><small id="crumb-s"></small></div>
+          <div class="grow"></div>
+          <button class="chip" id="update-chip"><span class="dot"></span><span>Pack update available</span></button>
+          <button class="chip" id="acct-chip"><span class="avatar" id="chip-avatar">S</span><span id="chip-name">Steve</span></button>
+          <div class="winctl">
+            <button title="Minimize window">
+              <svg viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor" /></svg>
+            </button>
+            <button title="Maximize window">
+              <svg viewBox="0 0 12 12" fill="none" stroke="currentColor"><rect x="1.5" y="1.5" width="9" height="9" /></svg>
+            </button>
+            <button title="Close launcher">
+              <svg viewBox="0 0 12 12" stroke="currentColor"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" /></svg>
+            </button>
+          </div>
+        </header>
+
+        <!-- WORLDS -->
+        <section class="view on" id="v-worlds">
+          <div class="hero" id="hero"></div>
+          <aside class="dock" id="dock">
+            <div class="drow"><span class="k">Account</span><button class="v" id="d-acct"></button></div>
+            <div class="drow"><span class="k">Java</span><span class="v" id="d-java"></span></div>
+            <div class="drow">
+              <span class="k">Memory</span><input type="range" id="d-mem" min="4" max="16" step="1" /><span
+                class="sub"
+                id="d-memv"
+                style="width: 44px; text-align: right; white-space: nowrap"
+              ></span>
+            </div>
+            <button class="launch" id="launch"><i class="fill"></i><span class="lbl"></span></button>
+            <div class="dstatus" id="dstatus"></div>
+            <div class="livelog" id="livelog"></div>
+            <div class="dmini">
+              <button class="ghost" id="d-details">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 6h16M4 12h16M4 18h10" /></svg>Details
+              </button>
+              <button class="ghost" id="d-folder">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg
+                >Folder
+              </button>
+              <button class="ghost" id="d-backup">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" /></svg
+                >Backup
+              </button>
+            </div>
+          </aside>
+          <div class="strip" id="strip" role="listbox" aria-label="Instances"></div>
+        </section>
+
+        <!-- LIBRARY -->
+        <section class="view sheet" id="v-library">
+          <div class="sheet-inner">
+            <div class="shead">
+              <div>
+                <h2>Instance library</h2>
+                <p id="lib-sub"></p>
+              </div>
+              <div class="grow"></div>
+              <label class="search"
+                ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M20 20l-3.5-3.5" /></svg
+                ><input id="lib-q" placeholder="Search instances" /><kbd>/</kbd></label
+              >
+              <button class="btn sec" id="lib-import">Import from Prism</button>
+              <button class="btn" id="lib-new">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" /></svg>New instance
+              </button>
+            </div>
+            <div id="lib-groups"></div>
+          </div>
+        </section>
+
+        <!-- RUNNING -->
+        <section class="view sheet" id="v-running">
+          <div class="sheet-inner">
+            <div class="shead">
+              <div>
+                <h2>Running</h2>
+                <p>Game sessions and background processes</p>
+              </div>
+            </div>
+            <div id="run-list"></div>
+            <div class="group-h">Background processes</div>
+            <div id="bg-list"></div>
+          </div>
+        </section>
+
+        <!-- ACCOUNTS -->
+        <section class="view sheet" id="v-accounts">
+          <div class="sheet-inner">
+            <div class="shead">
+              <div>
+                <h2>Accounts</h2>
+                <p>Choose who plays. Every instance launches with the active account.</p>
+              </div>
+            </div>
+            <div class="two">
+              <div id="acct-list"></div>
+              <div class="panel" id="acct-add"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- drawer -->
+    <aside class="drawer" id="drawer" aria-label="Instance details">
+      <div class="dhero">
+        <canvas id="dh-art"></canvas>
+        <div class="t">
+          <h3 id="dh-name"></h3>
+          <small id="dh-sub"></small>
+        </div>
+        <button class="iconbtn" id="dh-close" title="Close instance details">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+      </div>
+      <div class="tabs" id="dtabs">
+        <button data-t="overview" class="on">Overview</button><button data-t="mods">Mods</button><button data-t="config">Tweaks</button
+        ><button data-t="backups">Backups</button>
+      </div>
+      <div class="dbody" id="dbody"></div>
+    </aside>
+
+    <!-- settings -->
+    <div class="overlay" id="ov-settings">
+      <div class="modal" role="dialog" aria-label="Settings">
+        <div class="mhead">
+          <h3>Settings</h3>
+          <label class="search"
+            ><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" /></svg
+            ><input id="set-q" placeholder="Search settings"
+          /></label>
+          <button class="iconbtn" data-close title="Close settings">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+        <div class="mbody">
+          <div class="mnav" id="set-nav"></div>
+          <div class="mcontent" id="set-body"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- new instance -->
+    <div class="overlay" id="ov-new">
+      <div class="modal" role="dialog" aria-label="Install GTNH pack" style="height: min(500px, calc(100vh - 48px)); width: min(600px, calc(100vw - 48px))">
+        <div class="mhead">
+          <h3>Install GTNH pack</h3>
+          <div style="flex: 1"></div>
+          <div class="seg" id="ch-seg">
+            <button class="on" data-c="Stable">Stable</button><button data-c="Beta">Beta</button><button data-c="Nightly">Nightly</button>
+          </div>
+          <button class="iconbtn" data-close title="Cancel">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18" /></svg>
+          </button>
+        </div>
+        <div style="flex: 1; overflow: auto; padding: 16px">
+          <div class="install-list" id="ver-list"></div>
+          <div class="srow" style="border: 0; margin-top: 6px">
+            <div class="t">
+              Instance name
+              <div>Shown in your library and on the world banner</div>
+            </div>
+            <input class="field" id="new-name" value="New Horizons" style="width: 220px" />
+          </div>
+        </div>
+        <div class="mfoot">
+          <span style="color: var(--mute)" id="new-note">Java 21 is downloaded automatically</span>
+          <div class="grow"></div>
+          <button class="btn sec" data-close>Cancel</button><button class="btn" id="new-go">Install</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toasts" id="toasts"></div>
+
+    <script>
+      /* =========================================================
+   Data — shaped after the real launcher (GTNH instances,
+   accounts, processes, backups, tweaks, settings sections)
+   ========================================================= */
+      const PAL = {
+        dusk: {
+          sky: ["#0c0f22", "#2a2346", "#76394a", "#de7648", "#f7b86c"],
+          hz: 0.64,
+          sun: { x: 0.72, y: 0.61, r: 0.065, c: "#ffe2b0", g: "rgba(255,140,70,.6)" },
+          stars: 0.35,
+          m: ["#4d3653", "#2e2340"],
+          ind: ["#2a1d33", "#150f1f"],
+          fg: "#08060d",
+          haze: "rgba(240,128,92,",
+          light: "#ffc46b",
+          smoke: "232,184,160",
+          accent: "#ff9a4d",
+          ink: "#1a0d04",
+          wind: 0.35,
+        },
+        night: {
+          sky: ["#01050b", "#051824", "#0c3744", "#2b7476", "#86c1b0"],
+          hz: 0.66,
+          sun: { x: 0.24, y: 0.26, r: 0.032, c: "#eef8ff", g: "rgba(150,220,230,.35)" },
+          stars: 1,
+          m: ["#123b45", "#0a2a33"],
+          ind: ["#082029", "#03121a"],
+          fg: "#010709",
+          haze: "rgba(80,190,190,",
+          light: "#7ff0d8",
+          smoke: "160,205,204",
+          accent: "#4fe0c4",
+          ink: "#02160f",
+          wind: 0.2,
+        },
+        eclipse: {
+          sky: ["#040108", "#190512", "#470c1c", "#a0232a", "#ff5d3c"],
+          hz: 0.63,
+          sun: { x: 0.5, y: 0.57, r: 0.085, c: "#ffb48c", g: "rgba(255,70,50,.65)", ring: 1 },
+          stars: 0.7,
+          m: ["#3b0e1b", "#250812"],
+          ind: ["#1a050c", "#0c0206"],
+          fg: "#040103",
+          haze: "rgba(255,64,52,",
+          light: "#ff7d55",
+          smoke: "217,122,106",
+          accent: "#ff5468",
+          ink: "#1d0206",
+          wind: 0.5,
+        },
+        dawn: {
+          sky: ["#1b2740", "#3b5578", "#89a5c3", "#d8dde4", "#f6e6d2"],
+          hz: 0.65,
+          sun: { x: 0.83, y: 0.665, r: 0.05, c: "#fff7e6", g: "rgba(255,238,215,.55)" },
+          stars: 0,
+          m: ["#7a8ca6", "#5a6d8d"],
+          ind: ["#3b4a63", "#223047"],
+          fg: "#101a28",
+          haze: "rgba(228,234,244,",
+          light: "#ffe2a2",
+          smoke: "240,242,246",
+          accent: "#86b6ff",
+          ink: "#06142b",
+          wind: 0.15,
+        },
+      };
+      let instances = [
+        {
+          id: "foundry",
+          name: "Overworld Foundry",
+          group: "Main",
+          ver: "2.7.4",
+          chan: "Stable",
+          mods: 361,
+          off: 2,
+          play: "142h",
+          last: "Yesterday",
+          java: "Java 21 · Zulu",
+          mem: 8,
+          disk: "4.8 GB",
+          backup: "Healthy",
+          update: null,
+          pal: "dusk",
+          seed: 7,
+          blurb: "Your main survival world. Blast furnaces running since spring — last session ended mid-cleanroom.",
+        },
+        {
+          id: "steam",
+          name: "Steam Age Hardcore",
+          group: "Main",
+          ver: "2.7.2",
+          chan: "Stable",
+          mods: 358,
+          off: 0,
+          play: "38h",
+          last: "4 days ago",
+          java: "Java 21 · Zulu",
+          mem: 10,
+          disk: "3.1 GB",
+          backup: "Needs retry",
+          update: "2.7.4",
+          pal: "night",
+          seed: 21,
+          blurb: "Hardcore run on 2.7.2. A pack update is ready, and a cloud snapshot needs another try.",
+        },
+        {
+          id: "nightly",
+          name: "Nightly Test Bench",
+          group: "Testing",
+          ver: "nightly-412",
+          chan: "Nightly",
+          mods: 372,
+          off: 5,
+          play: "6h",
+          last: "Today",
+          java: "Java 21 · Temurin",
+          mem: 12,
+          disk: "5.6 GB",
+          backup: "Healthy",
+          update: null,
+          pal: "eclipse",
+          seed: 93,
+          blurb: "Bleeding-edge builds for testing. Expect things to break — backups run before every launch.",
+        },
+        {
+          id: "modern",
+          name: "Modernity Sandbox",
+          group: "Testing",
+          ver: "2.8.0-beta-2",
+          chan: "Beta",
+          mods: 366,
+          off: 0,
+          play: "11h",
+          last: "Last week",
+          java: "Java 21 · Zulu",
+          mem: 8,
+          disk: "4.2 GB",
+          backup: "Waiting for a completed backup",
+          update: null,
+          pal: "dawn",
+          seed: 55,
+          blurb: "Creative sandbox on the Modernity beta for planning factory layouts before building them in survival.",
+        },
+      ];
+      let accounts = [
+        { id: "ms", name: "Steve", kind: "Microsoft account", note: "Owns Minecraft Java Edition", init: "S", grad: "#6a8a3a,#3a5a24" },
+        { id: "off", name: "Builder", kind: "Offline account", note: "Singleplayer only", init: "B", grad: "#3a6a9a,#22405e" },
+      ];
+      let activeAcct = "ms",
+        sel = "foundry";
+      const procs = {}; // id -> {phase, pct, start, log[], mem[], pid}
+      const bg = [
+        { name: "Cloud snapshot", sub: "Overworld Foundry → Google Drive", p: 0.42 },
+        { name: "Local backup", sub: "Nightly Test Bench · pre-launch", p: 1 },
+      ];
+      const MODS = [
+        ["GregTech", "5.09.48", "GT", "#c3542e"],
+        ["GT++", "1.12.4", "G+", "#8e3a2a"],
+        ["BartWorks", "0.11.9", "BW", "#5c7a2e"],
+        ["Applied Energistics 2", "rv3-beta-569", "AE", "#4b5bb8"],
+        ["Thaumcraft", "4.2.3.5", "TC", "#7b4ba8"],
+        ["IndustrialCraft 2", "2.2.828", "IC", "#b8902e"],
+        ["Ender IO", "2.9.20", "EIO", "#3a8a8a"],
+        ["Galacticraft", "3.3.11", "GC", "#3b6ea8"],
+        ["Tinkers' Construct", "1.13.62", "TiC", "#a86a3a"],
+        ["NotEnoughItems", "2.7.21", "NEI", "#5a5a6a"],
+        ["TecTech", "5.4.13", "TT", "#2e8a6a"],
+        ["KubaTech", "0.0.88", "KT", "#6a8a3a"],
+        ["Angelica", "1.0.0-beta", "AN", "#d0a050"],
+        ["Hodgepodge", "2.6.30", "HP", "#8a6a5a"],
+        ["Forestry", "4.10.6", "FR", "#4a8a3a"],
+        ["Ztones", "1.7.10", "ZT", "#7a7a7a"],
+      ];
+      const TWEAKS = [
+        ["Disable pollution", "Removes GregTech pollution effects and smog", false],
+        ["Disable machine explosions", "Machines no longer explode from rain or overvoltage", true],
+        ["Remove underground dirt and gravel", "Cleaner mining in deep layers", false],
+        ["Disable Forestry butterflies", "Stops butterfly entities spawning near trees", true],
+        ["Thaumcraft wuss mode", "Gentler research and warp", false],
+        ["Detailed item tooltips", "Shows extra info on hover", true],
+        ["Borderless fullscreen", "Fullscreen without exclusive mode", true],
+        ["Mute the Item Dislocator", "Silences pickup sounds", false],
+      ];
+      const disabledMods = {
+        foundry: new Set(["Ztones", "Forestry"]),
+        steam: new Set(),
+        nightly: new Set(["Angelica", "Hodgepodge", "Ztones", "Forestry", "KubaTech"]),
+        modern: new Set(),
+      };
+      const tweakState = {};
+      const backups = {
+        foundry: ["Today 18:42 · 1.9 GB", "Yesterday 23:10 · 1.9 GB", "Dec 10 · 1.8 GB"],
+        steam: ["Dec 9 · 812 MB"],
+        nightly: ["Today 09:02 · 2.2 GB", "Today 08:11 · 2.2 GB"],
+        modern: [],
+      };
+
+      /* =========================================================
+   Landscape engine — procedural industrial vistas
+   ========================================================= */
+      function rng(a) {
+        return function () {
+          a |= 0;
+          a = (a + 0x6d2b79f5) | 0;
+          let t = Math.imul(a ^ (a >>> 15), 1 | a);
+          t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+          return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+        };
+      }
+      function cnv(w, h) {
+        const c = document.createElement("canvas");
+        c.width = Math.max(1, w | 0);
+        c.height = Math.max(1, h | 0);
+        return c;
+      }
+
+      function buildScene(P, seed, W, H) {
+        const r = rng(seed),
+          M = Math.round(W * 0.05),
+          LW = W + 2 * M,
+          hz = H * P.hz,
+          u = H / 720;
+        // sky
+        const sky = cnv(W, H),
+          s = sky.getContext("2d");
+        let gr = s.createLinearGradient(0, 0, 0, hz + H * 0.08);
+        P.sky.forEach((c, i) => gr.addColorStop(i / (P.sky.length - 1), c));
+        s.fillStyle = gr;
+        s.fillRect(0, 0, W, H);
+        for (let i = 0; i < 260 * P.stars; i++) {
+          const y = r() * hz * 0.8;
+          s.fillStyle = `rgba(255,255,255,${(r() * 0.8 + 0.1) * (1 - y / hz)})`;
+          const z = r() < 0.08 ? 1.6 : 1;
+          s.fillRect(r() * W, y, z * u + 0.4, z * u + 0.4);
+        }
+        const sx = P.sun.x * W,
+          sy = P.sun.y * H,
+          sr = P.sun.r * H;
+        gr = s.createRadialGradient(sx, sy, 0, sx, sy, sr * 9);
+        gr.addColorStop(0, P.sun.g);
+        gr.addColorStop(1, "rgba(0,0,0,0)");
+        s.fillStyle = gr;
+        s.fillRect(0, 0, W, H);
+        if (P.sun.ring) {
+          s.fillStyle = P.sun.c;
+          s.beginPath();
+          s.arc(sx, sy, sr * 1.04, 0, 7);
+          s.fill();
+          s.fillStyle = "#120308";
+          s.beginPath();
+          s.arc(sx, sy, sr, 0, 7);
+          s.fill();
+        } else {
+          s.fillStyle = P.sun.c;
+          s.beginPath();
+          s.arc(sx, sy, sr, 0, 7);
+          s.fill();
+        }
+        // cloud streaks
+        s.globalCompositeOperation = "lighter";
+        for (let i = 0; i < 9; i++) {
+          const y = hz * (0.25 + r() * 0.6),
+            x = r() * W,
+            w = W * (0.2 + r() * 0.4),
+            h = (3 + r() * 10) * u;
+          const cg = s.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+          cg.addColorStop(0, "rgba(0,0,0,0)");
+          cg.addColorStop(0.5, P.haze + (0.06 + r() * 0.08) + ")");
+          cg.addColorStop(1, "rgba(0,0,0,0)");
+          s.fillStyle = cg;
+          s.beginPath();
+          s.ellipse(x, y, w / 2, h, 0, 0, 7);
+          s.fill();
+        }
+        s.globalCompositeOperation = "source-over";
+
+        const layers = [],
+          emit = [],
+          lights = [];
+        const L = (depth, draw, hazeA) => {
+          const c = cnv(LW, H),
+            g = c.getContext("2d");
+          draw(g, depth);
+          if (hazeA) {
+            g.globalCompositeOperation = "source-atop";
+            const hg = g.createLinearGradient(0, hz - H * 0.3, 0, H);
+            hg.addColorStop(0, P.haze + hazeA + ")");
+            hg.addColorStop(0.5, P.haze + hazeA * 0.6 + ")");
+            hg.addColorStop(1, "rgba(0,0,0,0)");
+            g.fillStyle = hg;
+            g.fillRect(0, 0, LW, H);
+          }
+          layers.push({ c, depth });
+        };
+        const ridge = (g, base, amp, col, f) => {
+          const ph = [r() * 9, r() * 9, r() * 9];
+          g.fillStyle = col;
+          g.beginPath();
+          g.moveTo(0, H);
+          for (let x = 0; x <= LW; x += 4) {
+            const t = x / LW;
+            const y =
+              base - amp * (0.55 * Math.sin(t * f + ph[0]) + 0.3 * Math.sin(t * f * 2.3 + ph[1]) + 0.15 * Math.abs(Math.sin(t * f * 5.1 + ph[2]))) - amp * 0.4;
+            g.lineTo(x, y);
+          }
+          g.lineTo(LW, H);
+          g.fill();
+        };
+        L(0.12, (g) => ridge(g, hz - H * 0.03, H * 0.11, P.m[0], 5), 0.55);
+        L(0.25, (g) => ridge(g, hz + H * 0.02, H * 0.08, P.m[1], 8), 0.4);
+
+        const industry = (g, depth, base, k, col, dens, lightA) => {
+          g.fillStyle = col;
+          g.strokeStyle = col;
+          let x = -30 * k;
+          const lit = [];
+          while (x < LW) {
+            const t = r();
+            if (t < 0.13) {
+              const w = (6 + r() * 7) * k,
+                h = (130 + r() * 160) * k * u;
+              g.fillRect(x, base - h, w, h);
+              g.fillRect(x - 2 * k, base - h, w + 4 * k, 5 * k * u);
+              g.fillRect(x - 1.5 * k, base - h * 0.55, w + 3 * k, 3 * k * u);
+              emit.push({ x: x + w / 2, y: base - h, k, depth, big: 0 });
+              lights.push({ x: x + w / 2, y: base - h - 4 * k * u, k, depth, ph: r() * 6, red: 1 });
+              x += w + r() * 24 * k;
+            } else if (t < 0.22) {
+              const rr = (16 + r() * 24) * k * u;
+              g.fillRect(x, base - rr * 1.3, rr * 2, rr * 1.3);
+              g.beginPath();
+              g.ellipse(x + rr, base - rr * 1.3, rr, rr * 0.42, 0, Math.PI, 0);
+              g.fill();
+              x += rr * 2 + 3 * k;
+            } else if (t < 0.31) {
+              const w = (18 + r() * 14) * k,
+                h = (90 + r() * 120) * k * u;
+              g.lineWidth = Math.max(1, 1.6 * k);
+              g.beginPath();
+              g.moveTo(x, base);
+              g.lineTo(x + w * 0.38, base - h);
+              g.lineTo(x + w * 0.62, base - h);
+              g.lineTo(x + w, base);
+              for (let j = 0; j < 7; j++) {
+                const a = j / 7,
+                  b = (j + 1) / 7;
+                const l1 = x + w * 0.38 * a,
+                  r1 = x + w - w * 0.38 * a,
+                  l2 = x + w * 0.38 * b,
+                  r2 = x + w - w * 0.38 * b;
+                g.moveTo(l1, base - h * a);
+                g.lineTo(r2, base - h * b);
+                g.moveTo(r1, base - h * a);
+                g.lineTo(l2, base - h * b);
+              }
+              g.stroke();
+              g.fillRect(x + w * 0.25, base - h - 5 * k * u, w * 0.5, 5 * k * u);
+              lights.push({ x: x + w / 2, y: base - h - 7 * k * u, k, depth, ph: r() * 6, red: 1 });
+              x += w + 6 * k;
+            } else if (t < 0.38) {
+              const w = (54 + r() * 40) * k,
+                h = (64 + r() * 56) * k * u;
+              g.beginPath();
+              g.moveTo(x, base);
+              g.quadraticCurveTo(x + w * 0.3, base - h * 0.55, x + w * 0.13, base - h);
+              g.lineTo(x + w * 0.87, base - h);
+              g.quadraticCurveTo(x + w * 0.7, base - h * 0.55, x + w, base);
+              g.fill();
+              emit.push({ x: x + w / 2, y: base - h, k, depth, big: 1, w: w * 0.7 });
+              x += w + 4 * k;
+            } else {
+              const w = (28 + r() * 90) * k,
+                h = (22 + r() * 100) * k * u;
+              g.fillRect(x, base - h, w, h);
+              if (r() < 0.4) {
+                const n = Math.max(2, (w / (14 * k)) | 0);
+                g.beginPath();
+                for (let j = 0; j < n; j++) {
+                  const a = x + (j * w) / n;
+                  g.moveTo(a, base - h);
+                  g.lineTo(a + w / n, base - h - 9 * k * u);
+                  g.lineTo(a + w / n, base - h);
+                }
+                g.fill();
+              } else if (r() < 0.5) {
+                g.fillRect(x + w * 0.15, base - h - h * 0.35, w * 0.35, h * 0.35 + 1);
+              }
+              if (r() < dens) lit.push([x, base - h, w, h]);
+              if (r() < 0.35) {
+                g.fillRect(x + w, base - h * (0.3 + r() * 0.4), (20 + r() * 50) * k, 3 * k * u);
+              }
+              x += w + (r() < 0.3 ? r() * 26 * k : 0);
+            }
+          }
+          g.fillRect(0, base - 1, LW, H - base + 1);
+          // windows
+          g.fillStyle = P.light;
+          for (const [bx, by, bw, bh] of lit) {
+            const cw = 4 * k,
+              ch = 3 * k * u,
+              gx = 8 * k,
+              gy = 9 * k * u;
+            for (let yy = by + gy * 0.8; yy < by + bh - gy * 0.6; yy += gy)
+              for (let xx = bx + gx * 0.6; xx < bx + bw - gx * 0.5; xx += gx) {
+                if (r() < 0.33) {
+                  g.globalAlpha = lightA * (0.4 + r() * 0.6);
+                  g.fillRect(xx, yy, cw, ch);
+                }
+              }
+          }
+          g.globalAlpha = 1;
+        };
+        L(0.45, (g, d) => industry(g, d, hz + H * 0.045, 0.55, P.ind[0], 0.6, 0.75), 0.32);
+        // fog band drawn later between layer 2 and 3
+        L(0.8, (g, d) => industry(g, d, H * 0.87, 1, P.ind[1], 0.45, 0.95), 0.1);
+        // foreground: ridge, pylons, wires
+        L(
+          1.15,
+          (g) => {
+            g.fillStyle = P.fg;
+            g.beginPath();
+            g.moveTo(0, H);
+            const b = H * 0.93;
+            const ph = r() * 6;
+            for (let x = 0; x <= LW; x += 6) g.lineTo(x, b - Math.sin((x / LW) * 3 + ph) * H * 0.03 - H * 0.02 * Math.sin((x / LW) * 11 + ph));
+            g.lineTo(LW, H);
+            g.fill();
+            g.strokeStyle = P.fg;
+            g.lineWidth = Math.max(1, 2.2 * u);
+            const pylons = [LW * (0.05 + r() * 0.12), LW * (0.62 + r() * 0.12)];
+            const tops = [];
+            for (const px of pylons) {
+              const h = H * 0.3,
+                w = H * 0.06,
+                base = b - H * 0.01;
+              g.beginPath();
+              g.moveTo(px - w / 2, base);
+              g.lineTo(px - w * 0.12, base - h);
+              g.lineTo(px + w * 0.12, base - h);
+              g.lineTo(px + w / 2, base);
+              for (let j = 0; j < 9; j++) {
+                const a = j / 9,
+                  c = (j + 1) / 9;
+                const lw = w / 2 - (w / 2 - w * 0.12) * a,
+                  lw2 = w / 2 - (w / 2 - w * 0.12) * c;
+                g.moveTo(px - lw, base - h * a);
+                g.lineTo(px + lw2, base - h * c);
+                g.moveTo(px + lw, base - h * a);
+                g.lineTo(px - lw2, base - h * c);
+              }
+              for (const f of [0.78, 0.92]) {
+                const y = base - h * f;
+                g.moveTo(px - w * 0.9, y);
+                g.lineTo(px + w * 0.9, y);
+                tops.push([px - w * 0.85, y + 2], [px + w * 0.85, y + 2]);
+              }
+              g.stroke();
+            }
+            g.lineWidth = Math.max(0.8, 1.1 * u);
+            for (let i = 0; i < 4; i++) {
+              const a = tops[i],
+                c = tops[i + 4];
+              g.beginPath();
+              g.moveTo(-10, a[1] + H * 0.06);
+              g.quadraticCurveTo(a[0] / 2, a[1] + H * 0.05, a[0], a[1]);
+              g.quadraticCurveTo((a[0] + c[0]) / 2, (a[1] + c[1]) / 2 + H * 0.09, c[0], c[1]);
+              g.quadraticCurveTo((c[0] + LW) / 2, c[1] + H * 0.07, LW + 10, c[1] + H * 0.03);
+              g.stroke();
+            }
+          },
+          0,
+        );
+        // puff sprite
+        const puff = cnv(64, 64),
+          pg = puff.getContext("2d"),
+          rg = pg.createRadialGradient(32, 32, 0, 32, 32, 32);
+        rg.addColorStop(0, `rgba(${P.smoke},.55)`);
+        rg.addColorStop(0.6, `rgba(${P.smoke},.18)`);
+        rg.addColorStop(1, `rgba(${P.smoke},0)`);
+        pg.fillStyle = rg;
+        pg.fillRect(0, 0, 64, 64);
+        const glow = cnv(32, 32),
+          gg = glow.getContext("2d"),
+          g2 = gg.createRadialGradient(16, 16, 0, 16, 16, 16);
+        g2.addColorStop(0, "rgba(255,90,70,1)");
+        g2.addColorStop(0.3, "rgba(255,60,40,.5)");
+        g2.addColorStop(1, "rgba(255,40,30,0)");
+        gg.fillStyle = g2;
+        gg.fillRect(0, 0, 32, 32);
+        return { W, H, M, P, hz, sky, layers, emit, lights: lights.filter(() => r() < 0.7).slice(0, 60), puff, glow, parts: [] };
+      }
+
+      function drawScene(ctx, S, t, mx, my, animate) {
+        const { W, H, M, P } = S;
+        ctx.drawImage(S.sky, -mx * W * 0.006, -my * H * 0.006, W * 1.012, H * 1.012);
+        S.layers.forEach((l, i) => {
+          const ox = -M + mx * M * l.depth,
+            oy = my * H * 0.012 * l.depth;
+          if (i === 2) {
+            const fg = ctx.createLinearGradient(0, S.hz - H * 0.12, 0, S.hz + H * 0.1);
+            fg.addColorStop(0, "rgba(0,0,0,0)");
+            fg.addColorStop(0.6, P.haze + ".35)");
+            fg.addColorStop(1, "rgba(0,0,0,0)");
+            ctx.fillStyle = fg;
+            ctx.fillRect(0, S.hz - H * 0.12, W, H * 0.22);
+          }
+          ctx.drawImage(l.c, ox, oy);
+          if (!animate) return;
+          // smoke for emitters on this layer
+          ctx.globalCompositeOperation = "source-over";
+          for (const p of S.parts) {
+            if (p.d !== l.depth) continue;
+            const a = p.life < 0.15 ? p.life / 0.15 : 1 - (p.life - 0.15) / 0.85;
+            ctx.globalAlpha = Math.max(0, a) * p.a;
+            const z = p.sz;
+            ctx.drawImage(S.puff, p.x + ox - z / 2, p.y + oy - z / 2, z, z);
+          }
+          ctx.globalAlpha = 1;
+          ctx.globalCompositeOperation = "lighter";
+          for (const b of S.lights) {
+            if (b.depth !== l.depth) continue;
+            const v = 0.5 + 0.5 * Math.sin(t * 2.2 + b.ph);
+            if (v < 0.25) continue;
+            const z = (10 + 12 * v) * b.k * (H / 720) * 1.4;
+            ctx.globalAlpha = v;
+            ctx.drawImage(S.glow, b.x + ox - z / 2, b.y + oy - z / 2, z, z);
+          }
+          ctx.globalAlpha = 1;
+          ctx.globalCompositeOperation = "source-over";
+        });
+      }
+      function stepSmoke(S, dt) {
+        const u = S.H / 720;
+        for (const e of S.emit) {
+          if (Math.random() < dt * (e.big ? 9 : 5)) {
+            S.parts.push({
+              x: e.x + (e.big ? (Math.random() - 0.5) * e.w : 0),
+              y: e.y,
+              vx: (S.P.wind * 30 + Math.random() * 8) * e.k * u,
+              vy: -(14 + Math.random() * 16) * e.k * u * (e.big ? 1.4 : 1),
+              sz: (e.big ? 26 : 10) * e.k * u,
+              g: (e.big ? 30 : 20) * e.k * u,
+              life: 0,
+              ttl: 4 + Math.random() * 4,
+              d: e.depth,
+              a: e.big ? 0.7 : 0.55,
+            });
+          }
+        }
+        for (const p of S.parts) {
+          p.life += dt / p.ttl;
+          p.x += p.vx * dt;
+          p.y += p.vy * dt;
+          p.vy *= 0.995;
+          p.vx += S.P.wind * 6 * dt * u;
+          p.sz += p.g * dt;
+        }
+        S.parts = S.parts.filter((p) => p.life < 1);
+        if (S.parts.length > 260) S.parts.splice(0, S.parts.length - 260);
+      }
+      function paintStatic(canvas, inst, w, h) {
+        const d = Math.min(2, devicePixelRatio || 1);
+        canvas.width = w * d;
+        canvas.height = h * d;
+        const S = buildScene(PAL[inst.pal], inst.seed, w * d, h * d);
+        drawScene(canvas.getContext("2d"), S, 0, 0, 0, false);
+      }
+
+      /* stage */
+      const stage = document.getElementById("stage"),
+        sctx = stage.getContext("2d");
+      let S = null,
+        mx = 0,
+        my = 0,
+        tmx = 0,
+        tmy = 0,
+        last = performance.now();
+      function rebuild() {
+        const d = Math.min(1.5, devicePixelRatio || 1);
+        stage.width = innerWidth * d;
+        stage.height = innerHeight * d;
+        const i = cur();
+        S = buildScene(PAL[i.pal], i.seed, stage.width, stage.height);
+        for (let k = 0; k < 120; k++) stepSmoke(S, 0.06);
+      }
+      function frame(now) {
+        const dt = Math.min(0.05, (now - last) / 1000);
+        last = now;
+        mx += (tmx - mx) * 0.04;
+        my += (tmy - my) * 0.04;
+        if (S) {
+          if (animOn) stepSmoke(S, dt);
+          drawScene(sctx, S, now / 1000, mx, my, animOn);
+        }
+        requestAnimationFrame(frame);
+      }
+      addEventListener("pointermove", (e) => {
+        tmx = (e.clientX / innerWidth) * 2 - 1;
+        tmy = (e.clientY / innerHeight) * 2 - 1;
+      });
+      let rT;
+      addEventListener("resize", () => {
+        clearTimeout(rT);
+        rT = setTimeout(() => {
+          rebuild();
+          renderStrip();
+        }, 150);
+      });
+
+      /* =========================================================
+   UI
+   ========================================================= */
+      const $ = (s) => document.querySelector(s),
+        $$ = (s) => [...document.querySelectorAll(s)];
+      const cur = () => instances.find((i) => i.id === sel) || instances[0];
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      const acct = () => accounts.find((a) => a.id === activeAcct);
+      const ICON = {
+        play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5z"/></svg>',
+        stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>',
+        dots: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+        folder:
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+      };
+
+      function toast(msg) {
+        const t = document.createElement("div");
+        t.className = "toast";
+        t.textContent = msg;
+        $("#toasts").append(t);
+        setTimeout(() => {
+          t.classList.add("out");
+          setTimeout(() => t.remove(), 300);
+        }, 2600);
+      }
+
+      function setAccent(inst) {
+        const P = PAL[inst.pal];
+        document.documentElement.style.setProperty("--accent", P.accent);
+        document.documentElement.style.setProperty("--accent-ink", P.ink);
+      }
+
+      function select(id, fromUser) {
+        if (id === sel && S) {
+          renderHero();
+          return;
+        }
+        sel = id;
+        const inst = cur();
+        setAccent(inst);
+        stage.classList.add("swap");
+        setTimeout(() => {
+          rebuild();
+          stage.classList.remove("swap");
+        }, 380);
+        renderHero();
+        renderStrip();
+        renderDock();
+        if ($("#drawer").classList.contains("on")) openDrawer(id);
+      }
+
+      function renderHero() {
+        const i = cur(),
+          words = i.name.split(" ");
+        const half = Math.ceil(words.length / 2);
+        const lines = words.length > 2 ? [words.slice(0, half).join(" "), words.slice(half).join(" ")] : [i.name];
+        const tags = [];
+        tags.push(`<span class="tag info">${esc(i.chan)}</span>`);
+        if (i.update) tags.push(`<button class="tag warn" data-act="update">Update available · ${i.update}</button>`);
+        else tags.push('<span class="tag ok">Up to date</span>');
+        tags.push(`<span class="tag ${i.backup === "Healthy" ? "ok" : "warn"}">Backups · ${esc(i.backup)}</span>`);
+        if (i.off) tags.push(`<span class="tag">${i.off} mods disabled</span>`);
+        $("#hero").innerHTML = `<div class="eyebrow">GT: New Horizons ${esc(i.ver)}</div>
+    <h1>${lines.map((l) => `<span class="ln"><i>${esc(l)}</i></span>`).join("")}</h1>
+    <p>${esc(i.blurb)}</p>
+    <div class="stats"><div class="stat"><b>${esc(i.play)}</b><small>Play time</small></div><div class="stat"><b>${i.mods}</b><small>Mods</small></div><div class="stat"><b>${esc(i.disk)}</b><small>Disk size</small></div><div class="stat"><b>${esc(i.last)}</b><small>Last played</small></div></div>
+    <div class="tags">${tags.join("")}</div>`;
+        $("#hero [data-act=update]")?.addEventListener("click", () => runUpdate(i));
+      }
+
+      const thumbs = new Map();
+      function thumb(inst, w, h) {
+        const key = inst.id + "|" + inst.pal + "|" + w + "x" + h;
+        if (!thumbs.has(key)) {
+          const c = document.createElement("canvas");
+          paintStatic(c, inst, w, h);
+          thumbs.set(key, c);
+        }
+        const src = thumbs.get(key),
+          c = document.createElement("canvas");
+        c.width = src.width;
+        c.height = src.height;
+        c.getContext("2d").drawImage(src, 0, 0);
+        return c;
+      }
+
+      function renderStrip() {
+        const st = $("#strip");
+        st.innerHTML = "";
+        const h = st.clientHeight > 6 ? st.clientHeight - 6 : 98,
+          w = innerHeight <= 660 ? 160 : 184;
+        for (const i of instances) {
+          const b = document.createElement("button");
+          b.className = "wcard" + (i.id === sel ? " sel" : "") + (procs[i.id]?.phase === "running" ? " is-live" : "");
+          b.setAttribute("role", "option");
+          b.setAttribute("aria-selected", i.id === sel);
+          b.append(thumb(i, w, h));
+          b.insertAdjacentHTML(
+            "beforeend",
+            `<span class="live">Live</span><div class="cap"><b>${esc(i.name)}</b><small>${i.installing != null ? "Installing… " + Math.round(i.installing * 100) + "%" : esc(i.ver) + " · " + esc(i.play)}</small></div>${i.installing != null ? `<i class="bar" style="width:${i.installing * 100}%"></i>` : ""}`,
+          );
+          b.onclick = () => select(i.id, true);
+          b.ondblclick = () => launch(i.id);
+          st.append(b);
+        }
+        const add = document.createElement("button");
+        add.className = "wcard add";
+        add.innerHTML =
+          '<div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14M5 12h14"/></svg>New instance</div>';
+        add.onclick = openNew;
+        st.append(add);
+      }
+
+      function renderDock() {
+        const i = cur(),
+          a = acct(),
+          p = procs[i.id];
+        $("#d-acct").innerHTML = `${esc(a.name)} <span class="sub">· ${a.id === "ms" ? "Microsoft" : "Offline"}</span>`;
+        $("#d-java").innerHTML = `${esc(i.java)} <span class="sub">· auto</span>`;
+        const m = $("#d-mem");
+        m.value = i.mem;
+        m.style.setProperty("--p", ((i.mem - 4) / 12) * 100 + "%");
+        $("#d-memv").textContent = i.mem + " GB";
+        m.disabled = !!p;
+        const L = $("#launch"),
+          lbl = L.querySelector(".lbl"),
+          fill = L.querySelector(".fill");
+        L.className = "launch";
+        if (i.installing != null) {
+          L.classList.add("installing");
+          lbl.textContent = "Installing pack…";
+          fill.style.width = i.installing * 100 + "%";
+          $("#dstatus").innerHTML = `<span>Downloading ${i.mods} mods</span><b>${Math.round(i.installing * 100)}%</b>`;
+        } else if (!p) {
+          lbl.innerHTML = ICON.play + "Launch";
+          fill.style.width = "0";
+          $("#dstatus").innerHTML = `<span>Ready · ${i.mem} GB heap</span><span>Double-click a world to play</span>`;
+        } else if (p.phase === "launching") {
+          L.classList.add("busy");
+          lbl.textContent = p.step;
+          fill.style.width = p.pct * 100 + "%";
+          $("#dstatus").innerHTML = `<span>Launching</span><b>${Math.round(p.pct * 100)}%</b>`;
+        } else {
+          L.classList.add("running");
+          lbl.innerHTML = ICON.stop + "Stop game";
+          fill.style.width = "0";
+          $("#dstatus").innerHTML = `<span><span class="pill">Running</span></span><span>PID ${p.pid} · <b>${fmtT(p)}</b></span>`;
+        }
+        const ll = $("#livelog");
+        ll.classList.toggle("show", !!p);
+        if (p)
+          ll.innerHTML = p.log
+            .slice(-5)
+            .map((l) => `<div>${esc(l[1])}</div>`)
+            .join("");
+      }
+      $("#d-mem").oninput = (e) => {
+        cur().mem = +e.target.value;
+        renderDock();
+      };
+
+      /* ---------- launch simulation ---------- */
+      const STEPS = [
+        ["Checking instance files", 0.9],
+        ["Resolving Java 21 runtime", 0.7],
+        ["Refreshing account session", 0.6],
+        ["Preparing libraries & natives", 1],
+        ["Starting JVM", 0.8],
+        ["Loading mods", 3.2],
+        ["Entering world", 1],
+      ];
+      const MODIDS = [
+        "gregtech",
+        "bartworks",
+        "gtnhlib",
+        "gtplusplus",
+        "tectech",
+        "kubatech",
+        "ggfab",
+        "appliedenergistics2",
+        "thaumcraft",
+        "IC2",
+        "EnderIO",
+        "GalacticraftCore",
+        "TConstruct",
+        "NotEnoughItems",
+        "angelica",
+        "hodgepodge",
+        "Forestry",
+        "dreamcraft",
+        "structurelib",
+        "modularui",
+        "gtnhintergalactic",
+        "Botania",
+        "Avaritia",
+        "opencomputers",
+      ];
+      const GAMELOG = [
+        ["i", "[Server thread/INFO]: Saving chunks for level 'DIM0'"],
+        ["", "[Client thread/INFO]: Angelica: frame time 8.4 ms"],
+        ["", "[Server thread/INFO]: GT_Pollution: chunk tick complete"],
+        ["w", "[Server thread/WARN]: Can't keep up! Running 2041ms behind"],
+        ["", "[Client thread/INFO]: Loaded 4,812 NEI recipes for EBF"],
+        ["i", "[Server thread/INFO]: Autosave finished in 312 ms"],
+        ["", "[Client thread/INFO]: Sound engine: 32 channels active"],
+      ];
+      function fmtT(p) {
+        const s = Math.floor((Date.now() - p.start) / 1000);
+        return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      }
+      function plog(p, c, msg) {
+        const d = new Date();
+        p.log.push([c, `${d.toTimeString().slice(0, 8)} ${msg}`]);
+        if (p.log.length > 80) p.log.shift();
+      }
+
+      function launch(id) {
+        const i = instances.find((x) => x.id === id);
+        if (i.installing != null) return;
+        if (procs[id]) {
+          if (procs[id].phase === "running") stopGame(id);
+          return;
+        }
+        const p = (procs[id] = {
+          phase: "launching",
+          pct: 0,
+          step: STEPS[0][0],
+          start: Date.now(),
+          log: [],
+          mem: [],
+          pid: 10000 + Math.floor(Math.random() * 30000),
+        });
+        plog(p, "i", `Launching ${i.name} as ${acct().name}`);
+        const total = STEPS.reduce((a, s) => a + s[1], 0);
+        let done = 0,
+          si = 0;
+        const run = () => {
+          if (!procs[id]) return;
+          if (si >= STEPS.length) {
+            p.phase = "running";
+            p.start = Date.now();
+            plog(p, "i", "Minecraft window opened");
+            const f = $("#flash");
+            f.classList.remove("go");
+            void f.offsetWidth;
+            if (id === sel) f.classList.add("go");
+            toast(`${i.name} is running`);
+            refreshAll();
+            return;
+          }
+          const [name, dur] = STEPS[si];
+          p.step = name;
+          plog(p, "", `[Launcher] ${name}…`);
+          if (name === "Loading mods") {
+            const n = i.mods - i.off;
+            let k = 0;
+            const tick = setInterval(
+              () => {
+                if (!procs[id]) {
+                  clearInterval(tick);
+                  return;
+                }
+                k += Math.ceil(n / 26);
+                const m = MODIDS[((k / 7) | 0) % MODIDS.length];
+                plog(p, "", `[FML] Constructing mod ${m} (${Math.min(k, n)}/${n})`);
+                p.step = `Loading mods ${Math.min(k, n)}/${n}`;
+                p.pct = (done + dur * Math.min(1, k / n)) / total;
+                refreshLaunch(id);
+                if (k >= n) {
+                  clearInterval(tick);
+                  done += dur;
+                  si++;
+                  run();
+                }
+              },
+              (dur * 1000) / 26,
+            );
+          } else {
+            const t0 = performance.now();
+            const tick = setInterval(() => {
+              if (!procs[id]) {
+                clearInterval(tick);
+                return;
+              }
+              const f = Math.min(1, (performance.now() - t0) / (dur * 1000));
+              p.pct = (done + dur * f) / total;
+              refreshLaunch(id);
+              if (f >= 1) {
+                clearInterval(tick);
+                done += dur;
+                si++;
+                run();
+              }
+            }, 60);
+          }
+          refreshLaunch(id);
+        };
+        refreshAll();
+        run();
+      }
+      function stopGame(id) {
+        const p = procs[id];
+        if (!p) return;
+        plog(p, "w", "Stopping game…");
+        delete procs[id];
+        toast(`${instances.find((x) => x.id === id).name} stopped`);
+        refreshAll();
+      }
+      function refreshLaunch(id) {
+        if (id === sel) renderDock();
+        if (viewNow === "running") renderRunning();
+      }
+      $("#launch").onclick = () => launch(sel);
+
+      /* ---------- running view ---------- */
+      function renderRunning() {
+        const list = $("#run-list"),
+          ids = Object.keys(procs);
+        if (!ids.length) {
+          list.innerHTML = `<div class="empty"><div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><h3>Nothing running</h3><div>Launch a world and its console streams here.</div><br><button class="btn" id="run-go">${ICON.play.replace("<svg", "<svg width=14")} Launch ${esc(cur().name)}</button></div></div>`;
+          $("#run-go").onclick = () => {
+            launch(sel);
+          };
+        } else {
+          // keep existing cards to avoid canvas churn
+          list.querySelectorAll(".proc").forEach((n) => {
+            if (!procs[n.dataset.id]) n.remove();
+          });
+          list.querySelector(".empty")?.remove();
+          for (const id of ids) {
+            const i = instances.find((x) => x.id === id),
+              p = procs[id];
+            let n = list.querySelector(`.proc[data-id="${id}"]`);
+            if (!n) {
+              n = document.createElement("div");
+              n.className = "proc";
+              n.dataset.id = id;
+              n.innerHTML = `<div class="art"></div><div class="pbody"><div class="ptop"><h3>${esc(i.name)}</h3><span class="pst"></span><div style="flex:1"></div><svg class="spark" viewBox="0 0 120 30" preserveAspectRatio="none"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5"/></svg><button class="btn sec cp">Copy log</button><button class="btn danger st">${ICON.stop.replace("<svg", "<svg width=13")} Stop</button></div><div class="pmeta"></div><div class="console"></div></div>`;
+              n.querySelector(".art").append(thumb(i, 200, 200));
+              n.querySelector(".st").onclick = () => stopGame(id);
+              n.querySelector(".cp").onclick = () => {
+                navigator.clipboard?.writeText(procs[id].log.map((l) => l[1]).join("\n"));
+                toast("Log copied");
+              };
+              list.append(n);
+            }
+            n.querySelector(".pst").innerHTML = p.phase === "running" ? '<span class="pill">Running</span>' : `<span class="pill amber">${esc(p.step)}</span>`;
+            const mem = p.mem.length ? p.mem[p.mem.length - 1] : 0;
+            n.querySelector(".pmeta").innerHTML =
+              `<span>PID <b>${p.pid}</b></span><span>Uptime <b>${p.phase === "running" ? fmtT(p) : "—"}</b></span><span>Memory <b>${mem.toFixed(1)} / ${i.mem} GB</b></span><span>Account <b>${esc(acct().name)}</b></span><span>Java <b>${esc(i.java)}</b></span>`;
+            n.querySelector("polyline").setAttribute(
+              "points",
+              p.mem
+                .slice(-30)
+                .map((v, k) => `${k * 4},${30 - (v / i.mem) * 28}`)
+                .join(" "),
+            );
+            n.querySelector(".console").innerHTML = p.log
+              .slice(-7)
+              .map((l) => `<div class="${l[0]}">${esc(l[1])}</div>`)
+              .join("");
+          }
+        }
+        $("#bg-list").innerHTML = bg
+          .map(
+            (b) =>
+              `<div class="bg-task"><div class="t">${esc(b.name)}<br><small>${esc(b.sub)}</small></div><span style="color:var(--mute);font-variant-numeric:tabular-nums">${b.p >= 1 ? "Complete" : Math.round(b.p * 100) + "%"}</span><div class="prog"><i style="width:${b.p * 100}%"></i></div></div>`,
+          )
+          .join("");
+      }
+
+      /* ---------- library ---------- */
+      function renderLibrary() {
+        const q = $("#lib-q").value.trim().toLowerCase();
+        const items = instances.filter((i) => !q || (i.name + " " + i.ver + " " + i.group).toLowerCase().includes(q));
+        $("#lib-sub").textContent =
+          `${instances.length} instances · ${Object.keys(procs).length} running · ${instances.reduce((a, i) => a + parseFloat(i.disk || 0), 0).toFixed(1)} GB on disk`;
+        const groups = [...new Set(items.map((i) => i.group))];
+        const box = $("#lib-groups");
+        box.innerHTML = "";
+        if (!items.length) {
+          box.innerHTML = `<div class="empty"><div><h3>No instances match “${esc(q)}”</h3><div>Try a pack version or group name.</div></div></div>`;
+          return;
+        }
+        for (const g of groups) {
+          box.insertAdjacentHTML("beforeend", `<div class="group-h">${esc(g)}</div>`);
+          const grid = document.createElement("div");
+          grid.className = "grid";
+          for (const i of items.filter((x) => x.group === g)) {
+            const c = document.createElement("div");
+            c.className = "icard";
+            c.tabIndex = 0;
+            const p = procs[i.id];
+            c.innerHTML = `<div class="art"></div><div class="acts"><button class="iconbtn" data-a="play" title="Launch">${p ? ICON.stop : ICON.play}</button><button class="iconbtn" data-a="more" title="Details">${ICON.dots}</button></div>
+        <div class="body"><h3>${esc(i.name)}</h3><div class="meta">GTNH ${esc(i.ver)} · ${i.mods} mods · ${esc(i.play)} played</div>
+        <div class="row">${i.installing != null ? `<span class="tag info">Installing ${Math.round(i.installing * 100)}%</span>` : p ? `<span class="pill">${p.phase === "running" ? "Running" : "Launching"}</span>` : ""}${i.update ? `<span class="tag warn">Update ${i.update}</span>` : ""}<span class="tag ${i.backup === "Healthy" ? "ok" : "warn"}">${i.backup === "Healthy" ? "Backups healthy" : esc(i.backup)}</span></div>
+        ${i.installing != null ? `<div class="prog"><i style="width:${i.installing * 100}%"></i></div>` : ""}</div>`;
+            c.querySelector(".art").append(thumb(i, 300, 118));
+            c.onclick = (e) => {
+              const a = e.target.closest("[data-a]")?.dataset.a;
+              if (a === "play") {
+                launch(i.id);
+                renderLibrary();
+                return;
+              }
+              if (a === "more") {
+                openDrawer(i.id);
+                return;
+              }
+              select(i.id, true);
+              go("worlds");
+            };
+            grid.append(c);
+          }
+          box.append(grid);
+        }
+      }
+      $("#lib-q").oninput = renderLibrary;
+      $("#lib-new").onclick = openNew;
+      $("#lib-import").onclick = () => toast("Prism import: choose a Prism instances folder");
+
+      /* ---------- accounts ---------- */
+      function renderAccounts() {
+        $("#acct-list").innerHTML = accounts
+          .map(
+            (a) =>
+              `<div class="acct ${a.id === activeAcct ? "on" : ""}" data-id="${a.id}"><div class="avatar" style="background:linear-gradient(135deg,${a.grad})">${a.init}</div><div class="t"><b>${esc(a.name)}</b><div>${esc(a.kind)} · ${esc(a.note)}</div></div>${accounts.length > 1 ? `<button class="btn sec" data-rm="${a.id}" style="height:28px">Remove</button>` : ""}<span class="radio"></span></div>`,
+          )
+          .join("");
+        $$("#acct-list .acct").forEach(
+          (n) =>
+            (n.onclick = (e) => {
+              if (e.target.dataset.rm) {
+                accounts = accounts.filter((a) => a.id !== e.target.dataset.rm);
+                if (!acct()) activeAcct = accounts[0].id;
+                refreshAll();
+                toast("Accounts updated");
+                return;
+              }
+              activeAcct = n.dataset.id;
+              refreshAll();
+              toast(`Playing as ${acct().name}`);
+            }),
+        );
+        const a = $("#acct-add");
+        if (!a.dataset.state) {
+          a.innerHTML = `<h4>Add an account</h4><p>Sign in with Microsoft to play online, or add an offline account for singleplayer.</p><button class="btn" id="ms-in" style="width:100%;justify-content:center">Sign in with Microsoft</button><div style="height:10px"></div><div style="display:flex;gap:8px"><input class="field" id="off-name" placeholder="Offline name" style="flex:1"><button class="btn sec" id="off-add">Add offline</button></div>`;
+          $("#ms-in").onclick = () => {
+            a.dataset.state = "code";
+            renderAccounts();
+            setTimeout(() => {
+              if (a.dataset.state !== "code") return;
+              accounts.push({ id: "ms2", name: "Alex", kind: "Microsoft account", note: "Owns Minecraft Java Edition", init: "A", grad: "#b86a3a,#6a3a22" });
+              a.dataset.state = "";
+              renderAccounts();
+              toast("Signed in as Alex");
+            }, 4200);
+          };
+          $("#off-add").onclick = () => {
+            const v = $("#off-name").value.trim();
+            if (!/^\w{3,16}$/.test(v)) {
+              toast("Names need 3–16 letters, digits or _");
+              return;
+            }
+            accounts.push({
+              id: "o" + Date.now(),
+              name: v,
+              kind: "Offline account",
+              note: "Singleplayer only",
+              init: v[0].toUpperCase(),
+              grad: "#5a5a7a,#33334a",
+            });
+            renderAccounts();
+            toast("Accounts updated");
+          };
+        } else {
+          a.innerHTML = `<h4>Microsoft sign-in</h4><p>Paste the code below at microsoft.com/link, then come back here.</p><div class="code">F7QK-2X9M</div><div style="display:flex;gap:8px"><button class="btn sec" id="cc" style="flex:1;justify-content:center">Copy code</button><button class="btn sec" id="cx">Cancel</button></div><p style="margin:12px 0 0;font-size:12px">Waiting for Microsoft…</p>`;
+          $("#cc").onclick = () => {
+            navigator.clipboard?.writeText("F7QK-2X9M");
+            toast("Copied");
+          };
+          $("#cx").onclick = () => {
+            a.dataset.state = "";
+            renderAccounts();
+          };
+        }
+      }
+
+      /* ---------- drawer ---------- */
+      let dTab = "overview",
+        dId = null;
+      function openDrawer(id) {
+        dId = id;
+        const i = instances.find((x) => x.id === id);
+        const c = $("#dh-art");
+        paintStatic(c, i, 440, 150);
+        $("#dh-name").textContent = i.name;
+        $("#dh-sub").textContent = `GTNH ${i.ver} · ${i.chan}`;
+        $("#drawer").classList.add("on");
+        renderDrawer();
+      }
+      function renderDrawer() {
+        const i = instances.find((x) => x.id === dId);
+        if (!i) return;
+        $$("#dtabs button").forEach((b) => b.classList.toggle("on", b.dataset.t === dTab));
+        const B = $("#dbody");
+        if (dTab === "overview") {
+          B.innerHTML = `<div class="kv"><div><small>Pack version</small><b>${esc(i.ver)}</b></div><div><small>Java runtime</small><b>${esc(i.java)}</b></div><div><small>Memory</small><b>${i.mem} GB</b></div><div><small>Disk size</small><b>${esc(i.disk)}</b></div><div><small>Play time</small><b>${esc(i.play)}</b></div><div><small>Instance ID</small><b style="font:12px var(--mono)">${i.id}-${i.seed}a7</b></div></div>
+    ${i.update ? `<div class="panel" style="margin-top:12px"><h4>Pack update available</h4><p>${esc(i.ver)} → ${i.update}. Your world and configs are backed up first.</p><button class="btn" id="dr-up">Update pack</button></div>` : ""}
+    <div class="dacts"><button class="btn sec" id="dr-f">${ICON.folder.replace("<svg", "<svg width=14")} Open folder</button><button class="btn sec" id="dr-cp">Copy instance</button><button class="btn danger" id="dr-del">Delete instance</button></div>`;
+          $("#dr-f").onclick = () => toast("Opened instance folder");
+          $("#dr-cp").onclick = () => {
+            const n = {
+              ...i,
+              id: i.id + "-copy" + (Date.now() % 1000),
+              name: i.name + " (copy)",
+              seed: i.seed + 11,
+              play: "0h",
+              last: "Never",
+              update: i.update,
+            };
+            instances.push(n);
+            disabledMods[n.id] = new Set(disabledMods[i.id]);
+            backups[n.id] = [];
+            refreshAll();
+            toast("Copied instance");
+          };
+          $("#dr-del").onclick = (e) => {
+            if (e.target.dataset.c) {
+              if (instances.length < 2) {
+                toast("Keep at least one instance");
+                return;
+              }
+              delete procs[i.id];
+              instances = instances.filter((x) => x.id !== i.id);
+              $("#drawer").classList.remove("on");
+              if (sel === i.id) select(instances[0].id);
+              refreshAll();
+              toast("Instance deleted");
+              return;
+            }
+            e.target.dataset.c = 1;
+            e.target.textContent = "Confirm delete";
+          };
+          $("#dr-up")?.addEventListener("click", () => runUpdate(i));
+        } else if (dTab === "mods") {
+          const ds = disabledMods[i.id] || (disabledMods[i.id] = new Set());
+          B.innerHTML = `<label class="search" style="margin-bottom:8px"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="mq" placeholder="Search ${i.mods} mods"></label><div style="color:var(--mute);font-size:12px;margin-bottom:4px" id="mcount"></div><div class="list" id="mlist"></div>`;
+          const draw = () => {
+            const q = $("#mq").value.toLowerCase();
+            $("#mcount").textContent = `${i.mods} mods · ${ds.size} disabled — showing core mods`;
+            $("#mlist").innerHTML =
+              MODS.filter((m) => m[0].toLowerCase().includes(q))
+                .map(
+                  (m) =>
+                    `<div class="li ${ds.has(m[0]) ? "off" : ""}"><span class="mi" style="background:${m[3]}">${m[2]}</span><div class="t">${esc(m[0])}<div>${m[1]}</div></div><button class="tog ${ds.has(m[0]) ? "" : "on"}" data-m="${esc(m[0])}" aria-label="Toggle ${esc(m[0])}"></button></div>`,
+                )
+                .join("") || '<div class="empty">No mods match</div>';
+            $$("#mlist .tog").forEach(
+              (t) =>
+                (t.onclick = () => {
+                  const m = t.dataset.m;
+                  ds.has(m) ? ds.delete(m) : ds.add(m);
+                  i.off = ds.size;
+                  draw();
+                  renderHero();
+                }),
+            );
+          };
+          $("#mq").oninput = draw;
+          draw();
+        } else if (dTab === "config") {
+          const st = tweakState[i.id] || (tweakState[i.id] = TWEAKS.map((t) => t[2]));
+          B.innerHTML = `<p style="color:var(--mute);margin:0 0 6px">Choose tweaks for this instance. Changes are reviewed before they touch your configs, and can be undone.</p><div class="list">${TWEAKS.map((t, k) => `<div class="li"><div class="t">${t[0]}<div>${t[1]}</div></div><button class="tog ${st[k] ? "on" : ""}" data-k="${k}"></button></div>`).join("")}</div><div class="dacts"><button class="btn" id="tw-apply">Review &amp; apply</button><button class="btn sec" id="tw-undo">Undo last</button></div>`;
+          $$("#dbody .tog").forEach(
+            (t) =>
+              (t.onclick = () => {
+                st[t.dataset.k] ^= 1;
+                t.classList.toggle("on");
+              }),
+          );
+          $("#tw-apply").onclick = () => toast("Applied config profile · 3 files changed");
+          $("#tw-undo").onclick = () => toast("Restored previous configs");
+        } else {
+          const bl = backups[i.id] || (backups[i.id] = []);
+          B.innerHTML = `<div class="kv"><div><small>Local backups</small><b>${bl.length}</b></div><div><small>Cloud snapshots</small><b>${i.backup === "Healthy" ? "Synced" : esc(i.backup)}</b></div></div><div class="dacts"><button class="btn" id="bk-now">Backup now</button>${i.backup === "Needs retry" ? '<button class="btn sec" id="bk-retry">Retry uploads</button>' : ""}<button class="btn sec" id="bk-f">Open backups folder</button></div>
+      <div class="list" style="margin-top:10px">${bl.map((b, k) => `<div class="li"><div class="t">${esc(b)}<div>World + configs</div></div><button class="btn sec" style="height:28px" data-r="${k}">Restore</button></div>`).join("") || '<div class="empty" style="padding:30px">No archive yet</div>'}</div>`;
+          $("#bk-now").onclick = () => {
+            bl.unshift("Just now · " + (i.disk === "—" ? "1.0 GB" : (parseFloat(i.disk) * 0.4).toFixed(1) + " GB"));
+            if (i.backup !== "Needs retry") i.backup = "Healthy";
+            bg.unshift({ name: "Local backup", sub: i.name, p: 1 });
+            renderDrawer();
+            renderHero();
+            toast("Backup action completed");
+          };
+          $("#bk-retry")?.addEventListener("click", () => {
+            i.backup = "Healthy";
+            renderDrawer();
+            renderHero();
+            toast("Uploads retried · snapshot healthy");
+          });
+          $("#bk-f").onclick = () => toast("Opened backups folder");
+          $$("#dbody [data-r]").forEach((b) => (b.onclick = () => toast("Restore staged for next launch")));
+        }
+      }
+      $("#dtabs").onclick = (e) => {
+        const t = e.target.dataset.t;
+        if (t) {
+          dTab = t;
+          renderDrawer();
+        }
+      };
+      $("#dh-close").onclick = () => $("#drawer").classList.remove("on");
+      $("#d-details").onclick = () => openDrawer(sel);
+      $("#d-folder").onclick = () => toast("Opened instance folder");
+      $("#d-backup").onclick = () => {
+        dTab = "backups";
+        openDrawer(sel);
+      };
+
+      function runUpdate(i) {
+        if (!i.update) return;
+        const to = i.update;
+        i.update = null;
+        i.installing = 0;
+        refreshAll();
+        const t = setInterval(() => {
+          i.installing = Math.min(1, i.installing + 0.06);
+          if (i.installing >= 1) {
+            clearInterval(t);
+            delete i.installing;
+            i.ver = to;
+            toast(`${i.name} updated to ${to}`);
+          }
+          refreshAll();
+        }, 140);
+      }
+
+      /* ---------- new instance ---------- */
+      const VERS = {
+        Stable: [
+          ["2.7.4", "Stable release · Nov 2026", "Recommended"],
+          ["2.7.2", "Stable release · Aug 2026", ""],
+          ["2.6.1", "Stable release · Apr 2026", ""],
+        ],
+        Beta: [
+          ["2.8.0-beta-2", "Beta · Dec 2026", "Modernity"],
+          ["2.8.0-beta-1", "Beta · Nov 2026", ""],
+        ],
+        Nightly: [
+          ["nightly-418", "Nightly · today", "Unstable"],
+          ["nightly-417", "Nightly · yesterday", ""],
+        ],
+      };
+      let nChan = "Stable",
+        nVer = "2.7.4";
+      function openNew() {
+        $("#ov-new").classList.add("on");
+        renderVers();
+        setTimeout(() => $("#new-name").select(), 50);
+      }
+      function renderVers() {
+        $$("#ch-seg button").forEach((b) => b.classList.toggle("on", b.dataset.c === nChan));
+        if (!VERS[nChan].some((v) => v[0] === nVer)) nVer = VERS[nChan][0][0];
+        $("#ver-list").innerHTML = VERS[nChan]
+          .map(
+            (v) =>
+              `<button class="ver ${v[0] === nVer ? "on" : ""}" data-v="${v[0]}"><span class="radio"></span><div class="t"><b>GTNH ${v[0]}</b><div>${v[1]}</div></div>${v[2] ? `<span class="tag ${nChan === "Stable" ? "ok" : "warn"}">${v[2]}</span>` : ""}</button>`,
+          )
+          .join("");
+        $$("#ver-list .ver").forEach((b) => {
+          b.classList.contains("on") && b.querySelector(".radio").style.setProperty("border-color", "var(--accent)");
+          b.onclick = () => {
+            nVer = b.dataset.v;
+            renderVers();
+          };
+        });
+        $$("#ver-list .ver.on .radio").forEach((r) => (r.innerHTML = '<i style="width:8px;height:8px;border-radius:50%;background:var(--accent)"></i>'));
+      }
+      $("#ch-seg").onclick = (e) => {
+        if (e.target.dataset.c) {
+          nChan = e.target.dataset.c;
+          renderVers();
+        }
+      };
+      $("#new-go").onclick = () => {
+        const name = $("#new-name").value.trim() || "New Horizons";
+        const pals = Object.keys(PAL);
+        const n = {
+          id: "i" + Date.now(),
+          name,
+          group: "Ungrouped",
+          ver: nVer,
+          chan: nChan,
+          mods: 360,
+          off: 0,
+          play: "0h",
+          last: "Never",
+          java: "Java 21 · Zulu",
+          mem: 8,
+          disk: "—",
+          backup: "Waiting for a completed backup",
+          update: null,
+          pal: pals[instances.length % pals.length],
+          seed: Math.floor(Math.random() * 999),
+          blurb: "A fresh start. The pack is downloading — your world will be ready in a moment.",
+          installing: 0,
+        };
+        instances.push(n);
+        disabledMods[n.id] = new Set();
+        backups[n.id] = [];
+        $("#ov-new").classList.remove("on");
+        select(n.id, true);
+        go("worlds");
+        toast(`Installing GTNH ${nVer}`);
+        const t = setInterval(() => {
+          n.installing = Math.min(1, n.installing + 0.035 + Math.random() * 0.03);
+          if (n.installing >= 1) {
+            clearInterval(t);
+            delete n.installing;
+            n.disk = "4.4 GB";
+            n.blurb = "Freshly installed and ready. Launch to generate your world.";
+            toast(`${name} is ready`);
+            renderHero();
+          }
+          refreshAll();
+        }, 160);
+      };
+
+      /* ---------- settings (searchable) ---------- */
+      const SETTINGS = [
+        {
+          s: "General",
+          ic: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+          rows: [
+            ["Launch slots", "How many instances can run at once", { sel: ["1", "2", "3", "Unlimited"], v: "2" }],
+            ["Close launcher on launch", "Hide the launcher while the game runs", { tog: false }],
+            ["Default memory", "Heap for new instances", { range: [4, 16, 8, " GB"] }],
+            ["Open launcher data folder", "Where instances, Java and logs live", { btn: "Open folder" }],
+          ],
+        },
+        {
+          s: "Appearance",
+          ic: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18" />',
+          rows: [
+            ["Theme", "World art drives the accent colour", { sel: ["Cinematic", "Dark", "Light"], v: "Cinematic" }],
+            ["Living landscapes", "Animate smoke, beacons and parallax", { tog: true, id: "anim" }],
+            ["Glass opacity", "Panels over the world art", { range: [20, 90, 52, "%"], id: "glass" }],
+            ["Hex field", "Animated backdrop for the Evangelion theme", { tog: false }],
+            ["Caution bands", "Hazard striping on destructive actions", { tog: true }],
+            ["Field labels", "Show labels above inputs", { tog: true }],
+          ],
+        },
+        {
+          s: "Java",
+          ic: '<path d="M8 3c4 3-4 5 0 8M12 3c4 3-4 5 0 8M5 15h12a3 3 0 0 1 0 6H5z"/>',
+          rows: [
+            ["Default Java executable", "Used when an instance has no override", { sel: ["Auto (Zulu 21)", "Temurin 21", "Zulu 17"], v: "Auto (Zulu 21)" }],
+            ["Java detection", "Scan common install locations", { btn: "Detect" }],
+            ["Java arguments", "Extra JVM flags for every launch", { text: "-XX:+UseZGC -XX:+ZGenerational" }],
+          ],
+        },
+        {
+          s: "Backups",
+          ic: '<path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>',
+          rows: [
+            ["Backup retention", "Local backups kept per instance", { range: [1, 20, 5, ""] }],
+            ["Backup before launch", "Snapshot the world before each launch", { tog: true }],
+            ["Cloud snapshots", "Google Drive · connected", { btn: "Disconnect" }],
+            ["Scan backups now", "Check archive health", { btn: "Scan" }],
+          ],
+        },
+        {
+          s: "Launcher updates",
+          ic: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/>',
+          rows: [
+            ["Channel", "Which launcher builds you receive", { sel: ["Stable", "Beta", "Nightly"], v: "Stable" }],
+            ["Launcher version", "0.8.0 · Up to date", { btn: "Check for updates" }],
+          ],
+        },
+        {
+          s: "About",
+          ic: '<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/>',
+          rows: [["Industrialis", "A launcher for GregTech: New Horizons", { btn: "Licenses" }]],
+        },
+      ];
+      let setSec = "General";
+      function hl(t, q) {
+        if (!q) return esc(t);
+        const k = t.toLowerCase().indexOf(q);
+        return k < 0 ? esc(t) : esc(t.slice(0, k)) + "<mark>" + esc(t.slice(k, k + q.length)) + "</mark>" + esc(t.slice(k + q.length));
+      }
+      function renderSettings() {
+        const q = $("#set-q").value.trim().toLowerCase();
+        const match = (r) => !q || (r[0] + " " + r[1]).toLowerCase().includes(q);
+        $("#set-nav").innerHTML = SETTINGS.map((s) => {
+          const n = s.rows.filter(match).length;
+          return `<button class="${!q && s.s === setSec ? "on" : ""}" data-s="${s.s}" ${q && !n ? 'style="opacity:.35"' : ""}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${s.ic}</svg>${s.s}${q ? `<span class="n">${n}</span>` : ""}</button>`;
+        }).join("");
+        const secs = q ? SETTINGS : SETTINGS.filter((s) => s.s === setSec);
+        let html = "";
+        for (const s of secs) {
+          const rows = s.rows.filter(match);
+          if (!rows.length) continue;
+          html += `<div class="sec-h">${s.s}</div>`;
+          for (const r of rows) {
+            const c = r[2];
+            let ctl = "";
+            if (c.sel) ctl = `<select>${c.sel.map((o) => `<option ${o === c.v ? "selected" : ""}>${o}</option>`).join("")}</select>`;
+            else if ("tog" in c) ctl = `<button class="tog ${c.tog ? "on" : ""}" data-tog="${esc(r[0])}"></button>`;
+            else if (c.range)
+              ctl = `<input type="range" min="${c.range[0]}" max="${c.range[1]}" value="${c.range[2]}" data-rg="${esc(r[0])}" style="--p:${((c.range[2] - c.range[0]) / (c.range[1] - c.range[0])) * 100}%"><span class="rv">${c.range[2]}${c.range[3]}</span>`;
+            else if (c.btn) ctl = `<button class="btn sec" data-btn="${esc(r[0])}">${c.btn}</button>`;
+            else if (c.text) ctl = `<input class="field" value="${esc(c.text)}" style="width:230px;font:11.5px var(--mono)">`;
+            html += `<div class="srow"><div class="t">${hl(r[0], q)}<div>${hl(r[1], q)}</div></div>${ctl}</div>`;
+          }
+        }
+        $("#set-body").innerHTML =
+          html || `<div class="empty" style="margin-top:20px"><div><h3>No matching settings</h3><div>Try “java”, “backup” or “memory”.</div></div></div>`;
+        $$("#set-nav button").forEach(
+          (b) =>
+            (b.onclick = () => {
+              setSec = b.dataset.s;
+              $("#set-q").value = "";
+              renderSettings();
+            }),
+        );
+        const find = (n) => SETTINGS.flatMap((s) => s.rows).find((r) => r[0] === n)[2];
+        $$("#set-body [data-tog]").forEach(
+          (b) =>
+            (b.onclick = () => {
+              const c = find(b.dataset.tog);
+              c.tog = !c.tog;
+              b.classList.toggle("on", c.tog);
+              if (c.id === "anim") animOn = c.tog;
+              toast("All changes saved");
+            }),
+        );
+        $$("#set-body [data-rg]").forEach(
+          (b) =>
+            (b.oninput = () => {
+              const c = find(b.dataset.rg);
+              c.range[2] = +b.value;
+              b.style.setProperty("--p", ((b.value - c.range[0]) / (c.range[1] - c.range[0])) * 100 + "%");
+              b.nextElementSibling.textContent = b.value + c.range[3];
+              if (c.id === "glass") {
+                document.documentElement.style.setProperty("--glass", `rgba(10,9,16,${b.value / 100})`);
+              }
+            }),
+        );
+        $$("#set-body [data-btn]").forEach(
+          (b) =>
+            (b.onclick = () =>
+              toast(
+                b.textContent === "Detect"
+                  ? "Found 3 Java installations"
+                  : b.textContent === "Check for updates"
+                    ? "Launcher is up to date"
+                    : b.textContent + " · done",
+              )),
+        );
+      }
+      $("#set-q").oninput = renderSettings;
+      function openSettings() {
+        $("#ov-settings").classList.add("on");
+        renderSettings();
+        setTimeout(() => $("#set-q").focus(), 60);
+      }
+      $("#open-settings").onclick = openSettings;
+      $$(".overlay").forEach((o) =>
+        o.addEventListener("click", (e) => {
+          if (e.target === o || e.target.closest("[data-close]")) o.classList.remove("on");
+        }),
+      );
+
+      /* ---------- navigation ---------- */
+      let viewNow = "worlds",
+        animOn = true;
+      const CRUMB = { worlds: "Worlds", library: "Library", running: "Running", accounts: "Accounts" };
+      function go(v) {
+        viewNow = v;
+        $$(".nav[data-view]").forEach((n) => n.classList.toggle("on", n.dataset.view === v));
+        $$(".view").forEach((n) => n.classList.toggle("on", n.id === "v-" + v));
+        $("#crumb-t").textContent = CRUMB[v];
+        refreshAll();
+      }
+      $$("[data-view]").forEach((n) => n.addEventListener("click", () => go(n.dataset.view)));
+      $("#acct-chip").onclick = () => go("accounts");
+      $("#update-chip").onclick = () => {
+        const u = instances.find((i) => i.update);
+        if (u) {
+          select(u.id, true);
+          go("worlds");
+          openDrawer(u.id);
+        }
+      };
+
+      function refreshAll() {
+        const run = Object.values(procs).filter((p) => p.phase === "running").length,
+          all = Object.keys(procs).length;
+        const b = $("#b-proc");
+        b.textContent = all;
+        b.classList.toggle("show", all > 0);
+        $("#crumb-s").textContent = `${instances.length} instances · ${run ? run + " running" : "nothing running"}`;
+        const a = acct();
+        $("#chip-name").textContent = a.name;
+        ["#chip-avatar", "#rail-avatar"].forEach((s) => {
+          $(s).textContent = a.init;
+          $(s).style.background = `linear-gradient(135deg,${a.grad})`;
+        });
+        $("#update-chip").style.display = instances.some((i) => i.update) ? "" : "none";
+        renderDock();
+        renderStrip();
+        if (viewNow === "library") renderLibrary();
+        if (viewNow === "running") renderRunning();
+        if (viewNow === "accounts") renderAccounts();
+        if ($("#drawer").classList.contains("on") && dTab === "overview") renderDrawer();
+      }
+
+      /* live ticker: uptime, memory, game log, background progress */
+      setInterval(() => {
+        for (const [id, p] of Object.entries(procs)) {
+          if (p.phase !== "running") continue;
+          const i = instances.find((x) => x.id === id);
+          const prev = p.mem.length ? p.mem[p.mem.length - 1] : i.mem * 0.45;
+          p.mem.push(Math.max(i.mem * 0.3, Math.min(i.mem * 0.92, prev + (Math.random() - 0.42) * 0.5)));
+          if (Math.random() < 0.5) {
+            const l = GAMELOG[(Math.random() * GAMELOG.length) | 0];
+            plog(p, l[0], l[1]);
+          }
+        }
+        for (const t of bg) if (t.p < 1) t.p = Math.min(1, t.p + 0.012);
+        if (Object.keys(procs).length) renderDock();
+        if (viewNow === "running") renderRunning();
+      }, 1000);
+
+      addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          $$(".overlay.on").forEach((o) => o.classList.remove("on"));
+          $("#drawer").classList.remove("on");
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key === ",") {
+          e.preventDefault();
+          openSettings();
+        }
+        const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
+        if (e.key === "/" && !typing) {
+          e.preventDefault();
+          go("library");
+          $("#lib-q").focus();
+        }
+        if (!typing && viewNow === "worlds" && !$(".overlay.on") && (e.key === "ArrowRight" || e.key === "ArrowLeft")) {
+          const k = instances.findIndex((i) => i.id === sel);
+          select(instances[(k + (e.key === "ArrowRight" ? 1 : instances.length - 1)) % instances.length].id, true);
+        }
+        if (!typing && viewNow === "worlds" && e.key === "Enter" && !$(".overlay.on")) launch(sel);
+      });
+
+      /* boot */
+      setAccent(cur());
+      renderHero();
+      rebuild();
+      refreshAll();
+      requestAnimationFrame(frame);
+    </script>
+  </body>
+</html>

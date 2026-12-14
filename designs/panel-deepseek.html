@@ -1,0 +1,2805 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Industrialis · Instance inspector</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      :root {
+        --ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+        --display: "Bahnschrift", "DIN Condensed", "Segoe UI", sans-serif;
+        --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+        --bg: #0b0c0e;
+        --surface: #111316;
+        --surface-2: #16191d;
+        --line: #23272c;
+        --line-2: #30353b;
+        --line-soft: #1a1d21;
+        --ink: #ecebe5;
+        --ink-2: #c4c5c0;
+        --muted: #8d9098;
+        --faint: #5a5f67;
+        --amber: #f2a83c;
+        --amber-hi: #ffc46a;
+        --amber-line: rgba(242, 168, 60, 0.34);
+        --amber-soft: rgba(242, 168, 60, 0.1);
+        --green: #93b56e;
+        --red: #e0795f;
+        --red-soft: rgba(224, 121, 95, 0.1);
+        --steel: #8aa6bd;
+      }
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font: 11.5px/1.4 var(--ui);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        border: 0;
+        background: none;
+        padding: 0;
+        cursor: pointer;
+      }
+      ::selection {
+        background: var(--amber);
+        color: #1a1204;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      .ic {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      ::-webkit-scrollbar {
+        width: 7px;
+        height: 7px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #31363c;
+        border: 2px solid transparent;
+        background-clip: content-box;
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #444a51;
+        border: 2px solid transparent;
+        background-clip: content-box;
+      }
+      :focus-visible {
+        outline: 1px solid var(--amber);
+        outline-offset: 1px;
+      }
+
+      .panel {
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        background:
+          radial-gradient(120% 70% at 100% 0, rgba(242, 168, 60, 0.075), transparent 58%),
+          radial-gradient(90% 60% at 0 100%, rgba(138, 166, 189, 0.035), transparent 60%), linear-gradient(180deg, #0d0f11, #0a0b0d);
+      }
+      .panel::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 auto;
+        height: 190px;
+        pointer-events: none;
+        z-index: 0;
+        background-image: linear-gradient(rgba(242, 168, 60, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(242, 168, 60, 0.05) 1px, transparent 1px);
+        background-size: 26px 26px;
+        mask-image: radial-gradient(ellipse at 82% -20%, #000, transparent 72%);
+      }
+
+      /* ── header ───────────────────────────────────────────── */
+      .head {
+        position: relative;
+        z-index: 2;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 11px;
+        padding: 12px 12px 10px 14px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .art {
+        width: 46px;
+        height: 46px;
+        flex: none;
+        border: 1px solid #333a41;
+        border-radius: 4px;
+        display: grid;
+        place-items: center;
+        background: linear-gradient(155deg, #1b1f24, #0f1114);
+        box-shadow:
+          inset 0 1px 0 rgba(255, 255, 255, 0.05),
+          0 2px 10px rgba(0, 0, 0, 0.35);
+        position: relative;
+        overflow: hidden;
+      }
+      .art::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 5px);
+        pointer-events: none;
+      }
+      .art svg {
+        width: 38px;
+        height: 38px;
+        position: relative;
+        z-index: 1;
+      }
+      .ident {
+        flex: 1;
+        min-width: 0;
+      }
+      .kicker {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: 600 7px/1 var(--mono);
+        letter-spacing: 0.16em;
+        color: var(--faint);
+        margin-bottom: 4px;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .kicker b {
+        color: var(--muted);
+        font-weight: 600;
+      }
+      h1 {
+        margin: 0;
+        font: 600 17px/1.08 var(--display);
+        letter-spacing: 0.015em;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .chips {
+        display: flex;
+        gap: 4px;
+        margin-top: 5px;
+        flex-wrap: wrap;
+      }
+      .chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        font: 500 7.5px/1 var(--mono);
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        border: 1px solid var(--line);
+        background: #121417;
+        border-radius: 2px;
+        padding: 3px 5px;
+        white-space: nowrap;
+      }
+      .chip.update {
+        color: var(--amber-hi);
+        border-color: var(--amber-line);
+        background: var(--amber-soft);
+        cursor: pointer;
+        transition: 0.15s;
+      }
+      .chip.update:hover {
+        background: rgba(242, 168, 60, 0.18);
+      }
+      .chip.done {
+        color: var(--green);
+        border-color: rgba(147, 181, 110, 0.3);
+        background: rgba(147, 181, 110, 0.08);
+      }
+      .head-btns {
+        display: flex;
+        gap: 4px;
+        align-self: flex-start;
+      }
+      .iconbtn {
+        width: 26px;
+        height: 26px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        color: var(--muted);
+        border: 1px solid transparent;
+        border-radius: 3px;
+        transition: 0.12s;
+      }
+      .iconbtn:hover {
+        color: var(--ink);
+        background: #1b1e23;
+        border-color: var(--line);
+      }
+      .iconbtn.close:hover {
+        color: #f2aa96;
+        background: #2a1a19;
+        border-color: #4a2b28;
+      }
+      .iconbtn .ic {
+        width: 13px;
+        height: 13px;
+      }
+
+      /* ── live pulse ───────────────────────────────────────── */
+      .pulse {
+        position: relative;
+        z-index: 1;
+        flex: none;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 9px 14px 10px;
+        border-bottom: 1px solid var(--line-soft);
+        background: linear-gradient(180deg, rgba(255, 255, 255, 0.014), transparent);
+      }
+      .pulse-row {
+        display: flex;
+        gap: 10px;
+        align-items: stretch;
+        min-width: 0;
+      }
+      .live {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        min-width: 95px;
+        padding-right: 12px;
+        border-right: 1px solid var(--line-soft);
+      }
+      .live-state {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: 600 7.5px var(--mono);
+        letter-spacing: 0.14em;
+        color: var(--amber-hi);
+        white-space: nowrap;
+      }
+      .led {
+        width: 5px;
+        height: 5px;
+        border-radius: 50%;
+        background: var(--amber);
+        box-shadow: 0 0 7px var(--amber);
+        flex: none;
+        animation: beat 2.2s ease-in-out infinite;
+      }
+      @keyframes beat {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.35;
+        }
+      }
+      .live-clock {
+        font: 600 20px/1 var(--display);
+        letter-spacing: 0.04em;
+        margin: 5px 0 3px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .live-sub {
+        font: 6.5px var(--mono);
+        letter-spacing: 0.13em;
+        color: var(--faint);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .vitals {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 7px;
+        flex: 1;
+        min-width: 0;
+      }
+      .vital {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        overflow: hidden;
+        border: 1px solid var(--line-soft);
+        border-radius: 3px;
+        background: #101215;
+        padding: 5px 7px 0;
+      }
+      .vital-top {
+        display: flex;
+        justify-content: space-between;
+        gap: 4px;
+        font: 7px var(--mono);
+        letter-spacing: 0.1em;
+        color: var(--faint);
+      }
+      .vital-val {
+        font: 600 14px/1 var(--display);
+        margin-top: 3px;
+        display: flex;
+        align-items: baseline;
+        gap: 3px;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .vital-val small {
+        font: 7px var(--mono);
+        letter-spacing: 0.02em;
+        color: var(--muted);
+      }
+      .vital svg {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        width: 100%;
+        height: 20px;
+        pointer-events: none;
+      }
+      .heap {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.08em;
+        color: var(--faint);
+        white-space: nowrap;
+      }
+      .heap b {
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .heap-bar {
+        flex: 1;
+        height: 3px;
+        min-width: 0;
+        border-radius: 2px;
+        background: #22272c;
+        overflow: hidden;
+      }
+      .heap-fill {
+        height: 100%;
+        width: 69%;
+        background: linear-gradient(90deg, #a97222, var(--amber));
+        box-shadow: 0 0 8px rgba(242, 168, 60, 0.45);
+        transition: width 0.5s ease;
+      }
+      .panel[data-running="false"] .led {
+        background: var(--faint);
+        box-shadow: none;
+        animation: none;
+      }
+      .panel[data-running="false"] .live-state {
+        color: var(--muted);
+      }
+      .panel[data-running="false"] .live-clock {
+        color: var(--ink-2);
+      }
+      .panel[data-running="false"] .vital-val {
+        color: var(--muted);
+      }
+      .panel[data-running="false"] .vital svg {
+        opacity: 0.35;
+      }
+
+      /* ── tabs ─────────────────────────────────────────────── */
+      .tabs {
+        flex: none;
+        display: flex;
+        align-items: stretch;
+        gap: 1px;
+        padding: 0 7px;
+        border-bottom: 1px solid var(--line);
+        background: #0c0e10;
+        overflow-x: auto;
+        scrollbar-width: none;
+        position: relative;
+        z-index: 2;
+      }
+      .tabs::-webkit-scrollbar {
+        display: none;
+      }
+      .tab {
+        position: relative;
+        height: 36px;
+        padding: 0 8px;
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font: 600 8px/1 var(--mono);
+        letter-spacing: 0.09em;
+        color: var(--faint);
+        white-space: nowrap;
+        transition: color 0.12s;
+      }
+      .tab:hover {
+        color: var(--ink-2);
+      }
+      .tab[aria-selected="true"] {
+        color: var(--amber-hi);
+      }
+      .tab[aria-selected="true"]::after {
+        content: "";
+        position: absolute;
+        left: 5px;
+        right: 5px;
+        bottom: -1px;
+        height: 2px;
+        background: var(--amber);
+        box-shadow: 0 0 8px rgba(242, 168, 60, 0.55);
+      }
+      .tab .count {
+        font: 600 6px var(--mono);
+        color: var(--muted);
+        background: #1c2025;
+        border-radius: 2px;
+        padding: 1px 3px;
+      }
+      .tab[aria-selected="true"] .count {
+        color: var(--amber);
+        background: rgba(242, 168, 60, 0.12);
+      }
+
+      /* ── body ─────────────────────────────────────────────── */
+      .body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 12px 14px 12px;
+        position: relative;
+        z-index: 1;
+      }
+      .eyebrow {
+        font: 600 7px var(--mono);
+        letter-spacing: 0.15em;
+        color: var(--faint);
+        white-space: nowrap;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        height: 25px;
+        padding: 0 9px;
+        border: 1px solid var(--line-2);
+        border-radius: 3px;
+        background: #16191d;
+        color: var(--ink-2);
+        font: 600 8px var(--mono);
+        letter-spacing: 0.06em;
+        white-space: nowrap;
+        transition: 0.12s;
+      }
+      .btn:hover {
+        background: #1d2126;
+        border-color: #3c424a;
+        color: var(--ink);
+      }
+      .btn .ic {
+        width: 11px;
+        height: 11px;
+      }
+      .btn-amber {
+        background: linear-gradient(180deg, #f7b857, #e39a2f);
+        border-color: #f3b660;
+        color: #1a1204;
+        box-shadow: 0 1px 8px rgba(242, 168, 60, 0.18);
+      }
+      .btn-amber:hover {
+        background: linear-gradient(180deg, #ffc46a, #eda233);
+        border-color: #ffca74;
+        color: #161003;
+      }
+      .link {
+        font: 600 7.5px var(--mono);
+        letter-spacing: 0.07em;
+        color: var(--amber);
+        padding: 2px 0;
+        white-space: nowrap;
+      }
+      .link:hover {
+        color: var(--amber-hi);
+      }
+      .mini {
+        width: 22px;
+        height: 22px;
+        display: grid;
+        place-items: center;
+        flex: none;
+        color: var(--faint);
+        border: 1px solid transparent;
+        border-radius: 2px;
+      }
+      .mini:hover {
+        color: var(--ink);
+        background: #1e2227;
+        border-color: var(--line);
+      }
+      .mini.danger:hover {
+        color: var(--red);
+        background: var(--red-soft);
+        border-color: rgba(224, 121, 95, 0.28);
+      }
+      .mini .ic {
+        width: 11px;
+        height: 11px;
+      }
+
+      /* update */
+      .update {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        margin-bottom: 9px;
+        padding: 8px 9px;
+        border: 1px solid var(--amber-line);
+        border-radius: 3px;
+        background: linear-gradient(90deg, rgba(242, 168, 60, 0.1), rgba(242, 168, 60, 0.015));
+        position: relative;
+        overflow: hidden;
+      }
+      .update::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 2px;
+        background: var(--amber);
+      }
+      .update.done {
+        border-color: rgba(147, 181, 110, 0.26);
+        background: rgba(147, 181, 110, 0.06);
+      }
+      .update.done::before {
+        background: var(--green);
+      }
+      .uicon {
+        width: 23px;
+        height: 23px;
+        flex: none;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--amber-line);
+        border-radius: 2px;
+        background: var(--amber-soft);
+        color: var(--amber);
+      }
+      .update.done .uicon {
+        color: var(--green);
+        border-color: rgba(147, 181, 110, 0.3);
+        background: rgba(147, 181, 110, 0.1);
+      }
+      .ubody {
+        flex: 1;
+        min-width: 0;
+      }
+      .ubody b {
+        display: block;
+        font: 600 10px/1.2 var(--ui);
+        color: var(--ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ubody span {
+        display: block;
+        margin-top: 2px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.03em;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #updateBtn {
+        min-width: 66px;
+      }
+
+      /* stat grid */
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+      }
+      .stat {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--line-soft);
+        border-radius: 3px;
+        background: #101215;
+        padding: 7px 8px 9px;
+        min-width: 0;
+      }
+      .stat.viz {
+        padding-bottom: 18px;
+      }
+      .stat .k {
+        display: block;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.1em;
+        color: var(--faint);
+        white-space: nowrap;
+      }
+      .stat .v {
+        display: flex;
+        align-items: baseline;
+        gap: 3px;
+        margin-top: 5px;
+        font: 600 17px/1 var(--display);
+        letter-spacing: 0.01em;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .stat .v small {
+        font: 7.5px var(--mono);
+        color: var(--muted);
+        letter-spacing: 0.03em;
+      }
+      .stat .s {
+        margin-top: 4px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.02em;
+        color: var(--faint);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .bars {
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: 5px;
+        height: 10px;
+        display: flex;
+        align-items: flex-end;
+        gap: 2px;
+      }
+      .bars i {
+        flex: 1;
+        min-height: 2px;
+        background: #37342c;
+        border-radius: 1px;
+      }
+      .bars i:last-child {
+        background: var(--amber);
+      }
+      .seg {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        height: 2px;
+        display: flex;
+        background: #20242a;
+      }
+      .seg i {
+        height: 100%;
+      }
+      .minibar {
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: 7px;
+        height: 3px;
+        border-radius: 2px;
+        background: #24282e;
+        overflow: hidden;
+      }
+      .minibar i {
+        display: block;
+        height: 100%;
+        width: 69%;
+        background: linear-gradient(90deg, #a97222, var(--amber));
+      }
+
+      /* heatmap */
+      .block {
+        margin-top: 9px;
+      }
+      .block-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+      }
+      .heat-wrap {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 6px 9px;
+        border: 1px solid var(--line-soft);
+        border-radius: 3px;
+        background: #0e1013;
+      }
+      .heat {
+        display: grid;
+        grid-template-columns: repeat(12, 9px);
+        grid-auto-rows: 9px;
+        gap: 2px;
+        flex: none;
+      }
+      .heat i {
+        border-radius: 1px;
+        background: #1d2126;
+      }
+      .heat i.l1 {
+        background: #4a3b20;
+      }
+      .heat i.l2 {
+        background: #7d5a1f;
+      }
+      .heat i.l3 {
+        background: #c08a2e;
+      }
+      .heat i.l4 {
+        background: var(--amber);
+        box-shadow: 0 0 4px rgba(242, 168, 60, 0.3);
+      }
+      .heat-stats {
+        display: flex;
+        gap: 16px;
+        min-width: 0;
+        padding-left: 14px;
+        border-left: 1px solid var(--line-soft);
+      }
+      .heat-stats div {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+      .heat-stats b {
+        font: 600 12px/1 var(--display);
+        color: var(--ink-2);
+        font-variant-numeric: tabular-nums;
+      }
+      .heat-stats span {
+        font: 6px var(--mono);
+        letter-spacing: 0.08em;
+        color: var(--faint);
+      }
+      .path {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 8px;
+        padding: 6px 7px;
+        border: 1px solid var(--line-soft);
+        border-radius: 3px;
+        background: #0e1013;
+      }
+      .path > .ic {
+        color: var(--amber);
+        opacity: 0.8;
+        width: 12px;
+        height: 12px;
+      }
+      .path code {
+        flex: 1;
+        min-width: 0;
+        font: 7px var(--mono);
+        letter-spacing: 0.01em;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* settings */
+      .group {
+        margin-bottom: 9px;
+        border: 1px solid var(--line-soft);
+        border-radius: 3px;
+        background: #101215;
+        overflow: hidden;
+      }
+      .group-h {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--line-soft);
+        background: rgba(255, 255, 255, 0.014);
+      }
+      .field {
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .field:last-child {
+        border-bottom: 0;
+      }
+      .field-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        font: 10px var(--ui);
+        color: var(--ink-2);
+      }
+      .field-top output {
+        font: 600 8.5px var(--mono);
+        color: var(--amber);
+        letter-spacing: 0.04em;
+        font-variant-numeric: tabular-nums;
+      }
+      input[type="range"] {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 3px;
+        margin: 10px 0 5px;
+        border-radius: 2px;
+        background: linear-gradient(90deg, var(--amber) 0 40%, #262b31 40% 100%);
+        outline: none;
+        cursor: pointer;
+      }
+      input[type="range"]::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        width: 11px;
+        height: 11px;
+        border-radius: 2px;
+        background: var(--amber);
+        border: 2px solid #0c0e10;
+        box-shadow:
+          0 0 0 1px var(--amber),
+          0 0 8px rgba(242, 168, 60, 0.45);
+        cursor: pointer;
+      }
+      input[type="range"]::-moz-range-thumb {
+        width: 9px;
+        height: 9px;
+        border-radius: 2px;
+        background: var(--amber);
+        border: 2px solid #0c0e10;
+        box-shadow: 0 0 0 1px var(--amber);
+        cursor: pointer;
+      }
+      .hint {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.03em;
+        color: var(--faint);
+        white-space: nowrap;
+      }
+      .hint b {
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .field.warn .hint span:last-child {
+        color: var(--amber);
+      }
+      .text-input {
+        width: 100%;
+        height: 25px;
+        margin-top: 6px;
+        padding: 0 7px;
+        border: 1px solid var(--line);
+        border-radius: 2px;
+        background: #0a0c0e;
+        color: var(--ink-2);
+        font: 8px var(--mono);
+        letter-spacing: 0.01em;
+        outline: none;
+      }
+      .text-input:focus {
+        border-color: var(--amber-line);
+      }
+      select.text-input {
+        appearance: none;
+        background-image: linear-gradient(45deg, transparent 50%, var(--faint) 50%), linear-gradient(135deg, var(--faint) 50%, transparent 50%);
+        background-position:
+          calc(100% - 12px) 10px,
+          calc(100% - 8px) 10px;
+        background-size: 4px 4px;
+        background-repeat: no-repeat;
+        cursor: pointer;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line-soft);
+        font: 10px var(--ui);
+        color: var(--ink-2);
+      }
+      .row:last-child {
+        border-bottom: 0;
+      }
+      .row > span {
+        min-width: 0;
+      }
+      .row small {
+        display: block;
+        margin-top: 2px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.02em;
+        color: var(--faint);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .switch {
+        position: relative;
+        width: 28px;
+        height: 15px;
+        flex: none;
+        border: 1px solid #343a41;
+        border-radius: 8px;
+        background: #242a30;
+        transition: 0.15s;
+      }
+      .switch::after {
+        content: "";
+        position: absolute;
+        top: 2px;
+        left: 2px;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        background: #7d838b;
+        transition: 0.15s;
+      }
+      .switch[aria-checked="true"] {
+        background: rgba(242, 168, 60, 0.24);
+        border-color: var(--amber-line);
+      }
+      .switch[aria-checked="true"]::after {
+        left: 15px;
+        background: var(--amber);
+        box-shadow: 0 0 6px rgba(242, 168, 60, 0.55);
+      }
+      .set-foot {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-top: 2px;
+      }
+
+      /* logs */
+      .logbar {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        flex-wrap: wrap;
+        margin-bottom: 7px;
+      }
+      .fchip {
+        height: 20px;
+        padding: 0 6px;
+        border: 1px solid transparent;
+        border-radius: 2px;
+        font: 600 6.5px var(--mono);
+        letter-spacing: 0.06em;
+        color: var(--faint);
+      }
+      .fchip:hover {
+        color: var(--ink-2);
+      }
+      .fchip[aria-pressed="true"] {
+        color: var(--amber-hi);
+        border-color: var(--amber-line);
+        background: var(--amber-soft);
+      }
+      .logbar .spacer {
+        flex: 1;
+        min-width: 4px;
+      }
+      .follow {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font: 600 6.5px var(--mono);
+        letter-spacing: 0.08em;
+        color: var(--faint);
+      }
+      .follow .switch {
+        width: 24px;
+        height: 13px;
+      }
+      .follow .switch::after {
+        width: 7px;
+        height: 7px;
+      }
+      .follow .switch[aria-checked="true"]::after {
+        left: 13px;
+      }
+      .logbox {
+        height: clamp(210px, 46vh, 320px);
+        overflow: auto;
+        border: 1px solid var(--line-soft);
+        border-radius: 3px;
+        background: #090b0d;
+        padding: 5px 0;
+        font: 8px/1.6 var(--mono);
+        letter-spacing: 0.01em;
+      }
+      .line {
+        display: flex;
+        gap: 6px;
+        padding: 0 8px;
+        white-space: nowrap;
+      }
+      .line:hover {
+        background: rgba(255, 255, 255, 0.02);
+      }
+      .line .t {
+        color: #4c525a;
+        flex: none;
+      }
+      .line .lv {
+        width: 26px;
+        flex: none;
+        font-weight: 600;
+        font-size: 7px;
+        letter-spacing: 0.04em;
+        padding-top: 0.7px;
+      }
+      .line .msg {
+        color: #b4b9c0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .line.warn .msg {
+        color: #d6c3a2;
+      }
+      .line.err .msg {
+        color: #e0a291;
+      }
+      .line.sys .msg {
+        color: #9cb487;
+      }
+      .lv.info {
+        color: var(--steel);
+      }
+      .lv.warn {
+        color: #d9a94f;
+      }
+      .lv.err {
+        color: var(--red);
+      }
+      .lv.sys {
+        color: var(--green);
+      }
+      .logmeta {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 6px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.04em;
+        color: var(--faint);
+        white-space: nowrap;
+      }
+      .logmeta b {
+        color: var(--muted);
+        font-weight: 400;
+      }
+
+      /* files */
+      .quick {
+        display: flex;
+        gap: 5px;
+        margin-bottom: 8px;
+      }
+      .fpath {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        font: 7px var(--mono);
+        color: var(--faint);
+        padding: 2px 0 7px;
+        overflow: hidden;
+        white-space: nowrap;
+      }
+      .fpath b {
+        color: var(--ink-2);
+        font-weight: 500;
+      }
+      .fpath .ic {
+        width: 10px;
+        height: 10px;
+        color: var(--amber);
+        opacity: 0.75;
+      }
+      .file-list {
+        border: 1px solid var(--line-soft);
+        border-radius: 3px;
+        background: #101215;
+        overflow: hidden;
+      }
+      .file-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 6px 7px;
+        border-bottom: 1px solid var(--line-soft);
+        text-align: left;
+        transition: 0.1s;
+      }
+      .file-row:last-child {
+        border-bottom: 0;
+      }
+      .file-row:hover {
+        background: #15181c;
+      }
+      .file-row.sel {
+        background: var(--amber-soft);
+        box-shadow: inset 2px 0 0 var(--amber);
+      }
+      .file-row .fic {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        color: var(--amber);
+        opacity: 0.8;
+      }
+      .file-row .fic .ic {
+        width: 14px;
+        height: 14px;
+      }
+      .fname {
+        flex: 1;
+        min-width: 0;
+      }
+      .fname b {
+        display: block;
+        font: 500 9.5px var(--mono);
+        letter-spacing: 0.02em;
+        color: var(--ink-2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .fname span {
+        display: block;
+        margin-top: 1px;
+        font: 6.5px var(--mono);
+        color: var(--faint);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .fsize {
+        font: 7px var(--mono);
+        color: var(--muted);
+        white-space: nowrap;
+        flex: none;
+      }
+      .file-note {
+        margin-top: 7px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.03em;
+        color: var(--faint);
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .file-note span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      /* addons + backups */
+      .list-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 7px;
+      }
+      .addon-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--line-soft);
+        background: #101215;
+      }
+      .addon-row:first-child {
+        border-top: 1px solid var(--line-soft);
+      }
+      .addon-row .fic {
+        color: var(--amber);
+        opacity: 0.8;
+      }
+      .addon-row .fic .ic {
+        width: 13px;
+        height: 13px;
+      }
+      .aname {
+        flex: 1;
+        min-width: 0;
+      }
+      .aname b {
+        display: block;
+        font: 500 9.5px var(--ui);
+        color: var(--ink-2);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .aname span {
+        display: block;
+        margin-top: 1px;
+        font: 6.5px var(--mono);
+        color: var(--faint);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .aname span em {
+        font-style: normal;
+        color: var(--amber);
+        opacity: 0.85;
+      }
+      .addon-row.off .aname b,
+      .addon-row.off .fic {
+        opacity: 0.45;
+      }
+      .bk {
+        display: grid;
+        grid-template-columns: 1fr auto auto;
+        align-items: center;
+        gap: 8px;
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--line-soft);
+        background: #101215;
+      }
+      .bk:first-child {
+        border-top: 1px solid var(--line-soft);
+      }
+      .bk.fresh {
+        animation: slidein 0.35s ease;
+      }
+      @keyframes slidein {
+        from {
+          background: var(--amber-soft);
+          transform: translateY(-3px);
+        }
+        to {
+          background: #101215;
+          transform: none;
+        }
+      }
+      .bk-when b {
+        display: block;
+        font: 500 9.5px var(--ui);
+        color: var(--ink-2);
+      }
+      .bk-when span {
+        display: block;
+        margin-top: 1px;
+        font: 6.5px var(--mono);
+        color: var(--faint);
+      }
+      .bk-right {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+      }
+      .bk-size {
+        font: 7px var(--mono);
+        color: var(--muted);
+        white-space: nowrap;
+      }
+      .badge {
+        font: 600 6px var(--mono);
+        letter-spacing: 0.08em;
+        padding: 2px 4px;
+        border-radius: 2px;
+        border: 1px solid var(--line);
+        color: var(--faint);
+        background: #14171b;
+        white-space: nowrap;
+      }
+      .badge.auto {
+        color: var(--steel);
+        border-color: rgba(138, 166, 189, 0.25);
+        background: rgba(138, 166, 189, 0.07);
+      }
+      .badge.manual {
+        color: var(--amber);
+        border-color: var(--amber-line);
+        background: var(--amber-soft);
+      }
+      .badge.green {
+        color: var(--green);
+        border-color: rgba(147, 181, 110, 0.26);
+        background: rgba(147, 181, 110, 0.07);
+      }
+      .list-note {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 7px;
+        font: 6.5px var(--mono);
+        letter-spacing: 0.03em;
+        color: var(--faint);
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .list-note span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .list-note b {
+        color: var(--muted);
+        font-weight: 400;
+      }
+
+      /* ── footer ───────────────────────────────────────────── */
+      .foot {
+        position: relative;
+        z-index: 5;
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 9px 12px;
+        border-top: 1px solid var(--line);
+        background: linear-gradient(180deg, #0f1114, #0b0c0e);
+        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.22);
+      }
+      .foot-status {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+        overflow: hidden;
+        font: 600 6.5px var(--mono);
+        letter-spacing: 0.09em;
+        color: var(--faint);
+        white-space: nowrap;
+      }
+      .foot-status b {
+        color: var(--muted);
+        font-weight: 600;
+      }
+      .foot-status .dot {
+        color: #3c4148;
+      }
+      .foot .spacer {
+        flex: 1;
+        min-width: 2px;
+      }
+      .tall {
+        width: 31px;
+        height: 31px;
+        border: 1px solid var(--line);
+        background: #121417;
+        border-radius: 3px;
+      }
+      .tall:hover {
+        background: #1a1e22;
+        border-color: var(--line-2);
+      }
+      .btn-power {
+        height: 31px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 12px;
+        border: 1px solid #ffca74;
+        border-radius: 3px;
+        background: linear-gradient(180deg, #f8ba5c, #e49b30);
+        color: #1a1204;
+        font: 700 8.5px var(--mono);
+        letter-spacing: 0.1em;
+        box-shadow: 0 2px 12px rgba(242, 168, 60, 0.24);
+        transition: 0.12s;
+      }
+      .btn-power:hover {
+        filter: brightness(1.07);
+      }
+      .btn-power .ic {
+        width: 12px;
+        height: 12px;
+      }
+      .btn-power .kbd {
+        margin-left: 2px;
+        padding: 2px 3px;
+        border-radius: 2px;
+        border: 1px solid rgba(26, 18, 4, 0.22);
+        background: rgba(26, 18, 4, 0.1);
+        font: 600 6.5px var(--mono);
+        color: rgba(26, 18, 4, 0.62);
+      }
+      .btn-power.stopped .kbd {
+        background: rgba(26, 18, 4, 0.1);
+        border-color: rgba(26, 18, 4, 0.22);
+        color: rgba(26, 18, 4, 0.62);
+      }
+
+      /* menu + toast */
+      .menu {
+        position: absolute;
+        z-index: 40;
+        right: 10px;
+        bottom: 58px;
+        width: 196px;
+        padding: 4px;
+        border: 1px solid var(--line-2);
+        border-radius: 4px;
+        background: #15181c;
+        box-shadow:
+          0 16px 40px rgba(0, 0, 0, 0.55),
+          0 0 0 1px rgba(0, 0, 0, 0.4);
+        animation: pop 0.12s ease;
+      }
+      @keyframes pop {
+        from {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+        to {
+          opacity: 1;
+          transform: none;
+        }
+      }
+      .menu button {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        height: 27px;
+        padding: 0 8px;
+        border-radius: 2px;
+        font: 8.5px var(--mono);
+        letter-spacing: 0.03em;
+        color: var(--ink-2);
+        text-align: left;
+      }
+      .menu button:hover {
+        background: #20242a;
+        color: var(--ink);
+      }
+      .menu button .ic {
+        width: 12px;
+        height: 12px;
+        color: var(--faint);
+      }
+      .menu button.danger {
+        color: #d9927f;
+      }
+      .menu button.danger .ic {
+        color: #d9927f;
+      }
+      .menu button.danger:hover {
+        background: var(--red-soft);
+        color: var(--red);
+      }
+      .menu .rule {
+        height: 1px;
+        margin: 4px 6px;
+        background: var(--line);
+      }
+      .menu .kbd {
+        margin-left: auto;
+        font: 6px var(--mono);
+        color: var(--faint);
+        border: 1px solid var(--line);
+        border-radius: 2px;
+        padding: 1px 3px;
+      }
+      .menu button[data-confirm="true"] {
+        background: var(--red-soft);
+        color: var(--red);
+      }
+      .toast {
+        position: absolute;
+        z-index: 50;
+        left: 50%;
+        bottom: 56px;
+        max-width: calc(100% - 24px);
+        transform: translate(-50%, 6px);
+        padding: 7px 10px;
+        border: 1px solid var(--amber-line);
+        border-radius: 3px;
+        background: #1a1d21;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5);
+        font: 8px var(--mono);
+        letter-spacing: 0.02em;
+        color: var(--ink-2);
+        opacity: 0;
+        pointer-events: none;
+        transition: 0.2s ease;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+      .toast .ic {
+        width: 11px;
+        height: 11px;
+        color: var(--amber);
+        vertical-align: -2px;
+        margin-right: 5px;
+      }
+
+      /* ── responsive ───────────────────────────────────────── */
+      @media (max-width: 470px) {
+        .head {
+          padding: 10px 10px 9px 11px;
+          gap: 9px;
+        }
+        .art {
+          width: 40px;
+          height: 40px;
+        }
+        .art svg {
+          width: 33px;
+          height: 33px;
+        }
+        h1 {
+          font-size: 15px;
+        }
+        .kicker {
+          font-size: 6.5px;
+          letter-spacing: 0.13em;
+        }
+        .chips {
+          gap: 3px;
+          margin-top: 4px;
+        }
+        .chip {
+          font-size: 6.8px;
+          padding: 2px 4px;
+        }
+        .chips .chip:nth-child(n + 3) {
+          display: none;
+        }
+        .pulse {
+          padding: 8px 10px 9px;
+          gap: 7px;
+        }
+        .pulse-row {
+          gap: 8px;
+        }
+        .live {
+          min-width: 84px;
+          padding-right: 9px;
+        }
+        .live-clock {
+          font-size: 18px;
+        }
+        .vitals {
+          gap: 5px;
+        }
+        .vital {
+          padding: 5px 6px 0;
+        }
+        .vital-top {
+          font-size: 6.3px;
+        }
+        .vital-val {
+          font-size: 13px;
+        }
+        .heap {
+          font-size: 6px;
+          gap: 6px;
+        }
+        .tabs {
+          padding: 0 3px;
+        }
+        .tab {
+          padding: 0 6px;
+          font-size: 7.3px;
+          letter-spacing: 0.06em;
+          height: 34px;
+        }
+        .body {
+          padding: 10px 10px 12px;
+        }
+        .stats {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .stat {
+          padding: 7px 7px 9px;
+        }
+        .stat .v {
+          font-size: 16px;
+        }
+        .heat-stats {
+          gap: 11px;
+        }
+        .heat-stats b {
+          font-size: 11px;
+        }
+        .foot {
+          padding: 8px 9px;
+          gap: 5px;
+        }
+        .foot-status {
+          display: none;
+        }
+        .tall {
+          width: 29px;
+          height: 29px;
+        }
+        .btn-power {
+          height: 29px;
+          padding: 0 9px;
+          font-size: 8px;
+        }
+        .btn-power .kbd {
+          display: none;
+        }
+        .menu {
+          right: 8px;
+          bottom: 50px;
+        }
+        .toast {
+          bottom: 48px;
+          font-size: 7.4px;
+        }
+      }
+      @media (max-height: 580px) {
+        .head {
+          padding-top: 8px;
+          padding-bottom: 8px;
+        }
+        .art {
+          width: 40px;
+          height: 40px;
+        }
+        .art svg {
+          width: 33px;
+          height: 33px;
+        }
+        h1 {
+          font-size: 15px;
+        }
+        .live-clock {
+          font-size: 17px;
+        }
+        .pulse {
+          padding-top: 7px;
+          padding-bottom: 7px;
+          gap: 6px;
+        }
+        .tab {
+          height: 32px;
+        }
+        .body {
+          padding-top: 10px;
+        }
+        .update {
+          margin-bottom: 9px;
+        }
+        .stats {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+        .logbox {
+          height: clamp(180px, 44vh, 260px);
+        }
+      }
+      @media (max-height: 520px) {
+        .kicker {
+          display: none;
+        }
+        h1 {
+          font-size: 14px;
+        }
+        .chips {
+          margin-top: 4px;
+        }
+        .pulse-row .live-clock {
+          margin-top: 3px;
+        }
+        .stat .s {
+          display: none;
+        }
+        .stat.viz {
+          padding-bottom: 14px;
+        }
+        .path {
+          display: none;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z" fill="currentColor" stroke="none" /></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor" stroke="none" /></symbol>
+      <symbol id="i-dots" viewBox="0 0 24 24">
+        <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+        <circle cx="19" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      </symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" /></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="11" height="11" rx="1.5" />
+        <path d="M15 5.5V4.5A1.5 1.5 0 0 0 13.5 3h-9A1.5 1.5 0 0 0 3 4.5v9A1.5 1.5 0 0 0 4.5 15h1" />
+      </symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24">
+        <path d="M3 7V5.5A1.5 1.5 0 0 1 4.5 4h4l2 2.5h9A1.5 1.5 0 0 1 21 8v10.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5z" />
+      </symbol>
+      <symbol id="i-ext" viewBox="0 0 24 24">
+        <path d="M14 4h6v6M20 4l-8 8M18 14v5.5a1.5 1.5 0 0 1-1.5 1.5h-12A1.5 1.5 0 0 1 3 19.5v-12A1.5 1.5 0 0 1 4.5 6H10" />
+      </symbol>
+      <symbol id="i-save" viewBox="0 0 24 24">
+        <path d="M4 4h12l4 4v12H4z" />
+        <path d="M8 4v5h8V4M8 20v-6h8v6" />
+      </symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></symbol>
+      <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4 10a8 8 0 1 1 2 7M4 10V4M4 10h6" /></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7" /></symbol>
+      <symbol id="i-file" viewBox="0 0 24 24">
+        <path d="M6 3h8l4 4v14H6z" />
+        <path d="M14 3v5h4M9 13h6M9 17h6" />
+      </symbol>
+      <symbol id="i-cpu" viewBox="0 0 24 24">
+        <rect x="7" y="7" width="10" height="10" rx="1" />
+        <rect x="10" y="10" width="4" height="4" />
+        <path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4" />
+      </symbol>
+      <symbol id="i-warn" viewBox="0 0 24 24">
+        <path d="M12 3l10 18H2z" />
+        <path d="M12 9v5M12 17.5v.5" />
+      </symbol>
+    </svg>
+
+    <div class="panel" id="panel" data-running="true">
+      <header class="head">
+        <div class="art" aria-hidden="true">
+          <svg viewBox="0 0 48 48">
+            <defs>
+              <linearGradient id="artTop" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#f2a83c" stop-opacity=".34" />
+                <stop offset="1" stop-color="#f2a83c" stop-opacity=".14" />
+              </linearGradient>
+            </defs>
+            <path d="M24 5 43 15 24 25 5 15Z" fill="url(#artTop)" stroke="#f2a83c" stroke-width="1.1" />
+            <path d="M5 15 24 25v18L5 33Z" fill="rgba(242,168,60,.05)" stroke="#7a5a24" stroke-width="1" />
+            <path d="M43 15 24 25v18l19-10Z" fill="rgba(242,168,60,.1)" stroke="#7a5a24" stroke-width="1" />
+            <path d="M29 33v8M19 33v8" stroke="#5f4a23" stroke-width=".8" />
+            <g transform="translate(24 15)" stroke="#ffc46a" stroke-width="1" fill="none">
+              <circle r="4.6" />
+              <circle r="1.6" fill="#f2a83c" stroke="none" />
+              <g stroke-width="1.6"><path d="M0-6.4v2M0 6.4v-2M-6.4 0h2M6.4 0h-2M-4.5-4.5l1.4 1.4M4.5 4.5l-1.4-1.4M-4.5 4.5l1.4-1.4M4.5-4.5l-1.4 1.4" /></g>
+            </g>
+          </svg>
+        </div>
+        <div class="ident">
+          <div class="kicker"><b>INSTANCE</b><span>/</span><span>GTNH · OVERWORLD</span></div>
+          <h1>Overworld Foundry</h1>
+          <div class="chips">
+            <span class="chip" id="packChip">GTNH 2.9.0</span>
+            <button class="chip update" id="updateChip" title="View update">
+              <svg class="ic" style="width: 8px; height: 8px"><use href="#i-up" /></svg>2.9.3
+            </button>
+            <span class="chip">FORGE 1.7.10</span>
+            <span class="chip">6.4 GB</span>
+          </div>
+        </div>
+        <div class="head-btns">
+          <button class="iconbtn close" id="closeBtn" aria-label="Close instance panel" title="Close (Esc)">
+            <svg class="ic"><use href="#i-x" /></svg>
+          </button>
+        </div>
+      </header>
+
+      <section class="pulse" aria-label="Live instance vitals">
+        <div class="pulse-row">
+          <div class="live">
+            <span class="live-state"><span class="led"></span><span id="stateLabel">RUNNING</span></span>
+            <span class="live-clock" id="sessionClock">01:42:18</span>
+            <span class="live-sub" id="sessionSub">LIVE SESSION · 142H TOTAL</span>
+          </div>
+          <div class="vitals">
+            <div class="vital">
+              <div class="vital-top"><span>TPS</span><span id="tpsNote">STABLE</span></div>
+              <div class="vital-val"><span id="tpsVal">19.97</span><small>t/s</small></div>
+              <svg viewBox="0 0 100 20" preserveAspectRatio="none" id="tpsSpark" aria-hidden="true"></svg>
+            </div>
+            <div class="vital">
+              <div class="vital-top"><span>CPU</span><span>CORE</span></div>
+              <div class="vital-val"><span id="cpuVal">38</span><small>%</small></div>
+              <svg viewBox="0 0 100 20" preserveAspectRatio="none" id="cpuSpark" aria-hidden="true"></svg>
+            </div>
+          </div>
+        </div>
+        <div class="heap">
+          <span>HEAP <b id="heapVal">4.18 / 6.00 GB</b></span>
+          <span class="heap-bar"><span class="heap-fill" id="heapFill"></span></span>
+          <span><b id="heapAlloc">6144 MB</b> ALLOC</span>
+        </div>
+      </section>
+
+      <div class="tabs" role="tablist" aria-label="Instance sections">
+        <button class="tab" role="tab" data-tab="info" aria-selected="true" id="tab-info">INFO</button>
+        <button class="tab" role="tab" data-tab="settings" aria-selected="false" id="tab-settings">SETTINGS</button>
+        <button class="tab" role="tab" data-tab="logs" aria-selected="false" id="tab-logs">LOGS</button>
+        <button class="tab" role="tab" data-tab="files" aria-selected="false" id="tab-files">FILES</button>
+        <button class="tab" role="tab" data-tab="addons" aria-selected="false" id="tab-addons">ADD-ONS<span class="count">361</span></button>
+        <button class="tab" role="tab" data-tab="backups" aria-selected="false" id="tab-backups">BACKUPS<span class="count" id="bkCount">4</span></button>
+      </div>
+
+      <main class="body" id="body">
+        <!-- INFO -->
+        <section role="tabpanel" aria-labelledby="tab-info" data-view="info">
+          <div class="update" id="updateCard">
+            <span class="uicon"
+              ><svg class="ic"><use href="#i-up" /></svg
+            ></span>
+            <div class="ubody">
+              <b>Update 2.9.3 available</b>
+              <span>GTNH 2.9.0 → 2.9.3 · 204 MB · 6 mods changed</span>
+            </div>
+            <button class="btn btn-amber" id="updateBtn">UPDATE</button>
+          </div>
+
+          <div class="stats">
+            <div class="stat viz">
+              <span class="k">PLAY TIME</span>
+              <div class="v">142<small>h</small></div>
+              <div class="s">38 sessions · avg 3.7h</div>
+              <div class="bars" id="sessionBars" aria-hidden="true"></div>
+            </div>
+            <div class="stat viz">
+              <span class="k">DISK</span>
+              <div class="v">6.4<small>GB</small></div>
+              <div class="s">361 mods · 512 MB saves</div>
+              <div class="seg" aria-hidden="true">
+                <i style="width: 30%; background: var(--amber)"></i>
+                <i style="width: 8%; background: #c08a2e"></i>
+                <i style="width: 8%; background: #8a6424"></i>
+                <i style="width: 12%; background: #5c5140"></i>
+                <i style="width: 38%; background: #333840"></i>
+                <i style="width: 4%; background: #242a30"></i>
+              </div>
+            </div>
+            <div class="stat viz">
+              <span class="k">MEMORY</span>
+              <div class="v"><span id="statMem">6144</span><small>MB</small></div>
+              <div class="s" id="statMemSub">-Xmx6G · heap 68%</div>
+              <div class="minibar" aria-hidden="true"><i id="memMini"></i></div>
+            </div>
+            <div class="stat">
+              <span class="k">JAVA</span>
+              <div class="v">21<small>LTS</small></div>
+              <div class="s">Temurin 21.0.8+10</div>
+            </div>
+            <div class="stat">
+              <span class="k">MODS</span>
+              <div class="v">361</div>
+              <div class="s">12 disabled · 0 conflicts</div>
+            </div>
+            <div class="stat">
+              <span class="k">LAST PLAYED</span>
+              <div class="v">2<small>h ago</small></div>
+              <div class="s">Today · 19:04</div>
+            </div>
+          </div>
+
+          <div class="block heat-block">
+            <div class="block-head">
+              <span class="eyebrow">PLAY ACTIVITY · 12 WEEKS</span>
+              <span class="eyebrow">142 H / 38 SESSIONS</span>
+            </div>
+            <div class="heat-wrap">
+              <div class="heat" id="heat" aria-label="Play activity heatmap"></div>
+              <div class="heat-stats">
+                <div><b>4d</b><span>STREAK</span></div>
+                <div><b>6.2h</b><span>BEST DAY</span></div>
+                <div><b>61%</b><span>ACTIVE</span></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="path">
+            <svg class="ic"><use href="#i-folder" /></svg>
+            <code id="instPath" title="C:\Users\Player\AppData\Roaming\Industrialis\instances\overworld-foundry"
+              >C:\Users\Player\AppData\Roaming\Industrialis\instances\overworld-foundry</code
+            >
+            <button class="mini" id="copyPath" aria-label="Copy install path" title="Copy path">
+              <svg class="ic"><use href="#i-copy" /></svg>
+            </button>
+            <button class="mini" data-toast="Opening instance folder" aria-label="Open instance folder" title="Open folder">
+              <svg class="ic"><use href="#i-ext" /></svg>
+            </button>
+          </div>
+        </section>
+
+        <!-- SETTINGS -->
+        <section role="tabpanel" aria-labelledby="tab-settings" data-view="settings" hidden>
+          <div class="group">
+            <div class="group-h"><span>PERFORMANCE</span><span class="badge">GTNH PROFILE</span></div>
+            <div class="field" id="memField">
+              <div class="field-top"><label for="memRange">Memory allocation</label><output id="memOut">6144 MB</output></div>
+              <input type="range" id="memRange" min="2048" max="12288" step="512" value="6144" aria-label="Memory allocation" />
+              <div class="hint"><span>Recommended 6–8 GB</span><span id="memHint">-Xmx6G</span></div>
+            </div>
+            <div class="field">
+              <div class="field-top"><label for="jvmArgs">JVM arguments</label><span class="badge green">G1GC</span></div>
+              <input class="text-input" id="jvmArgs" value="-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200" spellcheck="false" />
+              <div class="hint"><span>Restart required</span><button class="link" id="resetArgs">RESET</button></div>
+            </div>
+            <div class="row">
+              <span>Performance flags<small>G1 tuning + large pages</small></span
+              ><button class="switch" role="switch" aria-checked="true" aria-label="Performance flags" data-toast="Performance flags"></button>
+            </div>
+          </div>
+
+          <div class="group">
+            <div class="group-h"><span>BEHAVIOR</span></div>
+            <div class="row">
+              <span>Backup before update<small>Snapshot world + config</small></span
+              ><button class="switch" role="switch" aria-checked="true" aria-label="Backup before update" data-toast="Backup before update"></button>
+            </div>
+            <div class="row">
+              <span>Auto-update mods<small>On pack release only</small></span
+              ><button class="switch" role="switch" aria-checked="false" aria-label="Auto-update mods" data-toast="Auto-update mods"></button>
+            </div>
+            <div class="row">
+              <span>Keep launcher open<small>While the game runs</small></span
+              ><button class="switch" role="switch" aria-checked="true" aria-label="Keep launcher open" data-toast="Keep launcher open"></button>
+            </div>
+            <div class="row">
+              <span>Advanced logging<small>Debug + GC lines</small></span
+              ><button class="switch" role="switch" aria-checked="false" aria-label="Advanced logging" data-toast="Advanced logging"></button>
+            </div>
+          </div>
+
+          <div class="group">
+            <div class="group-h"><span>JAVA RUNTIME</span><span class="badge green">MANAGED</span></div>
+            <div class="field">
+              <div class="field-top"><label for="javaSel">Runtime</label><span class="badge">21 LTS</span></div>
+              <select class="text-input" id="javaSel" aria-label="Java runtime">
+                <option>Temurin 21.0.8+10 — bundled</option>
+                <option>GraalVM 21.0.2 — system</option>
+                <option>Temurin 17.0.13 — legacy</option>
+              </select>
+              <div class="hint"><span>C:\Program Files\Eclipse Adoptium\jdk-21.0.8</span></div>
+            </div>
+          </div>
+          <div class="set-foot">
+            <button class="link" id="resetSettings">RESET TO PACK DEFAULTS</button>
+            <span class="eyebrow">AUTO-SAVED</span>
+          </div>
+        </section>
+
+        <!-- LOGS -->
+        <section role="tabpanel" aria-labelledby="tab-logs" data-view="logs" hidden>
+          <div class="logbar">
+            <button class="fchip" data-filter="all" aria-pressed="true">ALL</button>
+            <button class="fchip" data-filter="info" aria-pressed="false">INFO</button>
+            <button class="fchip" data-filter="warn" aria-pressed="false">WARN</button>
+            <button class="fchip" data-filter="err" aria-pressed="false">ERROR</button>
+            <span class="spacer"></span>
+            <span class="follow"
+              >FOLLOW<button class="switch" id="followSwitch" role="switch" aria-checked="true" aria-label="Follow log output"></button
+            ></span>
+          </div>
+          <div class="logbox" id="logBox" role="log" aria-live="polite"></div>
+          <div class="logmeta">
+            <span><b>logs/latest.log</b> · 4.2 MB</span><span id="logCount">10 LINES · LIVE</span>
+          </div>
+          <div class="quick" style="margin-top: 7px">
+            <button class="btn" id="copyLogs">
+              <svg class="ic"><use href="#i-copy" /></svg>COPY
+            </button>
+            <button class="btn" data-toast="Opening logs folder">
+              <svg class="ic"><use href="#i-folder" /></svg>OPEN FOLDER
+            </button>
+            <button class="btn" id="clearLogs">
+              <svg class="ic"><use href="#i-trash" /></svg>CLEAR
+            </button>
+          </div>
+        </section>
+
+        <!-- FILES -->
+        <section role="tabpanel" aria-labelledby="tab-files" data-view="files" hidden>
+          <div class="quick">
+            <button class="btn" data-toast="Opening instance folder">
+              <svg class="ic"><use href="#i-folder" /></svg>OPEN
+            </button>
+            <button class="btn" id="verifyBtn">
+              <svg class="ic"><use href="#i-check" /></svg>VERIFY FILES
+            </button>
+            <span class="spacer" style="flex: 1"></span>
+            <span class="eyebrow" style="align-self: center">6.4 GB</span>
+          </div>
+          <div class="fpath">
+            <svg class="ic"><use href="#i-folder" /></svg><span>Overworld Foundry</span><b>/</b><b id="filePath">mods</b>
+          </div>
+          <div class="file-list" id="fileList">
+            <button class="file-row sel" data-folder="mods" data-size="1.9 GB">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-folder" /></svg
+              ></span>
+              <span class="fname"><b>mods</b><span>361 jars · 12 disabled</span></span>
+              <span class="fsize">1.9 GB</span>
+              <span class="mini" data-toast="Opening mods"
+                ><svg class="ic"><use href="#i-ext" /></svg
+              ></span>
+            </button>
+            <button class="file-row" data-folder="config" data-size="84 MB">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-folder" /></svg
+              ></span>
+              <span class="fname"><b>config</b><span>1,204 files · pack defaults</span></span>
+              <span class="fsize">84 MB</span>
+              <span class="mini" data-toast="Opening config"
+                ><svg class="ic"><use href="#i-ext" /></svg
+              ></span>
+            </button>
+            <button class="file-row" data-folder="saves" data-size="512 MB">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-folder" /></svg
+              ></span>
+              <span class="fname"><b>saves</b><span>Overworld · 1 world</span></span>
+              <span class="fsize">512 MB</span>
+              <span class="mini" data-toast="Opening saves"
+                ><svg class="ic"><use href="#i-ext" /></svg
+              ></span>
+            </button>
+            <button class="file-row" data-folder="logs" data-size="4.2 MB">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-folder" /></svg
+              ></span>
+              <span class="fname"><b>logs</b><span>148 files · latest 4.2 MB</span></span>
+              <span class="fsize">4.2 MB</span>
+              <span class="mini" data-toast="Opening logs"
+                ><svg class="ic"><use href="#i-ext" /></svg
+              ></span>
+            </button>
+            <button class="file-row" data-folder="crash-reports" data-size="12 MB">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-warn" /></svg
+              ></span>
+              <span class="fname"><b>crash-reports</b><span>3 files · last Dec 12</span></span>
+              <span class="fsize">12 MB</span>
+              <span class="mini" data-toast="Opening crash reports"
+                ><svg class="ic"><use href="#i-ext" /></svg
+              ></span>
+            </button>
+            <button class="file-row" data-folder="libraries" data-size="812 MB">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-folder" /></svg
+              ></span>
+              <span class="fname"><b>libraries</b><span>Forge + coremods</span></span>
+              <span class="fsize">812 MB</span>
+              <span class="mini" data-toast="Opening libraries"
+                ><svg class="ic"><use href="#i-ext" /></svg
+              ></span>
+            </button>
+          </div>
+          <div class="file-note">
+            <span><b id="fileSelInfo">mods</b> · selected</span><span>Last verified: 2 days ago</span>
+          </div>
+        </section>
+
+        <!-- ADD-ONS -->
+        <section role="tabpanel" aria-labelledby="tab-addons" data-view="addons" hidden>
+          <div class="list-head">
+            <span class="eyebrow">MODS · <b id="addonCount">349 ENABLED</b></span>
+            <button class="btn" id="addModBtn">
+              <svg class="ic"><use href="#i-plus" /></svg>ADD MOD
+            </button>
+          </div>
+          <div class="file-list" id="addonList" style="border-radius: 3px 3px 0 0">
+            <div class="addon-row">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-cpu" /></svg
+              ></span>
+              <span class="aname"
+                ><b>JourneyMap</b><span>5.9.7 · <em>CURSE</em> · minimap + waypoints</span></span
+              >
+              <button class="switch" role="switch" aria-checked="true" aria-label="JourneyMap" data-addon></button>
+            </div>
+            <div class="addon-row">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-cpu" /></svg
+              ></span>
+              <span class="aname"
+                ><b>FastCraft</b><span>1.25 · <em>CURSE</em> · chunk render patch</span></span
+              >
+              <button class="switch" role="switch" aria-checked="true" aria-label="FastCraft" data-addon></button>
+            </div>
+            <div class="addon-row">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-cpu" /></svg
+              ></span>
+              <span class="aname"
+                ><b>Visual Prospecting</b><span>1.2.7 · <em>MODRINTH</em> · ore overlay</span></span
+              >
+              <button class="switch" role="switch" aria-checked="true" aria-label="Visual Prospecting" data-addon></button>
+            </div>
+            <div class="addon-row off">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-cpu" /></svg
+              ></span>
+              <span class="aname"
+                ><b>Chunk Pregenerator</b><span>2.4.2 · <em>MODRINTH</em> · disabled after crash</span></span
+              >
+              <button class="switch" role="switch" aria-checked="false" aria-label="Chunk Pregenerator" data-addon></button>
+            </div>
+            <div class="addon-row">
+              <span class="fic"
+                ><svg class="ic"><use href="#i-file" /></svg
+              ></span>
+              <span class="aname"
+                ><b>OC Dev Tools</b><span>0.2.0 · <em>LOCAL</em> · unsigned</span></span
+              >
+              <button class="switch" role="switch" aria-checked="true" aria-label="OC Dev Tools" data-addon></button>
+            </div>
+          </div>
+          <div class="list-note">
+            <span
+              ><b><span id="disabledCount">12</span> disabled mods</b> · pack updates preserve custom jars</span
+            ><button class="link" data-toast="Opening mod manager">MANAGE ALL</button>
+          </div>
+        </section>
+
+        <!-- BACKUPS -->
+        <section role="tabpanel" aria-labelledby="tab-backups" data-view="backups" hidden>
+          <div class="list-head">
+            <span class="eyebrow">SNAPSHOTS · <b id="bkHead">4 STORED</b></span>
+            <button class="btn btn-amber" id="newBackup">
+              <svg class="ic"><use href="#i-plus" /></svg>BACKUP
+            </button>
+          </div>
+          <div class="file-list" id="backupList" style="border-radius: 3px 3px 0 0">
+            <div class="bk">
+              <div class="bk-when">
+                <b>Today · 18:40 <span class="badge auto">LATEST</span></b
+                ><span>AUTO · 2h ago · pre-launch</span>
+              </div>
+              <div class="bk-right">
+                <span class="bk-size">1.24 GB</span>
+                <button class="mini" data-restore aria-label="Restore backup 18:40" title="Restore">
+                  <svg class="ic"><use href="#i-restore" /></svg>
+                </button>
+                <button class="mini danger" data-del aria-label="Delete backup" title="Delete">
+                  <svg class="ic"><use href="#i-trash" /></svg>
+                </button>
+              </div>
+            </div>
+            <div class="bk">
+              <div class="bk-when"><b>Today · 12:40</b><span>AUTO · every 6h</span></div>
+              <div class="bk-right">
+                <span class="bk-size">1.22 GB</span>
+                <button class="mini" data-restore aria-label="Restore backup 12:40" title="Restore">
+                  <svg class="ic"><use href="#i-restore" /></svg>
+                </button>
+                <button class="mini danger" data-del aria-label="Delete backup" title="Delete">
+                  <svg class="ic"><use href="#i-trash" /></svg>
+                </button>
+              </div>
+            </div>
+            <div class="bk">
+              <div class="bk-when"><b>Dec 13 · 18:40</b><span>AUTO · post-update</span></div>
+              <div class="bk-right">
+                <span class="bk-size">1.21 GB</span>
+                <button class="mini" data-restore aria-label="Restore backup Dec 13" title="Restore">
+                  <svg class="ic"><use href="#i-restore" /></svg>
+                </button>
+                <button class="mini danger" data-del aria-label="Delete backup" title="Delete">
+                  <svg class="ic"><use href="#i-trash" /></svg>
+                </button>
+              </div>
+            </div>
+            <div class="bk">
+              <div class="bk-when"><b>Dec 12 · 21:04</b><span>MANUAL · before config edit</span></div>
+              <div class="bk-right">
+                <span class="bk-size">1.19 GB</span>
+                <button class="mini" data-restore aria-label="Restore backup Dec 12" title="Restore">
+                  <svg class="ic"><use href="#i-restore" /></svg>
+                </button>
+                <button class="mini danger" data-del aria-label="Delete backup" title="Delete">
+                  <svg class="ic"><use href="#i-trash" /></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="list-note">
+            <span>Retention: last <b>7</b> · 8.6 GB on disk</span><button class="link" data-toast="Opening backups folder">OPEN FOLDER</button>
+          </div>
+        </section>
+      </main>
+
+      <footer class="foot">
+        <div class="foot-status">
+          <span class="led" style="width: 4px; height: 4px"></span>
+          <b id="footState">RUNNING</b><span class="dot">·</span> <span id="footPack">GTNH 2.9.0</span><span class="dot">·</span>
+          <span>JAVA 21</span>
+        </div>
+        <div class="spacer"></div>
+        <button class="iconbtn tall" id="quickBackup" title="Backup now" aria-label="Backup now">
+          <svg class="ic"><use href="#i-save" /></svg>
+        </button>
+        <button class="iconbtn tall" data-toast="Opening instance folder" title="Open folder" aria-label="Open folder">
+          <svg class="ic"><use href="#i-folder" /></svg>
+        </button>
+        <button class="iconbtn tall" id="menuBtn" aria-haspopup="true" aria-expanded="false" title="More actions" aria-label="More actions">
+          <svg class="ic"><use href="#i-dots" /></svg>
+        </button>
+        <button class="btn-power" id="powerBtn" title="Stop instance (Enter)">
+          <svg class="ic"><use href="#i-stop" id="powerIconUse" /></svg>
+          <span id="powerLabel">STOP</span>
+          <span class="kbd">⏎</span>
+        </button>
+      </footer>
+
+      <div class="menu" id="menu" role="menu" hidden>
+        <button role="menuitem" data-toast="Duplicating instance — 6.4 GB copy queued">
+          <svg class="ic"><use href="#i-copy" /></svg>Duplicate instance<span class="kbd">⌘D</span>
+        </button>
+        <button role="menuitem" data-toast="Export started · overworld-foundry.zip">
+          <svg class="ic"><use href="#i-file" /></svg>Export as .zip
+        </button>
+        <button role="menuitem" data-toast="Opening instance folder">
+          <svg class="ic"><use href="#i-ext" /></svg>Open folder
+        </button>
+        <button role="menuitem" id="menuVerify">
+          <svg class="ic"><use href="#i-check" /></svg>Verify integrity
+        </button>
+        <div class="rule"></div>
+        <button role="menuitem" class="danger" id="deleteBtn">
+          <svg class="ic"><use href="#i-trash" /></svg><span id="deleteLabel">Delete instance</span>
+        </button>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+
+    <script>
+      (() => {
+        const $ = (s, r = document) => r.querySelector(s);
+        const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+        const panel = $("#panel");
+        const body = $("#body");
+        const state = {
+          running: true,
+          tab: "info",
+          mem: 6144,
+          heap: 4.18,
+          session: 3600 + 42 * 60 + 18,
+          filter: "all",
+          follow: true,
+          updateDone: false,
+          logs: [
+            { t: "19:02:11.402", lv: "sys", msg: "Loading GTNH 2.9.0 — Forge 1.7.10" },
+            { t: "19:02:12.117", lv: "info", msg: "Java 21.0.8+10 (Temurin) · -Xmx6144M" },
+            { t: "19:02:14.840", lv: "info", msg: "Loading 361 mods from mods/ …" },
+            { t: "19:02:19.306", lv: "warn", msg: "Recipe lookup took 812ms (NEI) — first run" },
+            { t: "19:02:26.551", lv: "info", msg: "Mixin: 48 coremods applied, 0 conflicts" },
+            { t: "19:03:51.004", lv: "info", msg: "World loaded: Overworld · seed 827193" },
+            { t: "19:03:52.882", lv: "warn", msg: "Can't keep up! Running 46ms behind" },
+            { t: "19:03:54.210", lv: "info", msg: "Server thread started on 25565" },
+            { t: "19:04:02.771", lv: "info", msg: "Chunk 412,-96 loaded in 18ms" },
+            { t: "19:04:06.118", lv: "err", msg: "Structure gen skipped in chunk 431,-87 (retry queued)" },
+          ],
+        };
+        let sparkTps = Array.from({ length: 30 }, (_, i) => 19.82 + Math.sin(i / 3.2) * 0.11 + (i > 22 ? 0.04 : 0));
+        let sparkCpu = Array.from({ length: 30 }, (_, i) => 34 + Math.sin(i / 4.1) * 8 + Math.cos(i / 2.4) * 3);
+        let toastTimer = null;
+
+        /* ── toast ── */
+        function toast(message) {
+          const el = $("#toast");
+          el.innerHTML = '<svg class="ic"><use href="#i-check"/></svg>' + message;
+          el.classList.add("show");
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => el.classList.remove("show"), 2200);
+        }
+
+        /* ── tabs ── */
+        function setTab(tab) {
+          state.tab = tab;
+          $$(".tab").forEach((t) => t.setAttribute("aria-selected", String(t.dataset.tab === tab)));
+          $$("[data-view]").forEach((v) => {
+            v.hidden = v.dataset.view !== tab;
+          });
+          body.scrollTop = 0;
+          if (tab === "logs") {
+            renderLogs();
+            if (state.follow) scrollLogs();
+          }
+        }
+        $$(".tab").forEach((tab) => tab.addEventListener("click", () => setTab(tab.dataset.tab)));
+        $(".tabs").addEventListener("keydown", (e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          const tabs = $$(".tab");
+          const index = tabs.findIndex((t) => t.getAttribute("aria-selected") === "true");
+          const next = tabs[(index + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length];
+          setTab(next.dataset.tab);
+          next.focus();
+          e.preventDefault();
+        });
+
+        /* ── sparklines ── */
+        function drawSpark(el, data, stroke) {
+          const w = 100,
+            h = 20;
+          const min = Math.min(...data),
+            max = Math.max(...data),
+            span = max - min || 1;
+          const pts = data.map((v, i) => [(i / (data.length - 1)) * w, h - 3 - ((v - min) / span) * (h - 7)]);
+          const d = pts.map((p, i) => (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1)).join(" ");
+          el.innerHTML =
+            '<path d="' +
+            d +
+            ' L100 20 L0 20 Z" fill="' +
+            (stroke === "#f2a83c" ? "rgba(242,168,60,.09)" : "rgba(138,166,189,.07)") +
+            '" stroke="none"/>' +
+            '<path d="' +
+            d +
+            '" fill="none" stroke="' +
+            stroke +
+            '" stroke-width="1.2" vector-effect="non-scaling-stroke"/>' +
+            '<circle cx="' +
+            pts[pts.length - 1][0].toFixed(1) +
+            '" cy="' +
+            pts[pts.length - 1][1].toFixed(1) +
+            '" r="1.6" fill="' +
+            stroke +
+            '"/>';
+        }
+
+        /* ── session clock ── */
+        function clock(sec) {
+          const h = Math.floor(sec / 3600),
+            m = Math.floor((sec % 3600) / 60),
+            s = sec % 60;
+          return [h, m, s].map((n) => String(n).padStart(2, "0")).join(":");
+        }
+        function updatePulse() {
+          $("#sessionClock").textContent = clock(state.session);
+          const ratio = Math.min(1, state.heap / (state.mem / 1024));
+          $("#heapVal").textContent = state.heap.toFixed(2) + " / " + (state.mem / 1024).toFixed(2) + " GB";
+          $("#heapFill").style.width = (ratio * 100).toFixed(1) + "%";
+          $("#tpsVal").textContent = (19.82 + Math.sin(state.session / 3.2) * 0.11 + Math.random() * 0.04).toFixed(2);
+          $("#cpuVal").textContent = Math.round(32 + Math.sin(state.session / 4.1) * 8 + Math.random() * 5);
+          sparkTps.push(19.82 + Math.sin(state.session / 3.2) * 0.12 + (Math.random() - 0.5) * 0.08);
+          sparkCpu.push(34 + Math.sin(state.session / 4.1) * 9 + (Math.random() - 0.5) * 8);
+          sparkTps.shift();
+          sparkCpu.shift();
+          drawSpark($("#tpsSpark"), sparkTps, "#f2a83c");
+          drawSpark($("#cpuSpark"), sparkCpu, "#8aa6bd");
+        }
+        drawSpark($("#tpsSpark"), sparkTps, "#f2a83c");
+        drawSpark($("#cpuSpark"), sparkCpu, "#8aa6bd");
+        setInterval(() => {
+          if (!state.running) return;
+          state.session++;
+          state.heap = Math.max(3.2, Math.min(state.mem / 1024 - 0.4, state.heap + (Math.random() - 0.48) * 0.09));
+          updatePulse();
+        }, 1000);
+
+        /* ── heatmap + session bars ── */
+        const heatLevels = [
+          0, 1, 0, 0, 2, 3, 1, 0, 2, 0, 4, 2, 1, 0, 1, 2, 0, 3, 2, 1, 0, 4, 3, 2, 0, 1, 0, 2, 3, 1, 0, 2, 4, 2, 1, 0, 3, 2, 1, 0, 2, 3, 4, 2, 1, 0, 1, 2, 0, 3,
+          2, 1, 4, 3, 0, 2, 1, 0, 3, 2, 4, 1, 0, 2, 3, 1, 0, 2, 1, 3, 4, 2, 1, 0, 2, 3, 1, 0, 2, 4, 3, 1, 0, 2,
+        ];
+        $("#heat").innerHTML = heatLevels
+          .map((level, i) => {
+            const week = Math.floor(i / 7) + 1,
+              day = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"][i % 7];
+            return '<i class="l' + level + '" title="Week ' + week + " · " + day + " · " + (level ? level * 24 + 8 + " min" : "rest") + '"></i>';
+          })
+          .join("");
+        const sessionHeights = [42, 58, 35, 74, 52, 88, 46, 64, 30, 78, 55, 92, 60, 70];
+        $("#sessionBars").innerHTML = sessionHeights.map((h) => '<i style="height:' + h + '%"></i>').join("");
+
+        /* ── logs ── */
+        const logBox = $("#logBox");
+        function renderLogs() {
+          const rows = state.logs.filter((l) => state.filter === "all" || l.lv === state.filter);
+          logBox.innerHTML = rows
+            .map(
+              (l) =>
+                '<div class="line ' +
+                l.lv +
+                '"><span class="t">' +
+                l.t +
+                '</span><span class="lv ' +
+                l.lv +
+                '">' +
+                l.lv.toUpperCase() +
+                '</span><span class="msg">' +
+                l.msg +
+                "</span></div>",
+            )
+            .join("");
+          $("#logCount").textContent = rows.length + " LINES · " + (state.running ? "LIVE" : "PAUSED");
+          if (state.follow) scrollLogs();
+        }
+        function scrollLogs() {
+          logBox.scrollTop = logBox.scrollHeight;
+        }
+        function addLog(lv, msg) {
+          const d = new Date();
+          const t =
+            [d.getHours(), d.getMinutes(), d.getSeconds()].map((n) => String(n).padStart(2, "0")).join(":") +
+            "." +
+            String(d.getMilliseconds()).padStart(3, "0");
+          state.logs.push({ t, lv, msg });
+          if (state.logs.length > 200) state.logs.shift();
+          renderLogs();
+        }
+        $$(".fchip").forEach((chip) =>
+          chip.addEventListener("click", () => {
+            state.filter = chip.dataset.filter;
+            $$(".fchip").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+            renderLogs();
+          }),
+        );
+        $("#followSwitch").addEventListener("click", (e) => {
+          const sw = e.currentTarget;
+          state.follow = sw.getAttribute("aria-checked") !== "true";
+          sw.setAttribute("aria-checked", String(state.follow));
+          if (state.follow) scrollLogs();
+          renderLogs();
+        });
+        $("#copyLogs").addEventListener("click", () => {
+          navigator.clipboard?.writeText(state.logs.map((l) => l.t + " " + l.lv.toUpperCase() + " " + l.msg).join("\n")).catch(() => {});
+          toast("Copied " + state.logs.length + " log lines");
+        });
+        $("#clearLogs").addEventListener("click", () => {
+          state.logs = [];
+          renderLogs();
+          toast("Log view cleared — file untouched");
+        });
+        const liveLogs = [
+          ["info", "Saved chunk 402,-96 in 6ms"],
+          ["info", "GregTech cable tick 38.2ms"],
+          ["warn", "Recipe lookup 311ms (NEI)"],
+          ["info", "Player Sergio joined the world"],
+          ["info", "Auto-save queued in 4m"],
+          ["warn", "Can't keep up! Running 52ms behind"],
+          ["info", "Chunk 420,-92 loaded in 14ms"],
+          ["sys", "GC young 41ms · heap 4.2 GB"],
+        ];
+        setInterval(() => {
+          if (!state.running) return;
+          const [lv, msg] = liveLogs[Math.floor(Math.random() * liveLogs.length)];
+          addLog(lv, msg);
+        }, 4200);
+
+        /* ── power ── */
+        function setRunning(run) {
+          state.running = run;
+          panel.dataset.running = String(run);
+          $("#stateLabel").textContent = run ? "RUNNING" : "STOPPED";
+          $("#sessionSub").textContent = run ? "LIVE SESSION · 142H TOTAL" : "LAST SESSION · 142H TOTAL";
+          $("#footState").textContent = run ? "RUNNING" : "STOPPED";
+          $("#powerLabel").textContent = run ? "STOP" : "LAUNCH";
+          $("#powerIconUse").setAttribute("href", run ? "#i-stop" : "#i-play");
+          $("#powerBtn").classList.toggle("stopped", !run);
+          $("#powerBtn").title = run ? "Stop instance (Enter)" : "Launch instance (Enter)";
+          $("#tpsNote").textContent = run ? "STABLE" : "IDLE";
+          if (run) {
+            state.session = 0;
+            state.heap = 3.4;
+            updatePulse();
+            addLog("sys", "Launching Overworld Foundry — GTNH 2.9.0");
+            addLog("info", "Java 21.0.8+10 · -Xmx" + (state.mem === 6144 ? "6G" : (state.mem / 1024).toFixed(1) + "G") + " · G1GC");
+            toast("Launching Overworld Foundry");
+          } else {
+            addLog("sys", "Stop requested — saving world");
+            addLog("info", "Instance stopped cleanly (exit 0)");
+            toast("Overworld Foundry stopped");
+          }
+        }
+        $("#powerBtn").addEventListener("click", () => setRunning(!state.running));
+
+        /* ── update flow ── */
+        $("#updateBtn").addEventListener("click", () => {
+          if (state.updateDone) return;
+          const btn = $("#updateBtn");
+          let pct = 0;
+          btn.disabled = true;
+          btn.textContent = "0%";
+          addLog("sys", "Update 2.9.3 started — 204 MB");
+          const timer = setInterval(() => {
+            pct = Math.min(100, pct + 8);
+            btn.textContent = pct + "%";
+            if (pct < 100) return;
+            clearInterval(timer);
+            state.updateDone = true;
+            const card = $("#updateCard");
+            card.classList.add("done");
+            card.innerHTML =
+              '<span class="uicon"><svg class="ic"><use href="#i-check"/></svg></span>' +
+              '<div class="ubody"><b>GTNH 2.9.3 installed</b><span>Restart the instance to apply · JDK unchanged</span></div>' +
+              '<button class="btn" id="changesBtn">CHANGES</button>';
+            $("#changesBtn").addEventListener("click", () => toast("Opening 2.9.3 changelog"));
+            $("#packChip").textContent = "GTNH 2.9.3";
+            $("#footPack").textContent = "GTNH 2.9.3";
+            const chip = $("#updateChip");
+            chip.classList.remove("update");
+            chip.classList.add("done");
+            chip.innerHTML = "UP TO DATE";
+            addLog("sys", "Update complete — GTNH 2.9.3");
+            addLog("warn", "Restart required to load 6 changed mods");
+            toast("Updated to 2.9.3 · restart required");
+          }, 110);
+        });
+        $("#updateChip").addEventListener("click", () => {
+          if (!state.updateDone) {
+            setTab("info");
+            body.scrollTop = 0;
+          }
+        });
+
+        /* ── settings ── */
+        const memRange = $("#memRange");
+        function paintRange() {
+          const pct = ((state.mem - 2048) / (12288 - 2048)) * 100;
+          memRange.style.background = "linear-gradient(90deg,var(--amber) " + pct + "%,#262b31 " + pct + "%)";
+        }
+        memRange.addEventListener("input", () => {
+          state.mem = Number(memRange.value);
+          $("#memOut").textContent = state.mem + " MB";
+          $("#heapAlloc").textContent = state.mem + " MB";
+          $("#statMem").textContent = state.mem;
+          const gb = state.mem / 1024;
+          const heapPct = Math.min(100, Math.round((state.heap / gb) * 100));
+          $("#memHint").textContent = "-Xmx" + (Number.isInteger(gb) ? gb : gb.toFixed(1)) + "G";
+          $("#statMemSub").textContent = "-Xmx" + (Number.isInteger(gb) ? gb : gb.toFixed(1)) + "G · heap " + heapPct + "%";
+          $("#memMini").style.width = heapPct + "%";
+          $("#memField").classList.toggle("warn", state.mem > 8192);
+          paintRange();
+          updatePulse();
+        });
+        paintRange();
+        $("#resetArgs").addEventListener("click", () => {
+          $("#jvmArgs").value = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200";
+          toast("JVM arguments reset to GTNH profile");
+        });
+        $("#javaSel").addEventListener("change", () => toast("Runtime queued — applies on next launch"));
+        $("#resetSettings").addEventListener("click", () => {
+          state.mem = 6144;
+          memRange.value = 6144;
+          memRange.dispatchEvent(new Event("input"));
+          $("#jvmArgs").value = "-XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=200";
+          $("#javaSel").selectedIndex = 0;
+          const defaults = [true, true, false, true, false];
+          $$('.group .switch[role="switch"]')
+            .filter((sw) => !sw.dataset.addon && !sw.closest(".follow"))
+            .forEach((sw, i) => {
+              sw.setAttribute("aria-checked", String(defaults[i]));
+            });
+          toast("Settings reset to pack defaults");
+        });
+        $$("[data-toast] .switch, .switch[data-toast]").forEach((sw) => {
+          sw.addEventListener("click", () => {
+            const on = sw.getAttribute("aria-checked") !== "true";
+            sw.setAttribute("aria-checked", String(on));
+            const label = sw.getAttribute("aria-label") || sw.dataset.toast;
+            toast(label + (on ? " enabled" : " disabled"));
+          });
+        });
+        $$('.switch[role="switch"]').forEach((sw) => {
+          if (sw.dataset.toast || sw.hasAttribute("data-addon") || sw.closest(".follow")) return;
+          sw.addEventListener("click", () => sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true")));
+        });
+
+        /* ── files ── */
+        $("#fileList").addEventListener("click", (e) => {
+          const row = e.target.closest(".file-row");
+          if (!row) return;
+          if (e.target.closest("[data-toast]")) return;
+          $$(".file-row").forEach((r) => r.classList.toggle("sel", r === row));
+          $("#filePath").textContent = row.dataset.folder;
+          $("#fileSelInfo").textContent = row.dataset.folder;
+        });
+        $("#verifyBtn").addEventListener("click", () => {
+          const btn = $("#verifyBtn");
+          btn.disabled = true;
+          btn.textContent = "VERIFYING…";
+          setTimeout(() => {
+            btn.disabled = false;
+            btn.innerHTML = '<svg class="ic"><use href="#i-check"/></svg>VERIFY FILES';
+            toast("Integrity OK · 0 missing, 2 outdated jars");
+            addLog("info", "Integrity check: 361 jars, 0 missing");
+          }, 1100);
+        });
+
+        /* ── add-ons ── */
+        $$("[data-addon]").forEach((sw) => {
+          sw.addEventListener("click", () => {
+            const on = sw.getAttribute("aria-checked") !== "true";
+            sw.setAttribute("aria-checked", String(on));
+            sw.closest(".addon-row").classList.toggle("off", !on);
+            const enabled = $$("[data-addon]").filter((x) => x.getAttribute("aria-checked") === "true").length;
+            $("#addonCount").textContent = 345 + enabled + " ENABLED";
+            $("#disabledCount").textContent = 16 - enabled;
+            toast(sw.getAttribute("aria-label") + (on ? " enabled" : " disabled"));
+          });
+        });
+        $("#addModBtn").addEventListener("click", () => toast("Drop a .jar into mods/ or browse CurseForge"));
+
+        /* ── backups ── */
+        function recalcBackups() {
+          const n = $$("#backupList .bk").length;
+          $("#bkCount").textContent = n;
+          $("#bkHead").textContent = n + " STORED";
+        }
+        $("#newBackup").addEventListener("click", () => {
+          const row = document.createElement("div");
+          row.className = "bk fresh";
+          row.innerHTML =
+            '<div class="bk-when"><b>Just now <span class="badge manual">MANUAL</span></b><span>World + config · in progress</span></div>' +
+            '<div class="bk-right"><span class="bk-size">~1.25 GB</span>' +
+            '<button class="mini" data-restore aria-label="Restore backup" title="Restore"><svg class="ic"><use href="#i-restore"/></svg></button>' +
+            '<button class="mini danger" data-del aria-label="Delete backup" title="Delete"><svg class="ic"><use href="#i-trash"/></svg></button></div>';
+          $("#backupList").prepend(row);
+          recalcBackups();
+          addLog("info", "Manual backup started — overworld-foundry/backups");
+          toast("Backup started · 1.25 GB");
+          setTimeout(() => {
+            if (!row.isConnected) return;
+            row.classList.remove("fresh");
+            row.querySelector(".bk-size").textContent = "1.25 GB";
+            row.querySelector(".bk-when > span").textContent = "MANUAL · complete · world + config";
+            addLog("sys", "Backup complete — 1.25 GB");
+            toast("Backup complete · 1.25 GB");
+          }, 2600);
+        });
+        $("#backupList").addEventListener("click", (e) => {
+          const restore = e.target.closest("[data-restore]");
+          const del = e.target.closest("[data-del]");
+          if (restore) {
+            toast("Snapshot staged — restart required to restore");
+            addLog("warn", "Restore staged: latest snapshot · restart to apply");
+            body.scrollTop = 0;
+          } else if (del) {
+            const row = del.closest(".bk");
+            const when = row.querySelector(".bk-when b").childNodes[0].textContent.trim();
+            row.remove();
+            recalcBackups();
+            addLog("warn", "Backup removed: " + when);
+            toast("Backup deleted · " + when);
+          }
+        });
+        $("#quickBackup").addEventListener("click", () => {
+          $("#newBackup").click();
+          setTab("backups");
+        });
+
+        /* ── menu ── */
+        const menu = $("#menu"),
+          menuBtn = $("#menuBtn");
+        function closeMenu() {
+          menu.hidden = true;
+          menuBtn.setAttribute("aria-expanded", "false");
+          const del = $("#deleteBtn");
+          if (del.dataset.confirm === "true") {
+            delete del.dataset.confirm;
+            $("#deleteLabel").textContent = "Delete instance";
+          }
+        }
+        menuBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const open = menu.hidden;
+          menu.hidden = !open;
+          menuBtn.setAttribute("aria-expanded", String(open));
+        });
+        document.addEventListener("click", (e) => {
+          if (!menu.hidden && !e.target.closest("#menu") && !e.target.closest("#menuBtn")) closeMenu();
+        });
+        menu.addEventListener("click", (e) => {
+          const btn = e.target.closest("button");
+          if (!btn) return;
+          if (btn.id === "deleteBtn") {
+            if (btn.dataset.confirm !== "true") {
+              btn.dataset.confirm = "true";
+              $("#deleteLabel").textContent = "Click again to delete";
+              return;
+            }
+            closeMenu();
+            toast("Deletion queued · recoverable for 30 days");
+            addLog("warn", "Instance deletion queued (trash, 30-day retention)");
+            return;
+          }
+          if (btn.id === "menuVerify") {
+            closeMenu();
+            setTab("files");
+            setTimeout(() => $("#verifyBtn").click(), 60);
+            return;
+          }
+          if (btn.dataset.toast) {
+            toast(btn.dataset.toast);
+            closeMenu();
+          }
+        });
+        document.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") {
+            if (!menu.hidden) {
+              closeMenu();
+              return;
+            }
+            closePanel();
+          }
+          if (e.key === "Enter" && !e.target.closest("input,select,button,textarea")) {
+            setRunning(!state.running);
+          }
+        });
+
+        /* ── copy path ── */
+        $("#copyPath").addEventListener("click", () => {
+          navigator.clipboard?.writeText("C:\\Users\\Player\\AppData\\Roaming\\Industrialis\\instances\\overworld-foundry").catch(() => {});
+          toast("Instance path copied");
+        });
+        $("#instPath").addEventListener("click", () => {
+          navigator.clipboard?.writeText($("#instPath").textContent).catch(() => {});
+          toast("Instance path copied");
+        });
+        document.addEventListener("click", (e) => {
+          const el = e.target.closest("[data-toast]");
+          if (el && !el.closest("#menu")) toast(el.dataset.toast);
+        });
+
+        /* ── close ── */
+        function closePanel() {
+          parent.postMessage("close-panel", "*");
+        }
+        $("#closeBtn").addEventListener("click", closePanel);
+
+        renderLogs();
+      })();
+    </script>
+  </body>
+</html>

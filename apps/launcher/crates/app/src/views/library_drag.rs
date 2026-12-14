@@ -1,5 +1,9 @@
 //! Live insertion preview; only the final drop writes the shared group order.
-use super::{library_groups::DraggedInstance, LauncherRoot};
+use super::{
+    instance_tile::{LibraryView, TileLayout},
+    library_groups::DraggedInstance,
+    LauncherRoot,
+};
 use gpui::{canvas, div, prelude::*, px, Bounds, Context, Div, DragMoveEvent, Pixels};
 use industrialis_backend::{groups::GroupChange, instances::InstanceInfo};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -19,7 +23,6 @@ pub(super) struct LibraryDrag {
     pub source: Option<String>,
     pub target: Option<DropTarget>,
     pub focus: Option<gpui::FocusHandle>,
-    height: f32,
     geometry: Rc<RefCell<Geometry>>,
 }
 impl LibraryDrag {
@@ -52,8 +55,7 @@ impl LibraryDrag {
             .debug_selector(|| "instance-drop-placeholder".into())
             .aria_label("Instance drop position")
             .relative()
-            .w(px(super::instance_tile::TILE_WIDTH))
-            .h(px(self.height.max(super::instance_tile::TILE_HEIGHT)))
+            .w_full()
             .flex_shrink_0()
             .rounded(px(8.))
             .border_2()
@@ -79,14 +81,6 @@ impl LauncherRoot {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) {
-        let geometry = self.workspace_ui.drag.geometry.borrow();
-        let height = geometry
-            .tiles
-            .get(&drag.id)
-            .map(|b| f32::from(b.size.height))
-            .unwrap_or(super::instance_tile::TILE_HEIGHT);
-        drop(geometry);
-        self.workspace_ui.drag.height = height;
         self.workspace_ui.drag.source = Some(drag.id.clone());
         self.workspace_ui.drag.target = None;
         self.workspace_ui.menu = None;
@@ -170,7 +164,25 @@ impl LauncherRoot {
                 distance(a).total_cmp(&distance(b))
             });
         let index = closest
-            .map(|(i, bounds)| i + usize::from(p.x > bounds.center().x || p.y > bounds.bottom()))
+            .map(|(i, bounds)| {
+                let center = bounds.center();
+                let after = if self.selected_id.is_none()
+                    && matches!(
+                        self.workspace_ui.library_view,
+                        LibraryView::Grid | LibraryView::Posters
+                    ) {
+                    let dx = f32::from(p.x - center.x) / f32::from(bounds.size.width).max(1.);
+                    let dy = f32::from(p.y - center.y) / f32::from(bounds.size.height).max(1.);
+                    if dx.abs() > dy.abs() {
+                        dx > 0.
+                    } else {
+                        dy > 0.
+                    }
+                } else {
+                    p.y > center.y
+                };
+                i + usize::from(after)
+            })
             .unwrap_or(0);
         let before = ids.iter().skip(index).find(|id| **id != source).cloned();
         drop(geometry);
@@ -198,6 +210,7 @@ impl LauncherRoot {
         group: &str,
         mut items: Vec<&InstanceInfo>,
         slot_hints: &HashMap<String, String>,
+        full_size: Option<(f32, f32)>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let preview = self.workspace_ui.drag.target.as_ref();
@@ -213,33 +226,100 @@ impl LauncherRoot {
                 .and_then(|before| ids.iter().position(|id| id == before))
                 .unwrap_or(ids.len())
         });
+        let count = items.len() + usize::from(insertion.is_some());
+        let view = full_size.map(|_| self.workspace_ui.library_view);
+        let (width, height) = full_size.unwrap_or_default();
+        let width = (width - 32.).max(1.);
+        let columns = match view {
+            Some(LibraryView::Grid) => {
+                let capacity = ((width + 12.) / 270.).floor().max(1.) as usize;
+                // Give a small collection two generous rows even on a wide display.
+                let rows = count.div_ceil(capacity).max(if count >= 5 { 2 } else { 1 });
+                count.div_ceil(rows).clamp(capacity.min(3), capacity)
+            }
+            Some(LibraryView::Posters) => {
+                (((width + 12.) / 140.).floor() as usize).clamp(1, count.max(5))
+            }
+            _ => 1,
+        };
+        let cell_width = (width + 12.) / columns as f32 - 12.;
+        let regular = match view {
+            None => TileLayout::Compact,
+            Some(LibraryView::Grid) => {
+                let rows = count.div_ceil(columns).clamp(1, 2) as f32;
+                let limit = ((height + 12.) / rows - 12.).clamp(156., 440.);
+                TileLayout::Cover((cell_width * 0.49 + 65.).clamp(156., limit))
+            }
+            Some(LibraryView::Posters) => {
+                TileLayout::Poster((cell_width * 2.3).clamp(260., height.clamp(260., 530.)))
+            }
+            Some(LibraryView::Details) => TileLayout::Details,
+            Some(LibraryView::Spotlight) => TileLayout::Row,
+        };
+        let spotlight = view == Some(LibraryView::Spotlight) && count > 0;
+        let featured = items
+            .iter()
+            .position(|item| self.workspace_ui.favorites.contains(&item.id))
+            .unwrap_or(0);
+        let feature_height = ((count.saturating_sub(1).clamp(3, 6) * 80) - 8) as f32;
         let mut children = Vec::new();
+        let mut feature = None;
         for index in 0..=items.len() {
             if insertion == Some(index) {
                 children.push(
                     self.workspace_ui
                         .drag
                         .placeholder(target_here.clone().unwrap(), &self.theme)
+                        .h(px(regular.height()))
                         .into_any_element(),
                 );
             }
             if let Some(info) = items.get(index) {
-                // Reserve the source's geometry during cross-group moves so the
-                // target group does not jump vertically while the pointer moves.
-                children.push(
+                let highlighted = spotlight && index == featured;
+                let layout = if highlighted {
+                    TileLayout::Feature(feature_height)
+                } else {
+                    regular
+                };
+                let tile = div()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .when(
+                        preview.is_some() && Some(info.id.as_str()) == source,
+                        |tile| tile.opacity(0.25),
+                    )
+                    .child(self.instance_card(
+                        info,
+                        slot_hints.get(&info.id).map(String::as_str),
+                        layout,
+                        cx,
+                    ))
+                    .into_any_element();
+                if highlighted {
+                    feature = Some(tile);
+                } else {
+                    children.push(tile);
+                }
+            }
+        }
+        if let Some(main) = feature {
+            let mut top = div()
+                .flex()
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(main));
+            if !children.is_empty() {
+                let side = children.drain(..children.len().min(6));
+                top = top.child(
                     div()
-                        .when(
-                            preview.is_some() && Some(info.id.as_str()) == source,
-                            |tile| tile.opacity(0.25),
-                        )
-                        .child(self.instance_card(
-                            info,
-                            slot_hints.get(&info.id).map(String::as_str),
-                            cx,
-                        ))
-                        .into_any_element(),
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .children(side),
                 );
             }
+            children.insert(0, top.into_any_element());
         }
         let hover_group = group.to_string();
         let drop_group = group.to_string();
@@ -256,9 +336,10 @@ impl LauncherRoot {
                 group.into()
             })
             .relative()
-            .flex()
-            .flex_wrap()
-            .gap_3()
+            .when(columns > 1, |el| {
+                el.grid().grid_cols(columns as u16).gap_3()
+            })
+            .when(columns == 1, |el| el.flex().flex_col().gap_2())
             .px_1()
             .pb_2()
             .min_h(px(36.))
@@ -292,7 +373,7 @@ mod tests {
             let mut visual = VisualTestContext::from_window(handle.into(), cx);
             let source = visual.debug_bounds("instance-tile:c").unwrap().center();
             let first = visual.debug_bounds("instance-tile:a").unwrap();
-            let target = first.origin + point(px(25.), px(40.));
+            let target = first.origin + point(px(25.), px(18.));
             visual.simulate_mouse_down(source, MouseButton::Left, Default::default());
             visual.simulate_mouse_move(
                 source + point(px(12.), px(10.)),
@@ -304,7 +385,7 @@ mod tests {
                 .debug_bounds("instance-drop-placeholder")
                 .expect("Drag must show a landing slot");
             assert_eq!(ghost.origin.x, first.origin.x);
-            assert_eq!(ghost.size.width, px(crate::views::instance_tile::TILE_WIDTH));
+            assert_eq!(ghost.size.width, first.size.width);
             assert!(
                 root.read_with(&visual, |v, _| !v.groups_ui.busy),
                 "Preview must not write order"
@@ -379,7 +460,7 @@ mod tests {
         fixture.cleanup();
     }
     #[gpui::test]
-    async fn right_half_drop_appends_and_escape_and_outside_drops_do_not_write(
+    async fn bottom_half_drop_appends_and_escape_and_outside_drops_do_not_write(
         cx: &mut TestAppContext,
     ) {
         let fixture = Fixture::new(&["a", "b", "c"]);
@@ -395,7 +476,7 @@ mod tests {
             let outside = point(library.right() - px(24.), library.top() - px(12.));
             let a = visual.debug_bounds("instance-tile:a").unwrap().center();
             let c = visual.debug_bounds("instance-tile:c").unwrap();
-            let target = c.center() + point(px(45.), px(0.));
+            let target = c.center() + point(px(0.), px(18.));
             visual.simulate_mouse_down(a, MouseButton::Left, Default::default());
             visual.simulate_mouse_move(
                 a + point(px(12.), px(10.)),
@@ -423,7 +504,7 @@ mod tests {
             let mut visual = VisualTestContext::from_window(handle.into(), cx);
             let a = visual.debug_bounds("instance-tile:a").unwrap().center();
             let c = visual.debug_bounds("instance-tile:c").unwrap();
-            let target = c.center() + point(px(45.), px(0.));
+            let target = c.center() + point(px(0.), px(18.));
             visual.simulate_mouse_down(a, MouseButton::Left, Default::default());
             visual.simulate_mouse_move(
                 a + point(px(12.), px(10.)),

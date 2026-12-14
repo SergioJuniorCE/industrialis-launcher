@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en" data-palette="industrialis-dark">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Industrialis · Opus inspector studies</title>
+  <link rel="stylesheet" href="palettes.css" />
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      color: var(--text);
+      background: var(--coal);
+      font:
+        14px "Segoe UI",
+        sans-serif;
+    }
+    header,
+    nav,
+    aside,
+    h1,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    header {
+      padding: 12px 2vw;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--edge);
+      background: var(--surface);
+    }
+    h1 {
+      margin: 0;
+      font-size: 17px;
+      gap: 10px;
+    }
+    button,
+    select,
+    a {
+      font:
+        600 13px "Segoe UI",
+        sans-serif;
+      color: var(--text);
+      text-decoration: none;
+      border: 0;
+      cursor: pointer;
+      background: var(--secondary);
+      padding: 8px 10px;
+      border-radius: var(--radius);
+    }
+    button:hover,
+    a:hover {
+      outline: 1px solid var(--gold);
+    }
+    nav {
+      gap: 4px;
+    }
+    nav a {
+      font-variant-numeric: tabular-nums;
+    }
+    a[aria-current],
+    button[aria-pressed="true"] {
+      background: var(--primary);
+      color: var(--ink);
+    }
+    main {
+      display: flex;
+      gap: 18px;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin: 22px auto;
+      padding: 0 14px;
+    }
+    main.grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      max-width: 1780px;
+    }
+    article {
+      width: min(100%, 560px);
+      min-width: 0;
+    }
+    .compact article {
+      width: min(100%, 370px);
+    }
+    .grid article {
+      width: 100%;
+    }
+    .stage {
+      height: 630px;
+      position: relative;
+      overflow: hidden;
+      border-radius: var(--radius);
+      box-shadow: 0 0 0 1px var(--edge);
+      background: var(--surface);
+    }
+    .compact .stage {
+      height: 510px;
+    }
+    .grid .stage {
+      height: auto;
+      aspect-ratio: 560/630;
+    }
+    iframe {
+      display: block;
+      border: none;
+      width: 100%;
+      height: 100%;
+      transform-origin: 0 0;
+    }
+    .grid iframe {
+      width: 560px;
+      height: 630px;
+      transform: scale(var(--scale, 1));
+    }
+    .stage a {
+      position: absolute;
+      inset: 0;
+      background: none;
+      display: none;
+    }
+    .grid .stage a {
+      display: block;
+    }
+    .grid .stage:has(a:hover) {
+      box-shadow: 0 0 0 2px var(--gold);
+    }
+    footer {
+      margin-bottom: 9px;
+      min-height: 28px;
+      justify-content: space-between;
+    }
+    footer span {
+      font-weight: 600;
+    }
+    footer button {
+      padding: 5px 8px;
+      font-size: 12px;
+    }
+    .grid footer button,
+    .grid footer select,
+    [hidden] {
+      display: none;
+    }
+    p {
+      color: var(--soft);
+      text-align: center;
+      font-size: 12px;
+    }
+    @media (max-width: 1120px) {
+      main.grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 720px) {
+      main.grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+      }
+      header {
+        justify-content: center;
+      }
+      nav,
+      aside {
+        justify-content: center;
+      }
+      nav a,
+      button,
+      select {
+        font-size: 12px;
+        padding: 7px 5px;
+      }
+      main {
+        padding: 0 6px;
+      }
+      footer {
+        font-size: 12px;
+      }
+    }
+  </style>
+  <header>
+    <h1><img width="28" src="../apps/launcher/crates/app/assets/brand.png" alt="" />Opus · Instance panels</h1>
+    <nav aria-label="Layout"><a href="#all">All</a></nav>
+    <aside>
+      <select aria-label="Theme" id="palette">
+        <option>Industrialis</option>
+        <option>Midnight</option>
+        <option>Sandstone</option>
+        <option>Monochrome</option>
+        <option>Evangelion</option>
+      </select>
+      <button id="mode">Light mode</button>
+      <button id="compact" aria-pressed="false">Compact</button>
+      <button id="compare" aria-pressed="false">Compare</button>
+    </aside>
+  </header>
+  <main></main>
+  <p>Sample instance · Simulated actions · Changes reset on reload</p>
+  <script>
+    const $ = (s) => document.querySelector(s);
+    const main = $("main"),
+      nav = $("nav");
+    const number = (i) => String(i).padStart(2, "0");
+    let mode = "dark",
+      compare = false,
+      compact = false,
+      second = 2;
+    const fit = new ResizeObserver((entries) => {
+      for (const { target, contentRect } of entries) if (contentRect.width) target.style.setProperty("--scale", contentRect.width / 560);
+    });
+    const cards = Array.from({ length: 10 }, (_, index) => {
+      const id = index + 1;
+      nav.insertAdjacentHTML("beforeend", '<a href="#' + id + '">' + number(id) + "</a>");
+      const card = document.createElement("article");
+      card.innerHTML =
+        '<footer><span></span><select aria-label="Compare with"></select><button>Reset</button></footer><div class="stage"><iframe width="560" height="630"></iframe><a href="#' +
+        id +
+        '"></a></div>';
+      const frame = card.querySelector("iframe"),
+        select = card.querySelector("select");
+      const item = { id, card, frame, select, name: "Design " + number(id) };
+      function label() {
+        card.querySelector("span").textContent = number(id) + " · " + item.name;
+        frame.title = item.name + " inspector";
+        card.querySelector("a").ariaLabel = "Open " + item.name;
+        nav.children[id].title = item.name;
+      }
+      label();
+      function reset() {
+        frame.src = "opus-ten.html?layout=" + id + "&palette=" + document.documentElement.dataset.palette;
+        frame.hidden = false;
+        card.querySelector("button").textContent = "Reset";
+      }
+      select.onchange = () => {
+        second = Number(select.value);
+        show();
+      };
+      card.querySelector("button").onclick = reset;
+      window.addEventListener("message", (event) => {
+        if (event.source !== frame.contentWindow) return;
+        if (event.data === "close-panel") {
+          frame.hidden = true;
+          card.querySelector("button").textContent = "Reopen";
+        } else if (event.data?.layout === id && typeof event.data.name === "string") {
+          item.name = event.data.name;
+          label();
+          for (const option of document.querySelectorAll('article option[value="' + id + '"]')) option.textContent = number(id) + " · " + item.name;
+        }
+      });
+      main.append(card);
+      fit.observe(card.querySelector(".stage"));
+      reset();
+      return item;
+    });
+    function current() {
+      return cards.find((c) => location.hash === "#" + c.id)?.id || 0;
+    }
+    function show() {
+      const selected = current();
+      if (second === selected) second = (selected % cards.length) + 1;
+      main.className = !selected ? "grid" : compact ? "compact" : "";
+      for (const a of nav.children) a.removeAttribute("aria-current");
+      nav.children[selected].setAttribute("aria-current", "page");
+      for (const { id, card, frame, select } of cards) {
+        card.hidden = !!selected && id !== selected && (!compare || id !== second);
+        card.style.order = selected && id === selected ? -1 : 0;
+        frame.inert = !selected || card.hidden;
+        if (!selected && frame.hidden) card.querySelector("button").click();
+        select.hidden = !selected || !compare || id !== second;
+        if (!select.hidden)
+          select.replaceChildren(...cards.filter((c) => c.id !== selected).map((c) => new Option(number(c.id) + " · " + c.name, c.id, false, c.id === second)));
+      }
+      for (const [selector, value] of [
+        ["#compare", compare],
+        ["#compact", compact],
+      ])
+        $(selector).setAttribute("aria-pressed", !!selected && value);
+    }
+    function theme() {
+      const palette = $("#palette").value.toLowerCase() + "-" + mode;
+      document.documentElement.dataset.palette = palette;
+      for (const { frame } of cards) frame.contentWindow.postMessage({ palette }, "*");
+    }
+    $("#palette").onchange = theme;
+    $("#mode").onclick = () => {
+      mode = mode === "light" ? "dark" : "light";
+      $("#mode").textContent = mode === "dark" ? "Light mode" : "Dark mode";
+      theme();
+    };
+    $("#compare").onclick = () => {
+      compare = !current() || !compare;
+      if (!current()) location.hash = "1";
+      show();
+    };
+    $("#compact").onclick = () => {
+      compact = !current() || !compact;
+      if (!current()) location.hash = "1";
+      show();
+    };
+    window.addEventListener("hashchange", () => {
+      show();
+      window.scrollTo(0, 0);
+    });
+    show();
+  </script>
+</html>

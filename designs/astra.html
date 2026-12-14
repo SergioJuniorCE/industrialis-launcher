@@ -1,0 +1,1131 @@
+﻿<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Industrialis · Sky Islands</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    :root {
+      --ink: #103345;
+      --cream: #fffdf1;
+      --gold: #ffda55;
+      --sky: #7cd4eb;
+      --haze: #f0f6d5;
+      --p: 5vw;
+    }
+    body {
+      margin: 0;
+      background: var(--ink);
+      font:
+        15px "Segoe UI Variable",
+        "Segoe UI",
+        sans-serif;
+      color: var(--ink);
+    }
+    button,
+    input,
+    select {
+      font: inherit;
+      color: inherit;
+    }
+    button {
+      display: inline-flex;
+      gap: 0.65em;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      border: none;
+      background: none;
+      font-weight: 650;
+      padding: 0;
+      border-radius: 12px;
+      transition:
+        background 0.15s,
+        transform 0.15s;
+    }
+    button:focus-visible,
+    input:focus-visible,
+    select:focus-visible {
+      outline: 3px solid #eb6e36;
+      outline-offset: 4px;
+    }
+    button:active {
+      transform: scale(0.97);
+    }
+    svg {
+      width: 1.35em;
+      height: 1.35em;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+    #shell {
+      width: 100%;
+      height: 100dvh;
+      min-height: 540px;
+      display: grid;
+      grid-template-rows: clamp(68px, 11vh, 100px) 1fr auto auto;
+      overflow: hidden;
+      position: relative;
+      isolation: isolate;
+      background: linear-gradient(168deg, var(--sky), var(--haze) 78%);
+    }
+    #sky {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: -1;
+      image-rendering: pixelated;
+    }
+    header,
+    footer,
+    nav,
+    .row,
+    .meta,
+    .brand,
+    .shelfTitle {
+      display: flex;
+      align-items: center;
+    }
+    header,
+    footer {
+      padding: 0 var(--p);
+      justify-content: space-between;
+      gap: 15px;
+    }
+    header {
+      z-index: 2;
+    }
+    .brand {
+      font:
+        900 23px "Segoe UI Black",
+        "Arial Black",
+        sans-serif;
+      letter-spacing: -1px;
+      gap: 10px;
+    }
+    .brand svg {
+      width: 34px;
+      height: 37px;
+      fill: currentColor;
+      stroke: none;
+    }
+    nav {
+      gap: 6px;
+    }
+    nav button,
+    #user {
+      padding: 11px 16px;
+    }
+    nav button:hover,
+    #user:hover,
+    .arrows button:hover {
+      background: #ffffff60;
+    }
+    nav button.selected {
+      background: var(--ink);
+      color: white;
+    }
+    #user {
+      padding: 5px 9px 5px 5px;
+      background: #fff8;
+      border-radius: 22px;
+      font-size: 14px;
+    }
+    #user svg {
+      width: 16px;
+    }
+    .face {
+      display: inline-block;
+      width: 32px;
+      height: 32px;
+      position: relative;
+      border-radius: 50%;
+      overflow: hidden;
+      background: #fbaf6b;
+      box-shadow:
+        inset 0 9px #553041,
+        inset 5px 0 #553041,
+        inset -5px 0 #553041,
+        inset 0 -4px #ba5e49;
+    }
+    .face:after {
+      content: "";
+      position: absolute;
+      width: 4px;
+      height: 5px;
+      top: 15px;
+      left: 9px;
+      background: #14243b;
+      box-shadow:
+        10px 0 #14243b,
+        6px -6px #553041;
+    }
+    main {
+      display: flex;
+      align-items: center;
+      position: relative;
+      padding: 0 var(--p);
+      min-height: 0;
+    }
+    #island {
+      position: absolute;
+      width: 57%;
+      height: 115%;
+      right: 1%;
+      top: -5%;
+      object-fit: contain;
+      image-rendering: pixelated;
+      pointer-events: none;
+    }
+    #hero {
+      position: relative;
+      max-width: 48%;
+    }
+    .enter {
+      animation: enter 0.32s ease-out;
+    }
+    @keyframes enter {
+      from {
+        opacity: 0.3;
+        transform: translateY(9px);
+      }
+    }
+    .pack,
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      font-weight: 650;
+    }
+    .pack {
+      font-size: clamp(14px, 1.45vw, 20px);
+    }
+    h1 {
+      font:
+        900 clamp(42px, min(6.8vw, 10.4vh), 110px)/1.02 "Segoe UI Black",
+        "Arial Black",
+        sans-serif;
+      letter-spacing: -0.062em;
+      margin: 1.5vh 0 2.5vh;
+      text-wrap: balance;
+      overflow-wrap: anywhere;
+    }
+    .meta {
+      gap: 18px;
+      font-size: clamp(13px, 1.32vw, 18px);
+    }
+    .meta span {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .meta svg {
+      width: 1.15em;
+    }
+    #shelf {
+      position: relative;
+      padding: 0 var(--p) clamp(21px, 4vh, 46px);
+    }
+    .shelfTitle {
+      justify-content: space-between;
+      margin-bottom: 13px;
+      font-size: 17px;
+      font-weight: 750;
+    }
+    .arrows {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      font-size: 14px;
+    }
+    .arrows button {
+      width: 32px;
+      height: 32px;
+      background: #ffffff8c;
+      border: 1px solid #fff7;
+    }
+    .arrows span {
+      margin-right: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+    #covers {
+      display: flex;
+      gap: 1.45vw;
+    }
+    .tile {
+      min-width: 0;
+      flex: 1;
+      position: relative;
+      border-radius: 16px;
+      overflow: hidden;
+      height: clamp(85px, min(17.6vh, 12.4vw), 205px);
+      box-shadow: 0 4px 0 #132c4733;
+      background: linear-gradient(165deg, var(--a), var(--b));
+      color: white;
+    }
+    .tile.active {
+      outline: 3px solid var(--ink);
+      outline-offset: 3px;
+      box-shadow: 0 0 0 4px white;
+    }
+    .tile:hover {
+      transform: translateY(-3px);
+    }
+    .tile canvas {
+      position: absolute;
+      height: 145%;
+      right: -12%;
+      top: -16%;
+      image-rendering: pixelated;
+    }
+    .tile strong {
+      position: absolute;
+      inset: auto 0 0;
+      text-align: left;
+      font-weight: 750;
+      padding: 36px 14px 12px;
+      background: linear-gradient(transparent, #0f233edb);
+      text-overflow: ellipsis;
+      overflow: hidden;
+      white-space: nowrap;
+      font-size: clamp(14px, 1.5vw, 19px);
+    }
+    .tile.add {
+      flex: 0.52;
+      flex-direction: column;
+      background: #ffffffe0;
+      color: var(--ink);
+      font-size: 14px;
+      gap: 4px;
+    }
+    .add svg {
+      font-size: 22px;
+    }
+    footer {
+      background: var(--ink);
+      color: var(--cream);
+      min-height: clamp(84px, 14vh, 122px);
+    }
+    footer button {
+      padding: 12px 15px;
+      min-height: 45px;
+    }
+    footer button:hover,
+    .subtle {
+      background: #ffffff18;
+    }
+    footer .row {
+      gap: 3px;
+    }
+    #play {
+      min-width: clamp(168px, 21vw, 330px);
+      font-size: clamp(18px, 1.85vw, 24px);
+      background: var(--gold);
+      color: var(--ink);
+      box-shadow: 0 4px #d99330;
+      min-height: clamp(48px, 7.7vh, 70px);
+    }
+    #play:hover {
+      background: #ffe985;
+    }
+    #play svg {
+      fill: currentColor;
+      width: 1em;
+    }
+    #play:active {
+      box-shadow: none;
+    }
+    #state {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 650;
+      margin-right: auto;
+    }
+    #state:before {
+      content: "";
+      height: 9px;
+      width: 9px;
+      border-radius: 100%;
+      background: #6ce1a8;
+      box-shadow: 0 0 0 4px #6ce1a81a;
+    }
+    dialog {
+      width: min(740px, 92vw);
+      background: var(--cream);
+      color: var(--ink);
+      padding: 0;
+      border: none;
+      border-radius: 24px;
+      max-height: 88dvh;
+      box-shadow: 0 32px 100px #10273a62;
+      overscroll-behavior: contain;
+    }
+    dialog::backdrop {
+      background: #0b273f8c;
+      backdrop-filter: blur(7px);
+    }
+    dialog[open] {
+      animation: enter 0.16s ease-out;
+    }
+    dialog header {
+      padding: 24px 30px 16px;
+      position: sticky;
+      top: 0;
+      background: var(--cream);
+    }
+    h2 {
+      margin: 0;
+      font-size: 28px;
+      letter-spacing: -1px;
+    }
+    dialog button {
+      background: #e2ebdf;
+      padding: 10px 14px;
+    }
+    dialog button:hover {
+      background: #cfdfd4;
+    }
+    dialog .primary {
+      background: var(--ink);
+      color: white;
+    }
+    dialog .primary:hover {
+      background: #245265;
+    }
+    #panel {
+      padding: 4px 30px 28px;
+    }
+    #panel .row {
+      justify-content: space-between;
+      padding: 15px 0;
+      border-top: 1px solid #10334522;
+      gap: 15px;
+    }
+    #panel .row > div {
+      min-width: 0;
+      overflow-wrap: anywhere;
+    }
+    #panel small {
+      display: block;
+      font-size: 14px;
+      color: #4d6271;
+      margin-top: 4px;
+    }
+    #panel .tabs {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin: 0 0 20px;
+    }
+    input,
+    select {
+      max-width: 50%;
+      border: 1px solid #10334544;
+      border-radius: 10px;
+      padding: 9px;
+      background: white;
+      accent-color: var(--ink);
+    }
+    input[type="checkbox"] {
+      width: 22px;
+      height: 22px;
+    }
+    pre {
+      font-size: 13px;
+      background: var(--ink);
+      color: #cef6e9;
+      border-radius: 14px;
+      padding: 18px;
+      white-space: pre-wrap;
+    }
+    @media (max-width: 1000px) {
+      :root {
+        --p: 4vw;
+      }
+      nav button {
+        padding: 10px 12px;
+      }
+      footer button {
+        padding: 10px;
+      }
+      #island {
+        right: 0;
+      }
+      .tile.add {
+        flex: 0.65;
+      }
+      .brand {
+        font-size: 20px;
+      }
+    }
+    @media (max-width: 830px) {
+      .brand span,
+      #user span:last-of-type,
+      footer button span {
+        display: none;
+      }
+      #user svg {
+        display: none;
+      }
+      #hero {
+        max-width: 55%;
+      }
+      .meta {
+        gap: 9px;
+        flex-wrap: wrap;
+      }
+      .tile.add {
+        font-size: 0;
+      }
+      .tile.add svg {
+        font-size: 20px;
+      }
+      .tile strong {
+        padding-inline: 8px;
+      }
+      .tile canvas {
+        right: -35%;
+      }
+    }
+    @media (max-width: 620px) {
+      #shell {
+        min-height: 660px;
+        grid-template-rows: 65px 1fr auto auto;
+      }
+      nav button {
+        font-size: 0;
+      }
+      nav button svg {
+        font-size: 17px;
+      }
+      #hero {
+        max-width: 100%;
+        align-self: start;
+        margin-top: 14px;
+      }
+      h1 {
+        font-size: 40px;
+        margin: 6px 0 12px;
+      }
+      #island {
+        height: 75%;
+        width: 100%;
+        top: 32%;
+      }
+      .tile:nth-child(4),
+      .tile:nth-child(3) {
+        display: none;
+      }
+      .tile.add {
+        flex: 0.4;
+      }
+      footer {
+        gap: 8px;
+      }
+      #state {
+        display: none;
+      }
+      #play {
+        min-width: 38%;
+        font-size: 16px;
+      }
+      #panel {
+        padding: 2px 16px 20px;
+      }
+      dialog header {
+        padding: 20px 16px;
+      }
+      #panel .row {
+        flex-wrap: wrap;
+      }
+      .tile canvas {
+        right: -22%;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+  </style>
+  <div id="shell">
+    <canvas id="sky" width="480" height="300"></canvas>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 32 34" aria-hidden="true"><path d="M1 8 16 0l15 8-7 4-8-4-8 4zM1 11l7 4v7l5 3V14l6-3v23L1 24zm21 4 9-5v14l-9 5z" /></svg
+        ><span>Industrialis</span>
+      </div>
+      <nav aria-label="Launcher"></nav>
+      <button id="user" onclick="openPanel('Accounts')"><span class="face"></span><span id="username">Mika</span><i data-icon="down"></i></button>
+    </header>
+    <main>
+      <canvas id="island" width="560" height="418"></canvas>
+      <div id="hero"></div>
+    </main>
+    <div id="shelf">
+      <div class="shelfTitle">
+        My instances
+        <div class="arrows">
+          <span id="count"></span><button aria-label="Previous instance" onclick="step(-1)" data-icon="left"></button
+          ><button aria-label="Next instance" onclick="step(1)" data-icon="right"></button>
+        </div>
+      </div>
+      <div id="covers"></div>
+    </div>
+    <footer>
+      <div id="state" role="status"></div>
+      <div class="row" id="actions"></div>
+      <button id="play" onclick="launch()"></button>
+    </footer>
+  </div>
+  <dialog id="dialog">
+    <header>
+      <h2 id="heading"></h2>
+      <button onclick="dialog.close()" aria-label="Close" data-icon="close"></button>
+    </header>
+    <div id="panel"></div>
+  </dialog>
+  <script>
+    const q = (s) => document.querySelector(s),
+      dialog = q("dialog"),
+      panel = q("#panel");
+    const paths = {
+      boxes: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+      pulse: "M2 12h5l3-9 4 18 3-9h5",
+      settings: "M3 7h7m4 0h7M3 17h12m4 0h2M10 5h4v4h-4zM15 15h4v4h-4z",
+      left: "m15 5-7 7 7 7",
+      right: "m9 5 7 7-7 7",
+      down: "m6 9 6 6 6-6",
+      cube: "m12 2 9 5v10l-9 5-9-5V7zm-9 5 9 5 9-5m-9 5v10",
+      clock: "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2",
+      history: "M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2",
+      close: "m6 6 12 12M6 18 18 6",
+      plus: "M4 12h16M12 4v16",
+      folder: "M2 6h8l2 3h10v11H2z",
+      play: "M6 3v18l15-9z",
+      stop: "M5 5h14v14H5z",
+      wrench: "M13 6a6 6 0 0 1 7-4l-4 4 2 2 4-4a6 6 0 0 1-7 8L6 21a2 2 0 0 1-3-3l9-9z",
+      backup: "M7 18H5a4 4 0 0 1 0-8 7 7 0 0 1 14-1 5 5 0 0 1 0 9h-2m-5 3V11l-4 4m4-4 4 4",
+    };
+    const icon = (k) => '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + paths[k] + '"/></svg>';
+    document.querySelectorAll("[data-icon]").forEach((el) => (el.innerHTML = icon(el.dataset.icon)));
+    q("nav").innerHTML = [
+      ["Instances", "boxes"],
+      ["Processes", "pulse"],
+      ["Settings", "settings"],
+    ]
+      .map(
+        ([k, i], n) => '<button aria-label="' + k + '" class="' + (n ? "" : "selected") + '" onclick="openPanel(\'' + k + "')\">" + icon(i) + k + "</button>",
+      )
+      .join("");
+    q("#actions").innerHTML = [
+      ["Manage", "wrench"],
+      ["Files", "folder"],
+      ["Backups", "backup"],
+    ]
+      .map(([k, i]) => '<button aria-label="' + k + '" onclick="openPanel(\'' + k + "')\">" + icon(i) + "<span>" + k + "</span></button>")
+      .join("");
+    const palettes = [
+      ["#78d2ee", "#fff4c8", "#3e93a1", "#64bc56", "#228450", "#df7846", "#334856", "#42c9ef"],
+      ["#ff9978", "#ffe6af", "#c06457", "#efa94d", "#b63c38", "#f1ca83", "#654156", "#ff762e"],
+      ["#91aaf7", "#faeaff", "#7478bd", "#f3faff", "#33768b", "#a288c3", "#383c76", "#77dbff"],
+      ["#79dcc8", "#f4ffd1", "#348783", "#9ed355", "#117060", "#f6c75b", "#315264", "#53d7b5"],
+    ];
+    let worlds = ["Copper Valley", "Red Mesa", "Frostline", "Verdant"].map((name, i) => ({
+      name,
+      i,
+      ver: ["2.9.0", "2.8.4", "2.9.0", "2.8.0"][i],
+      hours: [128, 43, 17, 9][i],
+      last: ["Yesterday", "3 days ago", "Last week", "Last month"][i],
+      ram: 8,
+      backups: ["Yesterday", "Last Sunday"],
+      mods: [true, true, false],
+    }));
+    let index = 0,
+      current = () => worlds[index],
+      running = null,
+      progress = 0,
+      timer,
+      history = [],
+      autoBackup = true,
+      fullscreen = false,
+      account = "Mika";
+    const esc = (s) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    function random(seed) {
+      return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296;
+    }
+    function backdrop(i) {
+      const [sky, haze, ridge] = palettes[i],
+        ctx = q("#sky").getContext("2d"),
+        rnd = random(987 + i);
+      q("#shell").style.setProperty("--sky", sky);
+      q("#shell").style.setProperty("--haze", haze);
+      ctx.clearRect(0, 0, 480, 300);
+      ctx.fillStyle = "#fffbd8ad";
+      ctx.beginPath();
+      ctx.arc(397, 75, 32, 0, Math.PI * 2);
+      ctx.fill();
+      for (const [x, y, w] of [
+        [-23, 55, 106],
+        [163, 39, 52],
+        [400, 97, 96],
+        [221, 130, 75],
+        [-30, 138, 99],
+        [95, 154, 33],
+        [287, 73, 47],
+      ]) {
+        ctx.fillStyle = "#ffffff75";
+        ctx.fillRect(x, y, w, 4);
+        ctx.fillRect(x + w * 0.2, y - 4, w * 0.63, 4);
+        ctx.fillRect(x + w * 0.35, y - 9, w * 0.26, 5);
+        ctx.fillRect(x + w * 0.77, y + 7, w * 0.34, 2);
+      }
+      for (let j = 0; j < 3; j++) {
+        ctx.fillStyle = ridge;
+        ctx.globalAlpha = 0.13 + j * 0.07;
+        for (let x = 0; x < 480; x += 4) {
+          let y = 185 + j * 29 - 22 * Math.sin(x * 0.027 + j) - 12 * Math.cos(x * 0.065 + j) - rnd() * 5 - 24 * Math.pow(Math.abs(x - 240) / 240, 2);
+          y = Math.floor(y / 4) * 4;
+          ctx.fillRect(x, y, 4, 300 - y);
+          if (j && rnd() > 0.52) {
+            let h = 3 + Math.floor(rnd() * 8);
+            ctx.fillRect(x, y - h, 2, h);
+            ctx.fillRect(x - 2, y - h / 2, 6, h / 2);
+          }
+        }
+      }
+      ctx.globalAlpha = 1;
+    }
+    function island(canvas, i) {
+      const ctx = canvas.getContext("2d"),
+        rnd = random(472 + i),
+        [sky, haze, ridge, grass, leaf, wall, slate, water] = palettes[i];
+      ctx.clearRect(0, 0, 560, 418);
+      ctx.translate(61, 70);
+      ctx.scale(0.78, 0.78);
+      const blocks = new Map(),
+        key = (x, y, z) => x + "," + y + "," + z;
+      function put(x, y, z, c) {
+        blocks.set(key(x, y, z), { x, y, z, c });
+      }
+      function box(x, y, z, w, d, h, c) {
+        for (let a = x; a < x + w; a++) for (let b = y; b < y + d; b++) for (let f = z; f < z + h; f++) put(a, b, f, c);
+      }
+      function shade(c, f) {
+        return (
+          "#" +
+          [1, 3, 5]
+            .map((k) =>
+              Math.min(255, Math.round(parseInt(c.slice(k, k + 2), 16) * f))
+                .toString(16)
+                .padStart(2, "0"),
+            )
+            .join("")
+        );
+      }
+      const stream = (x, y) => x >= 2 && x <= 4 && y >= 0;
+      for (let x = -11; x <= 11; x++)
+        for (let y = -10; y <= 10; y++) {
+          const d = (x / 11) ** 2 + (y / 10) ** 2;
+          if (d > 1 + rnd() * 0.1) continue;
+          const depth = Math.ceil(2 + 6 * (1 - d) + rnd() * 2);
+          for (let z = -depth; z <= 0; z++) {
+            let c = z === 0 ? (stream(x, y) ? water : grass) : z === -1 ? "#ae7750" : z === -2 ? "#825343" : rnd() < 0.06 ? wall : slate;
+            put(x, y, z, shade(c, 0.92 + rnd() * 0.16));
+          }
+          if (stream(x, y) && y === 9) for (let z = -1; z > -12; z--) put(x, 10, z, shade(water, 0.97 + rnd() * 0.22));
+          if (!stream(x, y) && d > 0.56 && rnd() < 0.14) put(x, y, 1, rnd() > 0.5 ? "#ffcf52" : leaf);
+        }
+      function pine(x, y, h) {
+        box(x, y, 1, 1, 1, h, "#81543b");
+        for (let z = 2; z <= h + 1; z++) {
+          const r = z === h + 1 ? 0 : z === 2 && h > 5 ? 2 : 1;
+          for (let a = -r; a <= r; a++)
+            for (let b = -r; b <= r; b++) {
+              if (Math.abs(a) + Math.abs(b) <= r + Number(z % 2 === 0))
+                put(x + a, y + b, z, shade(i === 2 && z >= h ? "#efffff" : leaf, 0.72 + 0.065 * z + rnd() * 0.12));
+            }
+        }
+      }
+      for (const [x, y, h] of [
+        [-9, 0, 6],
+        [-8, 3, 4],
+        [-6, -5, 7],
+        [6, -6, 8],
+        [8, -3, 6],
+        [9, 1, 4],
+        [7, 4, 6],
+        [-3, 7, 4],
+      ])
+        pine(x, y, h);
+      const light = "#ffdd84",
+        trim = "#f5d090";
+      function mill(x, y, w, d, h) {
+        box(x, y, 1, w, d, h, wall);
+        for (let z = 1; z <= h; z++) {
+          for (let a = 0; a < w; a++) put(x + a, y + d - 1, z, z === 1 || a % 3 === 0 ? slate : z % 3 === 1 ? trim : light);
+          for (let b = 0; b < d; b++) put(x + w - 1, y + b, z, z === 1 || b % 3 === 0 ? slate : z % 3 === 1 ? trim : "#ffab43");
+        }
+        box(x - 1, y - 1, h + 1, w + 2, d + 2, 1, slate);
+        for (let a = 1; a < Math.ceil(d / 2); a++) box(x - 1, y + a - 1, h + 1 + a, w + 2, d + 2 - 2 * a, 1, shade(slate, 1.15 + a * 0.05));
+        box(x, y + Math.floor(d / 2), h + 1 + Math.ceil(d / 2), w, 1, 1, trim);
+      }
+      if (i === 0) {
+        mill(-5, -4, 7, 6, 6);
+        mill(-4, 2, 5, 3, 3);
+      }
+      function stack(x, y, h, w) {
+        for (let z = 1; z <= h; z++) box(x, y, z, w, w, 1, z === h ? slate : z === h - 1 || z === h - 4 ? "#ffe2ab" : wall);
+        for (let j = 0; j < 4; j++) box(x + j * 2, y, h + 2 + j * 2, (j % 2) + 1, (j % 2) + 1, (j % 2) + 1, j % 2 ? "#fffeed" : "#e4eff2");
+      }
+      if (i === 1) {
+        // Gantry crane above a sandstone ore mill.
+        mill(-6, 0, 6, 4, 4);
+        for (let z = 1; z <= 12; z++) {
+          for (let x of [-3, -1]) for (let y of [-5, -3]) put(x, y, z, wall);
+          if (z % 3 === 0) box(-3, -5, z, 3, 3, 1, slate);
+          put(-2, -3, z, trim);
+        }
+        box(-7, -5, 12, 15, 2, 1, wall);
+        box(-7, -5, 13, 15, 2, 1, slate);
+        box(-7, -5, 10, 3, 2, 2, slate);
+        box(-2, -4, 10, 3, 2, 2, light);
+        box(6, -5, 6, 1, 1, 6, slate);
+        box(5, -6, 5, 3, 3, 1, wall);
+        box(4, -4, 1, 3, 3, 2, wall);
+      } else if (i === 2) {
+        // Observatory with a split dome and brass telescope.
+        for (let z = 1; z <= 12; z++) {
+          let radius = z <= 6 ? 4.5 : Math.sqrt(30 - (z - 7) ** 2);
+          for (let x = -5; x <= 5; x++)
+            for (let y = -5; y <= 5; y++)
+              if (x * x + y * y <= radius * radius) {
+                let c = z < 6 ? (z === 3 && x % 2 === 0 ? light : slate) : z === 6 ? trim : Math.abs(y) <= 1 ? slate : "#dedafc";
+                put(x - 1, y - 1, z, c);
+              }
+        }
+        for (let x = 0; x < 8; x++) box(x, -2, 9 + Math.floor(x * 0.75), 1, 3, 2, x % 3 === 0 ? trim : slate);
+        box(7, -2, 14, 1, 3, 2, trim);
+        box(8, -2, 14, 1, 3, 2, "#5e9ada");
+        mill(-4, 3, 5, 3, 3);
+      } else if (i === 3) {
+        // Four wooden sails on a green hillside.
+        for (let z = 1; z <= 11; z++) {
+          let r = z < 5 ? 3 : z < 10 ? 2 : 1;
+          box(-2 - r, -2 - r, z, r * 2 + 1, r * 2 + 1, 1, z === 4 || z >= 10 ? slate : trim);
+        }
+        for (let a = 1; a <= 6; a++) {
+          for (let side of [-1, 1]) {
+            put(-2 + a * side, 2, 8, slate);
+            put(-2, 2, 8 + a * side, slate);
+            if (a > 1)
+              for (let k = 1; k <= 2; k++) {
+                put(-2 + a * side, 2, 8 + k * side, "#fff7cf");
+                put(-2 - k * side, 2, 8 + a * side, "#fff7cf");
+              }
+          }
+        }
+        box(-2, 2, 8, 1, 2, 1, wall);
+        mill(3, -4, 4, 4, 4);
+      } else {
+        stack(-4, -4, 13, 2);
+        stack(-1, -4, 11, 2);
+        box(3, -3, 1, 3, 3, 6, slate);
+        box(3, -3, 3, 3, 3, 3, wall);
+        box(3, -3, 4, 3, 3, 1, trim);
+        box(4, -2, 7, 1, 1, 1, slate);
+      }
+      for (let x = -1; x <= 6; x++) {
+        for (let y = 5; y <= 6; y++) put(x, y, 1, shade("#d89c5a", 0.9 + rnd() * 0.18));
+        if (x % 2 === 0) put(x, 5, 2, "#905435");
+      }
+      for (let y = 0; y < 5; y++) put(1, y, 1, "#efbf75");
+      for (const [x, y, z] of [
+        [-10, 7, -4],
+        [11, -5, -5],
+        [8, 9, -2],
+        [-12, -2, 1],
+        [9, 10, -5],
+      ]) {
+        box(x, y, z, 2, 2, 1, slate);
+        box(x, y, z + 1, 2, 2, 1, grass);
+        put(x, y, z - 1, slate);
+      }
+      function face(x, y, c, points) {
+        ctx.fillStyle = c;
+        ctx.strokeStyle = c;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        for (let a = 0; a < points.length; a += 2) ctx.lineTo(x + points[a], y + points[a + 1]);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      const dirs = [
+        [0, 1, 0, 0.85, [-12, -6, 0, 0, 0, 12, -12, 6]],
+        [1, 0, 0, 0.64, [0, 0, 12, -6, 12, 6, 0, 12]],
+        [0, 0, 1, 1.09, [-12, -6, 0, -12, 12, -6, 0, 0]],
+      ];
+      for (const b of [...blocks.values()].sort((a, b) => a.x + a.y + a.z - b.x - b.y - b.z)) {
+        const { x, y, z, c } = b;
+        for (const [dx, dy, dz, f, p] of dirs)
+          if (!blocks.has(key(x + dx, y + dy, z + dz))) face(280 + (x - y) * 12, 199 + (x + y) * 6 - z * 12, shade(c, f), p);
+      }
+    }
+    const art = palettes.map((_, i) => {
+      let c = document.createElement("canvas");
+      c.width = 560;
+      c.height = 418;
+      island(c, i);
+      return c;
+    });
+    function draw() {
+      const w = current(),
+        hero = q("#hero"),
+        canvas = q("#island");
+      backdrop(w.i);
+      canvas.getContext("2d").clearRect(0, 0, 560, 418);
+      canvas.getContext("2d").drawImage(art[w.i], 0, 0);
+      hero.innerHTML =
+        '<div class="pack">' +
+        icon("cube") +
+        "GT New Horizons " +
+        w.ver +
+        "</div><h1>" +
+        esc(w.name) +
+        '</h1><div class="meta"><span>' +
+        icon("clock") +
+        w.hours +
+        " h played</span><span>" +
+        icon("history") +
+        w.last +
+        "</span></div>";
+      if (w.name.length > 16) hero.querySelector("h1").style.fontSize = "clamp(30px,4.2vw,62px)";
+      for (const el of [hero, canvas]) {
+        el.classList.remove("enter");
+        void el.offsetWidth;
+        el.classList.add("enter");
+      }
+      q("#count").textContent = index + 1 + " / " + worlds.length;
+      const covers = q("#covers");
+      covers.replaceChildren();
+      const start = Math.min(Math.max(0, index - (innerWidth <= 620 ? 1 : 3)), Math.max(0, worlds.length - (innerWidth <= 620 ? 2 : 4)));
+      worlds.slice(start, start + 4).forEach((world, k) => {
+        const b = document.createElement("button"),
+          [a, h] = palettes[world.i];
+        b.className = "tile" + (w === world ? " active" : "");
+        b.setAttribute("aria-pressed", w === world);
+        b.style.cssText = "--a:" + a + ";--b:" + h;
+        b.innerHTML = '<canvas width="560" height="418"></canvas><strong>' + esc(world.name) + "</strong>";
+        b.firstChild.getContext("2d").drawImage(art[world.i], 0, 0);
+        b.onclick = () => {
+          index = k + start;
+          draw();
+        };
+        covers.append(b);
+      });
+      covers.insertAdjacentHTML("beforeend", '<button class="tile add" onclick="openPanel(\'New instance\')">' + icon("plus") + "New</button>");
+      statusBar();
+    }
+    function step(n) {
+      index = (index + n + worlds.length) % worlds.length;
+      draw();
+    }
+    function statusBar() {
+      q("#state").textContent = !running
+        ? "Ready to play"
+        : running !== current()
+          ? running.name + " active"
+          : progress < 100
+            ? "Launching… " + progress + "%"
+            : "Game running";
+      q("#play").innerHTML =
+        running === current() ? icon("stop") + (progress < 100 ? "Cancel" : "Stop") : running ? icon("pulse") + "Processes" : icon("play") + "Play";
+      if (dialog.open && q("#heading").textContent === "Processes") openPanel("Processes");
+    }
+    function launch() {
+      if (running && running !== current()) return openPanel("Processes");
+      if (running) {
+        clearInterval(timer);
+        history.unshift(esc(running.name) + (progress === 100 ? " stopped" : " canceled"));
+        if (progress === 100) {
+          running.last = "Just now";
+          if (autoBackup) running.backups.unshift("After playing");
+        }
+        running = null;
+        draw();
+        return;
+      }
+      running = current();
+      progress = 0;
+      statusBar();
+      timer = setInterval(() => {
+        progress += 5;
+        if (progress === 100) clearInterval(timer);
+        statusBar();
+      }, 180);
+    }
+    const row = (name, desc, action = "") => '<div class="row"><div><b>' + name + "</b><small>" + desc + "</small></div>" + action + "</div>";
+    const button = (text, fn, primary = false) => '<button class="' + (primary ? "primary" : "") + '" onclick="' + fn + '">' + text + "</button>";
+    const check = (on, fn) => '<input type="checkbox" aria-label="Enabled" ' + (on ? "checked" : "") + ' onchange="' + fn + '">';
+    function openPanel(page) {
+      if (page === "Instances") {
+        dialog.close();
+        return;
+      }
+      const w = current(),
+        name = esc(w.name);
+      q("#heading").textContent = page;
+      let s = "";
+      switch (page) {
+        case "Accounts":
+          for (const user of ["Mika", "Workshop"])
+            s += row(
+              user,
+              user === "Mika" ? "Microsoft account" : "Offline account",
+              user === account ? "Selected" : button("Switch", "account='" + user + "';q('#username').textContent=account;dialog.close()", true),
+            );
+          break;
+        case "Processes":
+          if (running) {
+            s += row(
+              esc(running.name),
+              progress === 100 ? "Running" : "Launching… " + progress + "%",
+              button(progress === 100 ? "Stop" : "Cancel", "index=worlds.indexOf(running);launch()", true),
+            );
+            s +=
+              "<pre>Java 21  /  " +
+              running.ram +
+              " GB\nChecking game files…" +
+              (progress > 25 ? "\nLoading Forge…" : "") +
+              (progress > 55 ? "\nStarting GT New Horizons " + running.ver : "") +
+              (progress === 100 ? "\nGame ready." : "") +
+              "</pre>";
+          } else s += row("No active games", "Launch an instance to see its console here.", button("Instances", "dialog.close()", true));
+          s += history.map((item) => row(item, "This session")).join("");
+          break;
+        case "Settings":
+          s += row("Automatic backups", "Save a copy when the game closes.", check(autoBackup, "autoBackup=this.checked"));
+          s += row("Fullscreen", "Start the game in fullscreen.", check(fullscreen, "fullscreen=this.checked"));
+          s += row(
+            "Java runtime",
+            "Default for all instances",
+            '<select aria-label="Java runtime" onchange="java=this.value">' +
+              ["Java 21", "Java 17"].map((j) => "<option " + (j === java ? "selected" : "") + ">" + j + "</option>").join("") +
+              "</select>",
+          );
+          s += row("Keyboard shortcuts", "← and → switch instances. Space plays or stops. Escape closes a panel.");
+          break;
+        case "New instance":
+        case "Manage":
+          const add = page === "New instance";
+          s +=
+            '<form onsubmit="save(event,' +
+            add +
+            ')">' +
+            row(
+              "Instance name",
+              "Choose a name for your library.",
+              '<input id="name" aria-label="Instance name" required pattern=".*\\S.*" maxlength="26" value="' +
+                (add ? "" : name.replaceAll('"', "&quot;")) +
+                '" placeholder="New world">',
+            );
+          s += row(
+            "GT New Horizons",
+            "Modpack version",
+            '<select id="version" aria-label="Modpack version">' +
+              ["2.9.0", "2.8.4", "2.8.0"].map((v) => "<option " + (!add && w.ver === v ? "selected" : "") + ">" + v + "</option>").join("") +
+              "</select>",
+          );
+          s += row(
+            "Memory",
+            "Maximum allocation in GB",
+            '<input id="memory" aria-label="Memory in GB" type="number" min="2" max="32" required value="' + (add ? 8 : w.ram) + '">',
+          );
+          s += row(
+            "Cover",
+            "Island landscape",
+            '<select id="land" aria-label="Island landscape">' +
+              ["Copper", "Mesa", "Frost", "Forest"]
+                .map((v, i) => '<option value="' + i + '" ' + ((add ? worlds.length % 4 : w.i) === i ? "selected" : "") + ">" + v + "</option>")
+                .join("") +
+              "</select>",
+          );
+          s += '<button class="primary">' + (add ? "Create instance" : "Save changes") + "</button></form>";
+          if (!add) s += "<br>" + row("Custom mods", w.mods.filter(Boolean).length + " enabled", button("Browse", "openPanel('Mods')"));
+          break;
+        case "Mods":
+          s +=
+            ["JourneyMap", "BetterQuesting", "VisualProspecting"]
+              .map((m, i) => row(m, "Local mod", check(w.mods[i], "current().mods[" + i + "]=this.checked")))
+              .join("") + button("Back to instance", "openPanel('Manage')");
+          break;
+        case "Backups":
+          s += row(name, "Local snapshots", button("Back up now", "current().backups.unshift('Just now');openPanel('Backups')", true));
+          s += w.backups.map((b, i) => row(b, "GT New Horizons " + w.ver, button("Restore", "openPanel('Restore backup')"))).join("");
+          break;
+        case "Restore backup":
+          s = row(
+            "Restore " + name + "?",
+            "This preview simulates restoring the selected snapshot.",
+            button("Restore", "current().last='Restored';draw();dialog.close()", true),
+          );
+          break;
+        case "Files":
+          s += row(name, "Minecraft directory");
+          for (const folder of ["mods", "config", "saves", "logs"])
+            s += row(icon("folder") + " " + folder, "Folder", button("Open", "openPanel('" + folder + "')"));
+          break;
+        default:
+          const files = {
+            mods: ["JourneyMap.jar", "BetterQuesting.jar", "VisualProspecting.jar"],
+            config: ["GregTech.cfg", "options.txt"],
+            saves: [name],
+            logs: ["latest.log"],
+          };
+          s += files[page].map((file) => row(file, "/" + page + "/")).join("") + button("Back to files", "openPanel('Files')");
+      }
+      panel.innerHTML = s;
+      if (!dialog.open) dialog.showModal();
+    }
+    let java = "Java 21";
+    function save(e, add) {
+      e.preventDefault();
+      if (add) {
+        worlds.push({ hours: 0, last: "Never played", backups: [], mods: [true, true, false] });
+        index = worlds.length - 1;
+      }
+      Object.assign(current(), { name: q("#name").value.trim(), i: +q("#land").value, ver: q("#version").value, ram: +q("#memory").value });
+      dialog.close();
+      draw();
+    }
+    dialog.onclick = (e) => {
+      if (e.target === dialog) {
+        const r = dialog.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+      }
+    };
+    document.addEventListener("keydown", (e) => {
+      if (dialog.open || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+        e.preventDefault();
+        step(e.key === "ArrowLeft" ? -1 : 1);
+      }
+      if (e.code === "Space" && !e.repeat && e.target.tagName !== "BUTTON") {
+        e.preventDefault();
+        launch();
+      }
+    });
+    matchMedia("(max-width:620px)").addEventListener("change", draw);
+    draw();
+  </script>
+</html>

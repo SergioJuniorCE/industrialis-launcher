@@ -1,0 +1,4887 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Industrialis — Drafting Table Redesign Concept</title>
+    <style>
+      :root {
+        /* Core Drafting Table Palette (6 intentional ink & paper tokens) */
+        --vellum: #f3efe4;
+        --cardstock: #faf7f0;
+        --linen-tray: #e8e2d2;
+        --india-ink: #171b20;
+        --blueprint: #154b8a;
+        --kiln: #d4421a;
+
+        /* Derived semantic tones */
+        --graphite: #515962;
+        --graphite-soft: #6f7780;
+        --patina: #1b7a65;
+        --patina-tint: rgba(27, 122, 101, 0.11);
+        --brass: #9e6510;
+        --brass-tint: rgba(158, 101, 16, 0.12);
+        --blueprint-tint: rgba(21, 75, 138, 0.085);
+        --blueprint-mid: rgba(21, 75, 138, 0.22);
+        --kiln-tint: rgba(212, 66, 26, 0.1);
+        --rule: rgba(23, 27, 32, 0.16);
+        --rule-strong: rgba(23, 27, 32, 0.34);
+        --rule-ink: #171b20;
+        --grid-line: rgba(21, 75, 138, 0.055);
+        --grid-major: rgba(21, 75, 138, 0.105);
+
+        /* Typography — Zero external deps, DIN + Editorial Serif + Technical Mono */
+        --font-display: "Iowan Old Style", "Palatino Linotype", "Book Antiqua", Georgia, serif;
+        --font-ui: "Bahnschrift", "DIN Alternate", "Segoe UI", system-ui, -apple-system, sans-serif;
+        --font-mono: "Cascadia Mono", "Consolas", "SFMono-Regular", "Liberation Mono", monospace;
+
+        /* Geometry */
+        --rail-w: 248px;
+        --topbar-h: 46px;
+        --dock-h: 58px;
+      }
+
+      body.paper-cotton {
+        --vellum: #f6f5f0;
+        --cardstock: #ffffff;
+        --linen-tray: #eae8e0;
+      }
+
+      body.grid-off {
+        --grid-line: transparent;
+        --grid-major: transparent;
+      }
+
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: var(--vellum);
+        color: var(--india-ink);
+        font-family: var(--font-ui);
+        font-size: 13px;
+        line-height: 1.42;
+        -webkit-font-smoothing: antialiased;
+        user-select: none;
+      }
+
+      /* Subtle architectural drafting grid on the table background */
+      body {
+        background-image:
+          linear-gradient(to right, var(--grid-major) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-major) 1px, transparent 1px),
+          linear-gradient(to right, var(--grid-line) 1px, transparent 1px), linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+        background-size:
+          96px 96px,
+          96px 96px,
+          24px 24px,
+          24px 24px;
+        background-position: -1px -1px;
+      }
+
+      button,
+      input,
+      textarea,
+      select {
+        font-family: inherit;
+        color: inherit;
+      }
+
+      button {
+        background: none;
+        border: none;
+        cursor: pointer;
+      }
+
+      button:focus-visible,
+      input:focus-visible,
+      textarea:focus-visible,
+      select:focus-visible,
+      [tabindex]:focus-visible {
+        outline: 2px solid var(--blueprint);
+        outline-offset: 2px;
+      }
+
+      /* Custom drafting scrollbars */
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(23, 27, 32, 0.22);
+        border: 2px solid transparent;
+        background-clip: content-box;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: rgba(23, 27, 32, 0.42);
+        border: 2px solid transparent;
+        background-clip: content-box;
+      }
+
+      /* =========================================================================
+     APP SHELL
+     ========================================================================= */
+      .app-shell {
+        display: flex;
+        flex-direction: column;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        position: relative;
+      }
+
+      /* Registration marks at the 4 corners of the drafting board */
+      .crop-mark {
+        position: fixed;
+        width: 12px;
+        height: 12px;
+        pointer-events: none;
+        z-index: 60;
+        opacity: 0.35;
+      }
+      .crop-tl {
+        top: 3px;
+        left: 3px;
+        border-top: 1px solid var(--india-ink);
+        border-left: 1px solid var(--india-ink);
+      }
+      .crop-tr {
+        top: 3px;
+        right: 3px;
+        border-top: 1px solid var(--india-ink);
+        border-right: 1px solid var(--india-ink);
+      }
+      .crop-bl {
+        bottom: 3px;
+        left: 3px;
+        border-bottom: 1px solid var(--india-ink);
+        border-left: 1px solid var(--india-ink);
+      }
+      .crop-br {
+        bottom: 3px;
+        right: 3px;
+        border-bottom: 1px solid var(--india-ink);
+        border-right: 1px solid var(--india-ink);
+      }
+
+      /* =========================================================================
+     TOP ARCHITECTURAL RULE BAR
+     ========================================================================= */
+      .topbar {
+        height: var(--topbar-h);
+        flex-shrink: 0;
+        display: flex;
+        align-items: stretch;
+        background: var(--cardstock);
+        border-bottom: 1.5px solid var(--rule-ink);
+        position: relative;
+        z-index: 30;
+      }
+
+      /* Subtle calibrated drafting ruler ticks along the bottom border of the topbar */
+      .topbar::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -4px;
+        height: 3px;
+        background: repeating-linear-gradient(to right, rgba(23, 27, 32, 0.35) 0 1px, transparent 1px 12px);
+        pointer-events: none;
+      }
+
+      .brand-plate {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 0 16px 0 14px;
+        border-right: 1px solid var(--rule-strong);
+        background: var(--linen-tray);
+        min-width: var(--rail-w);
+        flex-shrink: 0;
+      }
+
+      .brand-emblem {
+        width: 28px;
+        height: 28px;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        border: 1.5px solid var(--rule-ink);
+        background: var(--cardstock);
+      }
+
+      .brand-text {
+        display: flex;
+        flex-direction: column;
+        line-height: 1.08;
+      }
+
+      .brand-name {
+        font-family: var(--font-display);
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--india-ink);
+      }
+
+      .brand-rev {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        color: var(--graphite);
+      }
+
+      /* Scale Navigation Tabs */
+      .nav-ruler {
+        display: flex;
+        align-items: stretch;
+        padding-left: 8px;
+        gap: 2px;
+      }
+
+      .nav-tab {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 0 14px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--graphite);
+        transition:
+          color 120ms ease,
+          background-color 120ms ease;
+      }
+
+      .nav-tab svg {
+        width: 15px;
+        height: 15px;
+        stroke-width: 1.75;
+        flex-shrink: 0;
+      }
+
+      .nav-tab:hover {
+        color: var(--india-ink);
+        background: rgba(23, 27, 32, 0.04);
+      }
+
+      .nav-tab.active {
+        color: var(--blueprint);
+        font-weight: 600;
+        background: var(--blueprint-tint);
+      }
+
+      .nav-tab.active::after {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: -1.5px;
+        height: 3px;
+        background: var(--blueprint);
+      }
+
+      .nav-count {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        font-weight: 600;
+        padding: 0 5px;
+        height: 17px;
+        display: inline-flex;
+        align-items: center;
+        border: 1px solid var(--blueprint);
+        color: var(--blueprint);
+        background: var(--cardstock);
+      }
+
+      .nav-count.running {
+        border-color: var(--kiln);
+        color: var(--kiln);
+        background: var(--kiln-tint);
+      }
+
+      .topbar-spacer {
+        flex: 1;
+      }
+
+      .topbar-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 14px;
+      }
+
+      .btn-draft {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        height: 30px;
+        padding: 0 11px;
+        font-size: 12.5px;
+        font-weight: 600;
+        border: 1.5px solid var(--rule-ink);
+        background: var(--cardstock);
+        color: var(--india-ink);
+        box-shadow: 2px 2px 0 rgba(23, 27, 32, 0.12);
+        transition:
+          transform 90ms ease,
+          box-shadow 90ms ease,
+          background-color 120ms ease;
+        white-space: nowrap;
+      }
+
+      .btn-draft:hover:not(:disabled) {
+        background: var(--vellum);
+        transform: translate(-1px, -1px);
+        box-shadow: 3px 3px 0 rgba(23, 27, 32, 0.16);
+      }
+
+      .btn-draft:active:not(:disabled) {
+        transform: translate(1px, 1px);
+        box-shadow: 1px 1px 0 rgba(23, 27, 32, 0.12);
+      }
+
+      .btn-draft:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+        box-shadow: none;
+      }
+
+      .btn-draft.blueprint {
+        border-color: var(--blueprint);
+        color: var(--blueprint);
+        background: var(--blueprint-tint);
+      }
+      .btn-draft.blueprint:hover:not(:disabled) {
+        background: rgba(21, 75, 138, 0.15);
+      }
+
+      .btn-draft.subtle {
+        border: 1px solid var(--rule-strong);
+        box-shadow: none;
+        font-weight: 500;
+      }
+      .btn-draft.subtle:hover:not(:disabled) {
+        transform: none;
+        box-shadow: none;
+        border-color: var(--rule-ink);
+        background: var(--linen-tray);
+      }
+
+      .btn-draft.danger {
+        border-color: var(--kiln);
+        color: var(--kiln);
+      }
+      .btn-draft.danger:hover:not(:disabled) {
+        background: var(--kiln-tint);
+      }
+
+      /* Account Stamp in Topbar */
+      .account-stamp {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        height: 30px;
+        padding: 0 10px 0 6px;
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--india-ink);
+        transition:
+          border-color 120ms ease,
+          background-color 120ms ease;
+      }
+
+      .account-stamp:hover {
+        border-color: var(--rule-ink);
+        background: var(--linen-tray);
+      }
+
+      .skin-face {
+        width: 19px;
+        height: 19px;
+        border: 1px solid var(--rule-ink);
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        font-family: var(--font-mono);
+        font-size: 10px;
+        font-weight: 700;
+        background: var(--blueprint);
+        color: var(--cardstock);
+      }
+
+      .account-popover {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        width: 248px;
+        background: var(--cardstock);
+        border: 1.5px solid var(--rule-ink);
+        box-shadow: 4px 4px 0 rgba(23, 27, 32, 0.16);
+        z-index: 80;
+        display: none;
+        flex-direction: column;
+      }
+
+      .account-popover.open {
+        display: flex;
+      }
+
+      .popover-head {
+        padding: 8px 10px;
+        background: var(--linen-tray);
+        border-bottom: 1px solid var(--rule-strong);
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--graphite);
+        display: flex;
+        justify-content: space-between;
+      }
+
+      .popover-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        text-align: left;
+        border-bottom: 1px solid var(--rule);
+        font-size: 12.5px;
+      }
+
+      .popover-row:hover {
+        background: var(--blueprint-tint);
+      }
+      .popover-row.selected {
+        background: var(--vellum);
+        font-weight: 600;
+      }
+
+      .popover-foot {
+        padding: 7px 10px;
+        font-size: 12px;
+        color: var(--blueprint);
+        font-weight: 600;
+        text-align: left;
+      }
+      .popover-foot:hover {
+        background: var(--blueprint-tint);
+      }
+
+      /* =========================================================================
+     MAIN WORKSPACE CONTAINER
+     ========================================================================= */
+      .main-stage {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        overflow: hidden;
+        position: relative;
+      }
+
+      .view-screen {
+        display: none;
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+      }
+
+      .view-screen.active {
+        display: flex;
+      }
+
+      /* =========================================================================
+     INSTANCES WORKBENCH: SPECIMEN INDEX + PINNED BLUEPRINT FOLIO
+     ========================================================================= */
+      .instances-layout {
+        display: flex;
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+      }
+
+      /* Left Specimen Index Rail */
+      .specimen-rail {
+        width: var(--rail-w);
+        flex-shrink: 0;
+        display: flex;
+        flex-direction: column;
+        background: rgba(232, 226, 210, 0.62);
+        border-right: 1.5px solid var(--rule-ink);
+        min-height: 0;
+        position: relative;
+      }
+
+      .rail-search-bar {
+        padding: 10px 10px 8px;
+        border-bottom: 1px solid var(--rule-strong);
+        background: var(--linen-tray);
+        display: flex;
+        gap: 6px;
+        align-items: center;
+      }
+
+      .draft-input {
+        width: 100%;
+        height: 29px;
+        padding: 0 9px;
+        font-size: 12.5px;
+        background: var(--cardstock);
+        border: 1px solid var(--rule-strong);
+        color: var(--india-ink);
+        transition: border-color 120ms ease;
+      }
+
+      .draft-input:focus {
+        outline: none;
+        border-color: var(--blueprint);
+        box-shadow: inset 0 0 0 1px var(--blueprint);
+      }
+
+      .draft-input::placeholder {
+        color: var(--graphite-soft);
+      }
+
+      .specimen-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 8px 8px 12px;
+      }
+
+      .group-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        width: 100%;
+        padding: 6px 6px 4px;
+        margin-top: 6px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--graphite);
+        border-bottom: 1px dashed var(--rule-strong);
+        text-align: left;
+      }
+
+      .group-header:first-child {
+        margin-top: 0;
+      }
+      .group-header:hover {
+        color: var(--india-ink);
+      }
+
+      .group-count {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--graphite-soft);
+      }
+
+      .group-items {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 6px 0 4px;
+      }
+
+      .group-items.collapsed {
+        display: none;
+      }
+
+      .specimen-item {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        width: 100%;
+        padding: 8px 9px 8px 10px;
+        text-align: left;
+        background: rgba(250, 247, 240, 0.58);
+        border: 1px solid var(--rule);
+        transition:
+          background-color 110ms ease,
+          border-color 110ms ease;
+      }
+
+      .specimen-item:hover {
+        background: var(--cardstock);
+        border-color: var(--rule-strong);
+      }
+
+      .specimen-item.selected {
+        background: var(--cardstock);
+        border: 1.5px solid var(--rule-ink);
+        box-shadow: 2px 2px 0 rgba(21, 75, 138, 0.22);
+      }
+
+      .specimen-item.selected::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 3.5px;
+        background: var(--blueprint);
+      }
+
+      .specimen-item.is-running.selected::before,
+      .specimen-item.is-running::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 3.5px;
+        background: var(--kiln);
+      }
+
+      .specimen-glyph {
+        width: 30px;
+        height: 30px;
+        flex-shrink: 0;
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        display: grid;
+        place-items: center;
+      }
+
+      .specimen-meta {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .specimen-name {
+        display: block;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--india-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .specimen-sub {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 2px;
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--graphite);
+      }
+
+      .status-lamp {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        flex-shrink: 0;
+        border: 1px solid rgba(23, 27, 32, 0.35);
+        background: transparent;
+      }
+
+      .status-lamp.running {
+        background: var(--kiln);
+        border-color: var(--kiln);
+        box-shadow: 0 0 0 2px var(--kiln-tint);
+      }
+
+      .status-lamp.launching {
+        background: var(--brass);
+        border-color: var(--brass);
+        animation: pulse-lamp 1s infinite ease-in-out;
+      }
+
+      .status-lamp.update {
+        background: var(--blueprint);
+        border-color: var(--blueprint);
+      }
+
+      @keyframes pulse-lamp {
+        0%,
+        100% {
+          opacity: 1;
+        }
+        50% {
+          opacity: 0.35;
+        }
+      }
+
+      .slot-tag {
+        font-family: var(--font-mono);
+        font-size: 9.5px;
+        color: var(--graphite-soft);
+        border: 1px solid var(--rule);
+        padding: 0 3px;
+        background: var(--vellum);
+        flex-shrink: 0;
+      }
+
+      .rail-footer {
+        padding: 7px 10px;
+        border-top: 1px solid var(--rule-strong);
+        background: var(--linen-tray);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--graphite);
+      }
+
+      /* Right Stage: Pinned Blueprint Folio + Bottom Title Block */
+      .folio-column {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .folio-desk-pad {
+        flex: 1;
+        min-height: 0;
+        padding: 12px 14px 10px;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      /* The elevated Bristol Blueprint Sheet */
+      .folio-sheet {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--cardstock);
+        border: 1.5px solid var(--rule-ink);
+        box-shadow: 3px 3px 0 rgba(23, 27, 32, 0.11);
+        overflow: hidden;
+        position: relative;
+      }
+
+      /* Specimen Hero Banner with Original Technical Illustration */
+      .folio-hero {
+        display: flex;
+        align-items: stretch;
+        border-bottom: 1.5px solid var(--rule-ink);
+        background: linear-gradient(180deg, rgba(243, 239, 228, 0.55) 0%, var(--cardstock) 100%);
+        min-height: 102px;
+        flex-shrink: 0;
+        position: relative;
+      }
+
+      .folio-schematic-box {
+        width: 196px;
+        flex-shrink: 0;
+        border-right: 1px solid var(--rule-strong);
+        background:
+          linear-gradient(to right, rgba(21, 75, 138, 0.06) 1px, transparent 1px), linear-gradient(to bottom, rgba(21, 75, 138, 0.06) 1px, transparent 1px),
+          #f5f2e9;
+        background-size: 16px 16px;
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 6px 10px;
+        overflow: hidden;
+      }
+
+      .schematic-plate-no {
+        position: absolute;
+        top: 4px;
+        left: 6px;
+        font-family: var(--font-mono);
+        font-size: 9px;
+        color: var(--blueprint);
+        opacity: 0.8;
+      }
+
+      .schematic-scale {
+        position: absolute;
+        bottom: 4px;
+        right: 6px;
+        font-family: var(--font-mono);
+        font-size: 9px;
+        color: var(--graphite-soft);
+      }
+
+      .schematic-svg {
+        width: 100%;
+        height: 88px;
+        display: block;
+      }
+
+      /* Live animated schematic states when running/launching */
+      .folio-hero.is-running .coil-active,
+      .folio-hero.is-launching .coil-active {
+        stroke: var(--kiln);
+        transition: stroke 350ms ease;
+      }
+      .folio-hero.is-running .core-glow {
+        fill: rgba(212, 66, 26, 0.22);
+        stroke: var(--kiln);
+      }
+      .folio-hero.is-running .rotor-spin {
+        transform-origin: center;
+        transform-box: fill-box;
+        animation: slow-spin 4s linear infinite;
+      }
+      .folio-hero.is-running .flow-dash {
+        stroke: var(--blueprint);
+        animation: dash-flow 1.4s linear infinite;
+      }
+      .folio-hero.is-running .chevron-lit {
+        fill: var(--kiln);
+        stroke: var(--kiln);
+      }
+
+      @keyframes slow-spin {
+        from {
+          transform: rotate(0deg);
+        }
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @keyframes dash-flow {
+        from {
+          stroke-dashoffset: 16;
+        }
+        to {
+          stroke-dashoffset: 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .folio-hero.is-running .rotor-spin,
+        .folio-hero.is-running .flow-dash,
+        .status-lamp.launching {
+          animation: none !important;
+        }
+      }
+
+      .folio-hero-info {
+        flex: 1;
+        min-width: 0;
+        padding: 11px 16px 10px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+      }
+
+      .folio-title-row {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .folio-title-wrap {
+        min-width: 0;
+      }
+
+      .folio-title {
+        font-family: var(--font-display);
+        font-size: 22px;
+        font-weight: 700;
+        line-height: 1.15;
+        letter-spacing: -0.02em;
+        color: var(--india-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .folio-meta-strip {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        margin-top: 4px;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--graphite);
+      }
+
+      .meta-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 1px 7px;
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--india-ink);
+      }
+
+      .meta-pill.running {
+        border-color: var(--kiln);
+        background: var(--kiln-tint);
+        color: var(--kiln);
+      }
+      .meta-pill.update {
+        border-color: var(--blueprint);
+        background: var(--blueprint-tint);
+        color: var(--blueprint);
+      }
+      .meta-pill.frozen {
+        border-color: var(--brass);
+        background: var(--brass-tint);
+        color: var(--brass);
+      }
+      .meta-pill.ok {
+        border-color: var(--patina);
+        background: var(--patina-tint);
+        color: var(--patina);
+      }
+
+      /* Sheet Detail Tabs */
+      .sheet-tabs {
+        display: flex;
+        align-items: stretch;
+        border-bottom: 1px solid var(--rule-strong);
+        background: var(--linen-tray);
+        padding: 0 12px;
+        gap: 2px;
+        flex-shrink: 0;
+        overflow-x: auto;
+      }
+
+      .sheet-tab {
+        position: relative;
+        padding: 8px 13px;
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--graphite);
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border-top: 2px solid transparent;
+        transition:
+          color 100ms ease,
+          background-color 100ms ease;
+      }
+
+      .sheet-tab:hover {
+        color: var(--india-ink);
+        background: rgba(250, 247, 240, 0.5);
+      }
+
+      .sheet-tab.active {
+        color: var(--india-ink);
+        font-weight: 700;
+        background: var(--cardstock);
+        border-top: 2px solid var(--blueprint);
+        border-left: 1px solid var(--rule-strong);
+        border-right: 1px solid var(--rule-strong);
+        margin-bottom: -1px;
+        padding-bottom: 9px;
+      }
+
+      .sheet-tab .tab-badge {
+        font-family: var(--font-mono);
+        font-size: 10px;
+        color: var(--blueprint);
+      }
+
+      /* Sheet Scrollable Body */
+      .sheet-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 16px 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .sheet-body.flush {
+        padding: 0;
+        overflow: hidden;
+        gap: 0;
+      }
+
+      /* =========================================================================
+     OVERVIEW / INFO LEDGER
+     ========================================================================= */
+      .spec-ledger {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        border-top: 1.5px solid var(--rule-ink);
+        border-left: 1px solid var(--rule-strong);
+        background: var(--cardstock);
+      }
+
+      .spec-cell {
+        padding: 10px 12px;
+        border-right: 1px solid var(--rule-strong);
+        border-bottom: 1px solid var(--rule-strong);
+        min-width: 0;
+      }
+
+      .spec-label {
+        font-size: 11px;
+        color: var(--graphite);
+        margin-bottom: 3px;
+      }
+
+      .spec-val {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--india-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .spec-val.mono {
+        font-family: var(--font-mono);
+        font-size: 12px;
+      }
+
+      /* Memory Gauge Band */
+      .gauge-panel {
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        padding: 11px 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 7px;
+      }
+
+      .gauge-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        font-size: 12px;
+      }
+
+      .gauge-track {
+        height: 14px;
+        border: 1px solid var(--rule-ink);
+        background: var(--cardstock);
+        position: relative;
+        overflow: hidden;
+      }
+
+      .gauge-ticks {
+        position: absolute;
+        inset: 0;
+        background: repeating-linear-gradient(to right, transparent 0 calc(12.5% - 1px), rgba(23, 27, 32, 0.16) calc(12.5% - 1px) 12.5%);
+        pointer-events: none;
+        z-index: 2;
+      }
+
+      .gauge-min {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        background: rgba(21, 75, 138, 0.25);
+        border-right: 1.5px solid var(--blueprint);
+      }
+
+      .gauge-max {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        background: repeating-linear-gradient(
+          -45deg,
+          rgba(21, 75, 138, 0.14),
+          rgba(21, 75, 138, 0.14) 5px,
+          rgba(21, 75, 138, 0.05) 5px,
+          rgba(21, 75, 138, 0.05) 10px
+        );
+        border-right: 2px solid var(--blueprint);
+      }
+
+      .maint-box {
+        border: 1px solid var(--rule-strong);
+        background: var(--cardstock);
+        display: flex;
+        flex-direction: column;
+      }
+
+      .maint-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--rule);
+      }
+      .maint-row:last-child {
+        border-bottom: none;
+      }
+
+      .maint-title {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--india-ink);
+      }
+      .maint-desc {
+        font-size: 12px;
+        color: var(--graphite);
+        margin-top: 2px;
+      }
+
+      /* =========================================================================
+     SETTINGS SUBTABS + TWEAKS + JAVA
+     ========================================================================= */
+      .subtab-bar {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        padding: 8px 16px;
+        border-bottom: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        flex-shrink: 0;
+        flex-wrap: wrap;
+      }
+
+      .subtab-btn {
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--graphite);
+        border: 1px solid transparent;
+      }
+
+      .subtab-btn:hover {
+        color: var(--india-ink);
+        border-color: var(--rule-strong);
+      }
+
+      .subtab-btn.active {
+        color: var(--blueprint);
+        background: var(--cardstock);
+        border: 1px solid var(--blueprint);
+      }
+
+      .subtab-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .form-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 16px;
+      }
+
+      .field-group {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .field-label {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--india-ink);
+      }
+
+      .field-hint {
+        font-size: 11.5px;
+        color: var(--graphite);
+      }
+
+      .tweak-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 12px;
+        border: 1px solid var(--rule);
+        background: var(--cardstock);
+      }
+      .tweak-row.staged {
+        border-color: var(--blueprint);
+        background: var(--blueprint-tint);
+      }
+
+      .tweak-file {
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--graphite-soft);
+        margin-top: 2px;
+      }
+
+      .choice-group {
+        display: inline-flex;
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        flex-shrink: 0;
+      }
+
+      .choice-btn {
+        padding: 4px 9px;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--graphite);
+        border-right: 1px solid var(--rule-strong);
+      }
+      .choice-btn:last-child {
+        border-right: none;
+      }
+      .choice-btn.active {
+        background: var(--blueprint);
+        color: var(--cardstock);
+      }
+
+      .review-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 12px;
+        border: 1.5px solid var(--blueprint);
+        background: var(--blueprint-tint);
+      }
+
+      .slider-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .slider-row input[type="range"] {
+        flex: 1;
+        accent-color: var(--blueprint);
+        cursor: pointer;
+      }
+
+      .mono-area {
+        width: 100%;
+        min-height: 76px;
+        padding: 8px 10px;
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        line-height: 1.48;
+        background: var(--vellum);
+        border: 1px solid var(--rule-strong);
+        resize: vertical;
+        user-select: text;
+      }
+      .mono-area:focus {
+        outline: none;
+        border-color: var(--blueprint);
+        background: var(--cardstock);
+      }
+
+      /* =========================================================================
+     LOGS / CONSOLE VIEW
+     ========================================================================= */
+      .console-wrap {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .console-toolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        flex-shrink: 0;
+      }
+
+      .console-stream {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 10px 14px;
+        background: #fcfbf7;
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        line-height: 1.55;
+        user-select: text;
+      }
+
+      .log-line {
+        display: flex;
+        gap: 10px;
+        padding: 1px 4px;
+        border-bottom: 1px solid rgba(23, 27, 32, 0.04);
+      }
+
+      .log-num {
+        width: 30px;
+        flex-shrink: 0;
+        text-align: right;
+        color: var(--graphite-soft);
+        user-select: none;
+      }
+
+      .log-text {
+        white-space: pre-wrap;
+        word-break: break-word;
+        color: var(--india-ink);
+      }
+
+      .log-line.warn {
+        background: var(--brass-tint);
+      }
+      .log-line.warn .log-text {
+        color: #754806;
+      }
+      .log-line.error {
+        background: var(--kiln-tint);
+      }
+      .log-line.error .log-text {
+        color: #9e270b;
+        font-weight: 600;
+      }
+      .log-line.system .log-text {
+        color: var(--blueprint);
+        font-weight: 600;
+      }
+
+      /* =========================================================================
+     FILES WORKSPACE (EXPLORER + EASY / ADVANCED EDITOR)
+     ========================================================================= */
+      .files-split {
+        flex: 1;
+        min-height: 0;
+        display: flex;
+        overflow: hidden;
+      }
+
+      .files-tree-pane {
+        width: 230px;
+        flex-shrink: 0;
+        border-right: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      .files-tree-top {
+        padding: 8px;
+        border-bottom: 1px solid var(--rule);
+        display: flex;
+        gap: 5px;
+      }
+
+      .files-tree-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 4px 0;
+      }
+
+      .tree-row {
+        width: 100%;
+        height: 28px;
+        padding: 0 10px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        text-align: left;
+        color: var(--india-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .tree-row:hover {
+        background: rgba(23, 27, 32, 0.05);
+      }
+      .tree-row.selected {
+        background: var(--blueprint-tint);
+        color: var(--blueprint);
+        font-weight: 600;
+      }
+
+      .tree-override-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--kiln);
+        margin-left: auto;
+        flex-shrink: 0;
+      }
+
+      .files-editor-pane {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        background: var(--cardstock);
+      }
+
+      .editor-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 7px 12px;
+        border-bottom: 1px solid var(--rule-strong);
+        background: var(--linen-tray);
+        flex-shrink: 0;
+      }
+
+      .editor-path {
+        font-family: var(--font-mono);
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--india-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .editor-body {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 12px 14px;
+      }
+
+      .code-frame {
+        display: flex;
+        border: 1px solid var(--rule-strong);
+        background: #fcfbf7;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        line-height: 1.55;
+        min-height: 100%;
+      }
+
+      .code-gutter {
+        padding: 10px 8px;
+        text-align: right;
+        color: var(--graphite-soft);
+        background: var(--vellum);
+        border-right: 1px solid var(--rule);
+        user-select: none;
+        min-width: 36px;
+      }
+
+      .code-input {
+        flex: 1;
+        border: none;
+        background: transparent;
+        padding: 10px 12px;
+        font-family: var(--font-mono);
+        font-size: 12px;
+        line-height: 1.55;
+        color: var(--india-ink);
+        resize: none;
+        outline: none;
+        user-select: text;
+        min-height: 240px;
+      }
+
+      .easy-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 12px;
+        border: 1px solid var(--rule);
+        background: var(--vellum);
+        margin-bottom: 8px;
+      }
+
+      /* =========================================================================
+     ADD-ONS & BACKUPS LISTS
+     ========================================================================= */
+      .ledger-table {
+        width: 100%;
+        border-collapse: collapse;
+        border-top: 1.5px solid var(--rule-ink);
+      }
+
+      .ledger-table th {
+        text-align: left;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--graphite);
+        padding: 7px 10px;
+        background: var(--vellum);
+        border-bottom: 1px solid var(--rule-strong);
+      }
+
+      .ledger-table td {
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--rule);
+        font-size: 12.5px;
+        vertical-align: middle;
+      }
+
+      .ledger-table tr:hover td {
+        background: rgba(243, 239, 228, 0.55);
+      }
+
+      .toggle-switch {
+        position: relative;
+        width: 34px;
+        height: 18px;
+        border: 1.5px solid var(--rule-ink);
+        background: var(--linen-tray);
+        display: inline-flex;
+        align-items: center;
+        padding: 2px;
+        transition: background-color 120ms ease;
+        flex-shrink: 0;
+      }
+
+      .toggle-switch::after {
+        content: "";
+        width: 11px;
+        height: 11px;
+        background: var(--india-ink);
+        transition: transform 120ms ease;
+      }
+
+      .toggle-switch.on {
+        background: var(--blueprint);
+        border-color: var(--blueprint);
+      }
+      .toggle-switch.on::after {
+        background: var(--cardstock);
+        transform: translateX(16px);
+      }
+
+      /* =========================================================================
+     BOTTOM ENGINEERING TITLE BLOCK (IGNITION CONSOLE)
+     ========================================================================= */
+      .ignition-dock {
+        height: var(--dock-h);
+        flex-shrink: 0;
+        background: var(--cardstock);
+        border-top: 1.5px solid var(--rule-ink);
+        display: flex;
+        align-items: stretch;
+      }
+
+      .dock-telemetry {
+        flex: 1;
+        min-width: 0;
+        padding: 0 16px;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        background: var(--linen-tray);
+        border-right: 1px solid var(--rule-strong);
+      }
+
+      .dock-stat {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+      }
+
+      .dock-stat-label {
+        font-size: 10px;
+        color: var(--graphite);
+      }
+
+      .dock-stat-val {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--india-ink);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .dock-progress-wrap {
+        flex: 1;
+        min-width: 140px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .dock-progress-head {
+        display: flex;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 11px;
+        color: var(--india-ink);
+      }
+
+      .draft-progress {
+        height: 7px;
+        border: 1px solid var(--rule-ink);
+        background: var(--cardstock);
+        overflow: hidden;
+      }
+
+      .draft-progress-fill {
+        height: 100%;
+        background: var(--kiln);
+        transition: width 220ms ease;
+      }
+      .draft-progress-fill.blue {
+        background: var(--blueprint);
+      }
+
+      .dock-controls {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 0 12px;
+        background: var(--cardstock);
+        flex-shrink: 0;
+      }
+
+      .icon-tool {
+        width: 34px;
+        height: 34px;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        color: var(--india-ink);
+        transition:
+          border-color 110ms ease,
+          background-color 110ms ease;
+      }
+      .icon-tool:hover:not(:disabled) {
+        border-color: var(--rule-ink);
+        background: var(--linen-tray);
+      }
+      .icon-tool:disabled {
+        opacity: 0.4;
+        cursor: not-allowed;
+      }
+      .icon-tool svg {
+        width: 15px;
+        height: 15px;
+      }
+
+      /* Primary Ignition Trigger — THE bold focal anchor of the design */
+      .btn-ignite {
+        height: 38px;
+        min-width: 156px;
+        padding: 0 18px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        font-size: 13.5px;
+        font-weight: 700;
+        letter-spacing: 0.01em;
+        color: var(--cardstock);
+        background: var(--kiln);
+        border: 1.5px solid var(--rule-ink);
+        box-shadow: 2.5px 2.5px 0 var(--rule-ink);
+        transition:
+          transform 90ms ease,
+          box-shadow 90ms ease,
+          background-color 120ms ease;
+      }
+
+      .btn-ignite:hover:not(:disabled) {
+        background: #bf3813;
+        transform: translate(-1px, -1px);
+        box-shadow: 3.5px 3.5px 0 var(--rule-ink);
+      }
+
+      .btn-ignite:active:not(:disabled) {
+        transform: translate(1px, 1px);
+        box-shadow: 1px 1px 0 var(--rule-ink);
+      }
+
+      .btn-ignite.running {
+        background: var(--india-ink);
+        color: var(--cardstock);
+      }
+      .btn-ignite.running:hover {
+        background: #2c333d;
+      }
+
+      .btn-ignite.launching {
+        background: var(--brass);
+        cursor: wait;
+      }
+
+      /* =========================================================================
+     SECONDARY VIEWS: PROCESSES, ACCOUNTS, PREFERENCES
+     ========================================================================= */
+      .secondary-shell {
+        flex: 1;
+        min-height: 0;
+        padding: 14px 16px;
+        display: flex;
+        overflow: hidden;
+      }
+
+      .binder-sheet {
+        flex: 1;
+        min-height: 0;
+        background: var(--cardstock);
+        border: 1.5px solid var(--rule-ink);
+        box-shadow: 3px 3px 0 rgba(23, 27, 32, 0.11);
+        display: flex;
+        overflow: hidden;
+      }
+
+      .binder-sidebar {
+        width: 244px;
+        flex-shrink: 0;
+        background: var(--linen-tray);
+        border-right: 1px solid var(--rule-strong);
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+      }
+
+      .binder-head {
+        padding: 13px 14px 11px;
+        border-bottom: 1.5px solid var(--rule-ink);
+        background: var(--vellum);
+      }
+
+      .binder-title {
+        font-family: var(--font-display);
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+      }
+
+      .binder-sub {
+        font-size: 11.5px;
+        color: var(--graphite);
+        margin-top: 2px;
+      }
+
+      .binder-list {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+      }
+
+      .process-row {
+        width: 100%;
+        text-align: left;
+        padding: 11px 13px;
+        border-bottom: 1px solid var(--rule);
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        background: transparent;
+      }
+      .process-row:hover {
+        background: rgba(250, 247, 240, 0.65);
+      }
+      .process-row.selected {
+        background: var(--cardstock);
+        box-shadow: inset 3.5px 0 0 var(--blueprint);
+      }
+
+      .pref-nav-btn {
+        width: 100%;
+        text-align: left;
+        padding: 9px 14px;
+        font-size: 13px;
+        font-weight: 500;
+        color: var(--graphite);
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        border-bottom: 1px solid var(--rule);
+      }
+      .pref-nav-btn:hover {
+        background: rgba(250, 247, 240, 0.6);
+        color: var(--india-ink);
+      }
+      .pref-nav-btn.active {
+        background: var(--cardstock);
+        color: var(--blueprint);
+        font-weight: 700;
+        box-shadow: inset 3.5px 0 0 var(--blueprint);
+      }
+      .pref-nav-btn svg {
+        width: 15px;
+        height: 15px;
+      }
+
+      .binder-main {
+        flex: 1;
+        min-width: 0;
+        min-height: 0;
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .binder-main-scroll {
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 18px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .accounts-grid {
+        display: grid;
+        grid-template-columns: 1.25fr 1fr;
+        gap: 18px;
+        align-items: start;
+      }
+
+      .plate-box {
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .plate-box h3 {
+        font-family: var(--font-display);
+        font-size: 16px;
+        font-weight: 700;
+        border-bottom: 1px solid var(--rule);
+        padding-bottom: 6px;
+      }
+
+      .device-code-box {
+        border: 1.5px dashed var(--blueprint);
+        background: var(--cardstock);
+        padding: 12px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .device-code-val {
+        font-family: var(--font-mono);
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.14em;
+        color: var(--blueprint);
+      }
+
+      /* =========================================================================
+     MODAL OVERLAY (NEW INSTANCE / PRISM IMPORT / CONFIRM)
+     ========================================================================= */
+      .modal-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(23, 27, 32, 0.42);
+        display: none;
+        align-items: center;
+        justify-content: center;
+        z-index: 100;
+        padding: 20px;
+      }
+
+      .modal-backdrop.open {
+        display: flex;
+      }
+
+      .modal-sheet {
+        width: 100%;
+        max-width: 540px;
+        max-height: 90vh;
+        background: var(--cardstock);
+        border: 2px solid var(--rule-ink);
+        box-shadow: 6px 6px 0 rgba(23, 27, 32, 0.25);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .modal-header {
+        padding: 12px 16px;
+        background: var(--linen-tray);
+        border-bottom: 1.5px solid var(--rule-ink);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .modal-title {
+        font-family: var(--font-display);
+        font-size: 18px;
+        font-weight: 700;
+      }
+
+      .modal-body {
+        padding: 16px;
+        overflow-y: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 13px;
+      }
+
+      .modal-footer {
+        padding: 11px 16px;
+        border-top: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        display: flex;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+
+      .version-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 10px;
+        border: 1px solid var(--rule-strong);
+        background: var(--vellum);
+        text-align: left;
+      }
+      .version-option.selected {
+        border: 1.5px solid var(--blueprint);
+        background: var(--blueprint-tint);
+      }
+
+      /* Toast Notification */
+      .toast-plate {
+        position: fixed;
+        right: 18px;
+        bottom: 70px;
+        z-index: 95;
+        padding: 9px 14px;
+        background: var(--india-ink);
+        color: var(--cardstock);
+        border: 1.5px solid var(--cardstock);
+        box-shadow: 3px 3px 0 rgba(23, 27, 32, 0.25);
+        font-size: 12.5px;
+        font-weight: 500;
+        opacity: 0;
+        transform: translateY(8px);
+        pointer-events: none;
+        transition:
+          opacity 160ms ease,
+          transform 160ms ease;
+      }
+      .toast-plate.show {
+        opacity: 1;
+        transform: translateY(0);
+      }
+
+      /* =========================================================================
+     RESPONSIVE POLISH FOR 960x600 & COMPACT VIEWPORTS
+     ========================================================================= */
+      @media (max-width: 1040px) {
+        :root {
+          --rail-w: 214px;
+          --topbar-h: 44px;
+          --dock-h: 54px;
+        }
+        .brand-plate {
+          padding: 0 10px;
+          gap: 8px;
+        }
+        .brand-name {
+          font-size: 15px;
+        }
+        .nav-tab {
+          padding: 0 10px;
+          font-size: 12.5px;
+        }
+        .folio-desk-pad {
+          padding: 9px 10px 8px;
+        }
+        .folio-hero {
+          min-height: 86px;
+        }
+        .folio-schematic-box {
+          width: 158px;
+          padding: 4px 6px;
+        }
+        .schematic-svg {
+          height: 74px;
+        }
+        .folio-title {
+          font-size: 19px;
+        }
+        .folio-hero-info {
+          padding: 8px 12px;
+        }
+        .sheet-tab {
+          padding: 7px 10px;
+          font-size: 12px;
+        }
+        .sheet-body {
+          padding: 12px 14px;
+          gap: 11px;
+        }
+        .spec-ledger {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .files-tree-pane {
+          width: 192px;
+        }
+        .dock-telemetry {
+          gap: 11px;
+          padding: 0 11px;
+        }
+        .dock-hide-compact {
+          display: none;
+        }
+        .btn-ignite {
+          min-width: 132px;
+          padding: 0 13px;
+          height: 35px;
+          font-size: 13px;
+        }
+        .binder-sidebar {
+          width: 204px;
+        }
+        .accounts-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-height: 640px) {
+        .folio-hero {
+          min-height: 82px;
+        }
+        .schematic-svg {
+          height: 70px;
+        }
+        .folio-title {
+          font-size: 18.5px;
+        }
+        .folio-desk-pad {
+          padding: 8px 10px 7px;
+        }
+        .sheet-body {
+          padding: 11px 14px;
+          gap: 10px;
+        }
+        .spec-cell {
+          padding: 7px 10px;
+        }
+        .gauge-panel {
+          padding: 8px 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="crop-mark crop-tl" aria-hidden="true"></div>
+    <div class="crop-mark crop-tr" aria-hidden="true"></div>
+    <div class="crop-mark crop-bl" aria-hidden="true"></div>
+    <div class="crop-mark crop-br" aria-hidden="true"></div>
+
+    <div class="app-shell">
+      <!-- =======================================================================
+       TOP ARCHITECTURAL RULE BAR
+       ======================================================================= -->
+      <header class="topbar">
+        <div class="brand-plate">
+          <div class="brand-emblem" aria-hidden="true">
+            <!-- Custom Industrialis EBF Blueprint Emblem -->
+            <svg viewBox="0 0 28 28" width="22" height="22" fill="none">
+              <rect x="3" y="4" width="22" height="20" stroke="#171B20" stroke-width="1.6" />
+              <path d="M3 10H25M3 15H25M3 20H25" stroke="#154B8A" stroke-width="1.3" />
+              <rect x="9" y="10" width="10" height="10" fill="#D4421A" fill-opacity="0.18" stroke="#D4421A" stroke-width="1.4" />
+              <path d="M14 4V1M9 4V2M19 4V2" stroke="#171B20" stroke-width="1.4" />
+              <circle cx="14" cy="15" r="2.1" fill="#D4421A" />
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-name">Industrialis</span>
+            <span class="brand-rev">GTNH FOLIO · v0.4.2</span>
+          </div>
+        </div>
+
+        <nav class="nav-ruler" aria-label="Primary sections">
+          <button class="nav-tab active" data-nav="instances">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+              <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
+            </svg>
+            <span>Instances</span>
+          </button>
+          <button class="nav-tab" data-nav="processes">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></svg>
+            <span>Processes</span>
+            <span class="nav-count" id="nav-process-count">2</span>
+          </button>
+          <button class="nav-tab" data-nav="accounts">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+              <circle cx="9" cy="7" r="4" />
+              <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+              <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+            </svg>
+            <span>Accounts</span>
+          </button>
+          <button class="nav-tab" data-nav="preferences">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path
+                d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+              />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span>Preferences</span>
+          </button>
+        </nav>
+
+        <div class="topbar-spacer"></div>
+
+        <div class="topbar-actions">
+          <button class="btn-draft blueprint" id="btn-new-instance">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14" /></svg>
+            <span>New instance</span>
+          </button>
+
+          <div style="position: relative">
+            <button class="account-stamp" id="btn-account-stamp" aria-haspopup="true" aria-expanded="false">
+              <span class="skin-face" id="topbar-skin">G</span>
+              <span id="topbar-account-name">GregTechEng</span>
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+            <div class="account-popover" id="account-popover"></div>
+          </div>
+        </div>
+      </header>
+
+      <!-- =======================================================================
+       MAIN STAGE
+       ======================================================================= -->
+      <main class="main-stage">
+        <!-- VIEW 1: INSTANCES WORKBENCH -->
+        <section class="view-screen active" id="view-instances">
+          <div class="instances-layout">
+            <!-- Left Specimen Index -->
+            <aside class="specimen-rail" aria-label="Instance index">
+              <div class="rail-search-bar">
+                <input class="draft-input" id="instance-filter" type="text" placeholder="Filter instances…" aria-label="Filter instances" />
+              </div>
+              <div class="specimen-list" id="specimen-list"></div>
+              <div class="rail-footer">
+                <span id="rail-summary">4 instances</span>
+                <button id="btn-import-prism-quick" style="color: var(--blueprint); font-weight: 600">Import Prism…</button>
+              </div>
+            </aside>
+
+            <!-- Right Pinned Blueprint Folio + Bottom Ignition Title Block -->
+            <div class="folio-column">
+              <div class="folio-desk-pad">
+                <article class="folio-sheet" id="folio-sheet">
+                  <!-- Populated dynamically -->
+                </article>
+              </div>
+
+              <footer class="ignition-dock" id="ignition-dock">
+                <!-- Populated dynamically -->
+              </footer>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: PROCESSES LEDGER -->
+        <section class="view-screen" id="view-processes">
+          <div class="secondary-shell">
+            <div class="binder-sheet">
+              <aside class="binder-sidebar">
+                <div class="binder-head">
+                  <div class="binder-title">Processes</div>
+                  <div class="binder-sub" id="processes-sub">Background operations & logs</div>
+                </div>
+                <div class="binder-list" id="process-list"></div>
+              </aside>
+              <div class="binder-main" id="process-detail"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: ACCOUNTS PLATE -->
+        <section class="view-screen" id="view-accounts">
+          <div class="secondary-shell">
+            <div class="binder-sheet">
+              <div class="binder-main">
+                <div class="binder-head" style="display: flex; justify-content: space-between; align-items: center">
+                  <div>
+                    <div class="binder-title">Operator accounts</div>
+                    <div class="binder-sub">Microsoft device-code login and offline profiles used to launch GTNH instances</div>
+                  </div>
+                  <span class="meta-pill" id="accounts-count-pill">2 profiles</span>
+                </div>
+                <div class="binder-main-scroll" id="accounts-body"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: PREFERENCES BINDER -->
+        <section class="view-screen" id="view-preferences">
+          <div class="secondary-shell">
+            <div class="binder-sheet">
+              <aside class="binder-sidebar">
+                <div class="binder-head">
+                  <div class="binder-title">Preferences</div>
+                  <div style="margin-top: 8px">
+                    <input class="draft-input" id="pref-search" type="text" placeholder="Search settings…" aria-label="Search preferences" />
+                  </div>
+                </div>
+                <div class="binder-list" id="pref-nav"></div>
+              </aside>
+              <div class="binder-main">
+                <div class="binder-main-scroll" id="pref-body"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- =========================================================================
+     MODAL SHEET (New Instance / Prism Import / Confirm)
+     ========================================================================= -->
+    <div class="modal-backdrop" id="modal-backdrop" role="dialog" aria-modal="true">
+      <div class="modal-sheet" id="modal-sheet"></div>
+    </div>
+
+    <!-- Toast -->
+    <div class="toast-plate" id="toast-plate" role="status" aria-live="polite"></div>
+
+    <script>
+      (() => {
+        /* =========================================================================
+     ORIGINAL TECHNICAL BLUEPRINT ILLUSTRATIONS (INLINE SVG)
+     ========================================================================= */
+        const SCHEMATICS = {
+          ebf: `
+      <svg class="schematic-svg" viewBox="0 0 184 86" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- Dimension lines -->
+        <line x1="16" y1="12" x2="16" y2="74" stroke="#154B8A" stroke-width="0.8" stroke-dasharray="2 2"/>
+        <line x1="12" y1="12" x2="20" y2="12" stroke="#154B8A" stroke-width="0.9"/>
+        <line x1="12" y1="74" x2="20" y2="74" stroke="#154B8A" stroke-width="0.9"/>
+        <text x="6" y="46" fill="#154B8A" font-family="monospace" font-size="7" transform="rotate(-90 6 46)">4.0m</text>
+
+        <!-- Exhaust stack / muffler hatch -->
+        <rect x="64" y="6" width="22" height="7" stroke="#171B20" stroke-width="1.2" fill="#FAF7F0"/>
+        <path class="flow-dash" d="M71 5V1M75 5V0M79 5V1" stroke="#6F7780" stroke-width="1" stroke-dasharray="2 2"/>
+
+        <!-- Outer Heat Proof Machine Casing -->
+        <rect x="34" y="13" width="82" height="61" stroke="#171B20" stroke-width="1.5" fill="#FAF7F0"/>
+        <line x1="34" y1="24" x2="116" y2="24" stroke="#171B20" stroke-width="1"/>
+        <line x1="34" y1="62" x2="116" y2="62" stroke="#171B20" stroke-width="1"/>
+
+        <!-- Heating Coils (Cupronickel / Kanthal layers) -->
+        <g class="coil-active" stroke="#154B8A" stroke-width="1.35">
+          <rect x="40" y="28" width="70" height="12" fill="rgba(21,75,138,0.06)"/>
+          <path d="M46 28V40M54 28V40M62 28V40M88 28V40M96 28V40M104 28V40"/>
+          <rect x="40" y="45" width="70" height="12" fill="rgba(21,75,138,0.06)"/>
+          <path d="M46 45V57M54 45V57M62 45V57M88 45V57M96 45V57M104 45V57"/>
+        </g>
+
+        <!-- Central Smelting Chamber Cutaway -->
+        <rect class="core-glow" x="66" y="26" width="18" height="34" fill="#F3EFE4" stroke="#171B20" stroke-width="1.2"/>
+        <circle cx="75" cy="43" r="4" stroke="#D4421A" stroke-width="1.2" fill="none"/>
+
+        <!-- Controller & Hatches on Base -->
+        <rect x="42" y="65" width="14" height="6" stroke="#171B20" stroke-width="1" fill="#E8E2D2"/>
+        <rect x="68" y="65" width="14" height="6" stroke="#D4421A" stroke-width="1.1" fill="rgba(212,66,26,0.14)"/>
+        <rect x="94" y="65" width="14" height="6" stroke="#171B20" stroke-width="1" fill="#E8E2D2"/>
+
+        <!-- Thermal Callout -->
+        <path d="M116 34H132L138 26H172" stroke="#154B8A" stroke-width="0.9"/>
+        <circle cx="116" cy="34" r="2" fill="#154B8A"/>
+        <text x="139" y="23" fill="#171B20" font-family="monospace" font-size="7.5">3600K COIL</text>
+
+        <path d="M116 68H136L142 62H172" stroke="#171B20" stroke-width="0.8"/>
+        <text x="142" y="59" fill="#515962" font-family="monospace" font-size="7">HV ENERGY</text>
+      </svg>
+    `,
+          stargate: `
+      <svg class="schematic-svg" viewBox="0 0 184 86" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- Crosshairs -->
+        <line x1="20" y1="43" x2="124" y2="43" stroke="#154B8A" stroke-width="0.7" stroke-dasharray="3 3"/>
+        <line x1="72" y1="6" x2="72" y2="80" stroke="#154B8A" stroke-width="0.7" stroke-dasharray="3 3"/>
+
+        <!-- Outer Concentric Naquadah Ring -->
+        <circle cx="72" cy="43" r="32" stroke="#171B20" stroke-width="1.6" fill="#FAF7F0"/>
+        <circle cx="72" cy="43" r="24" stroke="#171B20" stroke-width="1.2" fill="#F3EFE4"/>
+
+        <!-- Rotating Inner Glyph Track -->
+        <g class="rotor-spin">
+          <circle cx="72" cy="43" r="28" stroke="#154B8A" stroke-width="1.2" stroke-dasharray="4 3"/>
+          <circle class="core-glow" cx="72" cy="43" r="18" stroke="#154B8A" stroke-width="0.9" stroke-dasharray="2 2" fill="rgba(21,75,138,0.06)"/>
+        </g>
+
+        <!-- 9 Chevron Brackets -->
+        <g class="chevron-lit" fill="#FAF7F0" stroke="#171B20" stroke-width="1.1">
+          <polygon points="72,8 75,14 69,14"/>
+          <polygon points="96,17 95,23 90,20"/>
+          <polygon points="105,38 100,41 100,35"/>
+          <polygon points="97,64 91,62 95,58"/>
+          <polygon points="48,17 54,20 49,23"/>
+          <polygon points="39,38 44,35 44,41"/>
+          <polygon points="47,64 49,58 53,62"/>
+        </g>
+
+        <!-- Base Pedestal -->
+        <path d="M46 74H98L104 80H40L46 74Z" fill="#E8E2D2" stroke="#171B20" stroke-width="1.2"/>
+
+        <!-- Technical Callouts -->
+        <path d="M101 25H130L136 19H176" stroke="#154B8A" stroke-width="0.9"/>
+        <text x="136" y="16" fill="#171B20" font-family="monospace" font-size="7.5">Ø 15.0m UIV</text>
+        <path d="M104 54H132L138 60H176" stroke="#171B20" stroke-width="0.8"/>
+        <text x="139" y="57" fill="#515962" font-family="monospace" font-size="7">9 CHEVRONS</text>
+      </svg>
+    `,
+          turbine: `
+      <svg class="schematic-svg" viewBox="0 0 184 86" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- Steam Intake Pipe -->
+        <path d="M14 26H42V60H14" stroke="#171B20" stroke-width="1.4" fill="#E8E2D2"/>
+        <path class="flow-dash" d="M16 36H39M16 43H39M16 50H39" stroke="#154B8A" stroke-width="1.1" stroke-dasharray="4 3"/>
+
+        <!-- Turbine Housing -->
+        <rect x="42" y="16" width="74" height="54" stroke="#171B20" stroke-width="1.5" fill="#FAF7F0"/>
+        <circle cx="79" cy="43" r="22" stroke="#171B20" stroke-width="1.3" fill="#F3EFE4"/>
+
+        <!-- Impeller Rotor -->
+        <g class="rotor-spin">
+          <circle cx="79" cy="43" r="6" stroke="#D4421A" stroke-width="1.4" fill="#FAF7F0"/>
+          <path class="coil-active" d="M79 23V37M79 49V63M59 43H73M85 43H99M65 29L74 38M84 48L93 57M93 29L84 38M74 48L65 57" stroke="#154B8A" stroke-width="1.3"/>
+        </g>
+
+        <!-- Pressure Gauge -->
+        <circle cx="136" cy="30" r="11" stroke="#171B20" stroke-width="1.2" fill="#FAF7F0"/>
+        <line x1="136" y1="30" x2="142" y2="24" stroke="#D4421A" stroke-width="1.4"/>
+        <line x1="116" y1="30" x2="125" y2="30" stroke="#171B20" stroke-width="1.2"/>
+        <text x="124" y="52" fill="#171B20" font-family="monospace" font-size="7.5">120% EFF</text>
+        <text x="124" y="62" fill="#515962" font-family="monospace" font-size="7">HSS-E ROTOR</text>
+      </svg>
+    `,
+          cleanroom: `
+      <svg class="schematic-svg" viewBox="0 0 184 86" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <!-- Plascrete Outer Frame -->
+        <rect x="26" y="12" width="92" height="62" stroke="#171B20" stroke-width="1.5" fill="#FAF7F0"/>
+        <!-- HEPA Filter Ceiling -->
+        <rect x="30" y="16" width="84" height="10" stroke="#154B8A" stroke-width="1.1" fill="rgba(21,75,138,0.09)"/>
+        <path d="M44 16V26M58 16V26M72 16V26M86 16V26M100 16V26" stroke="#154B8A" stroke-width="0.9"/>
+
+        <!-- Laminar Airflow Vectors -->
+        <g class="flow-dash" stroke="#154B8A" stroke-width="1" stroke-dasharray="4 4">
+          <line x1="42" y1="30" x2="42" y2="68"/>
+          <line x1="58" y1="30" x2="58" y2="68"/>
+          <line x1="72" y1="30" x2="72" y2="68"/>
+          <line x1="86" y1="30" x2="86" y2="68"/>
+          <line x1="102" y1="30" x2="102" y2="68"/>
+        </g>
+
+        <!-- Circuit Assembler Bench Inside -->
+        <rect class="core-glow" x="52" y="52" width="40" height="18" stroke="#171B20" stroke-width="1.2" fill="#E8E2D2"/>
+        <rect x="64" y="46" width="16" height="6" stroke="#D4421A" stroke-width="1.1" fill="#FAF7F0"/>
+
+        <!-- Purity Annotation -->
+        <path d="M118 22H134L140 16H176" stroke="#154B8A" stroke-width="0.9"/>
+        <text x="138" y="13" fill="#171B20" font-family="monospace" font-size="7.5">ISO CLASS 1</text>
+        <text x="128" y="45" fill="#1B7A65" font-family="monospace" font-size="8" font-weight="700">100.0%</text>
+        <text x="128" y="56" fill="#515962" font-family="monospace" font-size="7">PLASCRETE</text>
+      </svg>
+    `,
+        };
+
+        /* Small emblem versions for the Specimen Index rail */
+        const RAIL_GLYPHS = {
+          ebf: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none"><rect x="3" y="3" width="14" height="14" stroke="#171B20" stroke-width="1.4"/><path d="M3 8H17M3 12H17" stroke="#154B8A" stroke-width="1.2"/><circle cx="10" cy="10" r="2" fill="#D4421A"/></svg>`,
+          stargate: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none"><circle cx="10" cy="10" r="7" stroke="#171B20" stroke-width="1.4"/><circle cx="10" cy="10" r="4" stroke="#154B8A" stroke-width="1.1" stroke-dasharray="2 1.5"/><circle cx="10" cy="3" r="1.2" fill="#D4421A"/></svg>`,
+          turbine: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none"><circle cx="10" cy="10" r="6.5" stroke="#171B20" stroke-width="1.4"/><path d="M10 4V16M4 10H16M6 6L14 14M14 6L6 14" stroke="#154B8A" stroke-width="1.1"/></svg>`,
+          cleanroom: `<svg viewBox="0 0 20 20" width="16" height="16" fill="none"><rect x="3" y="4" width="14" height="12" stroke="#171B20" stroke-width="1.4"/><path d="M6 8V14M10 8V14M14 8V14" stroke="#154B8A" stroke-width="1.1" stroke-dasharray="2 1.5"/></svg>`,
+        };
+
+        /* =========================================================================
+     REAL GTNH LAUNCHER STATE & DATA
+     ========================================================================= */
+        const GTNH_TWEAKS = [
+          {
+            id: "pollution",
+            group: "World",
+            title: "Disable pollution",
+            detail: "Turn off GregTech pollution from machines and other sources.",
+            file: "config/GregTech/Pollution.cfg",
+            key: "Activate Pollution",
+            choices: [
+              ["Off", "false"],
+              ["Default", "true"],
+            ],
+            value: "false",
+          },
+          {
+            id: "explosions",
+            group: "World",
+            title: "Disable machine explosions",
+            detail: "Prevent GregTech machines from exploding on over-voltage or rain.",
+            file: "config/GregTech/GregTech.cfg",
+            key: "machineExplosions",
+            choices: [
+              ["Off", "false"],
+              ["Default", "true"],
+            ],
+            value: "false",
+          },
+          {
+            id: "borderless",
+            group: "Client",
+            title: "Borderless fullscreen",
+            detail: "Keep the game visible when switching windows in fullscreen.",
+            file: "config/lwjgl3ify.cfg",
+            key: "borderless",
+            choices: [
+              ["On", "true"],
+              ["Off", "false"],
+            ],
+            value: "true",
+          },
+          {
+            id: "findit",
+            group: "Inventory",
+            title: "Item search radius",
+            detail: "How far T searches nearby inventories, in blocks. Pack default is 16.",
+            file: "config/findit.cfg",
+            key: "SearchRadius",
+            choices: [
+              ["16", "16"],
+              ["24", "24"],
+              ["32", "32"],
+            ],
+            value: "24",
+          },
+          {
+            id: "tooltips",
+            group: "Inventory",
+            title: "Detailed item tooltips",
+            detail: "Show burn time, fluid registry info, and internal names in NEI.",
+            file: "config/neiintegration.cfg",
+            key: "Burn Time",
+            choices: [
+              ["On", "true"],
+              ["Off", "false"],
+            ],
+            value: "true",
+          },
+          {
+            id: "backup_timer",
+            group: "Server",
+            title: "Backup interval",
+            detail: "How often ServerUtilities archives a world backup.",
+            file: "serverutilities/serverutilities.cfg",
+            key: "backup_timer",
+            choices: [
+              ["1 h", "60m"],
+              ["2 h", "120m"],
+              ["4 h", "240m"],
+            ],
+            value: "60m",
+          },
+        ];
+
+        const state = {
+          nav: "instances", // instances | processes | accounts | preferences
+          selectedInstanceId: "stargate-main",
+          detailTab: "info", // info | settings | logs | files | addons | backups
+          settingsSubtab: "general", // general | tweaks | java | commands | environment
+          addonSubtab: "mods", // mods | browse | resource | recommended
+          prefSection: "java", // java | appearance | shortcuts | backups | profiles | updates | about
+          selectedProcessId: "proc-backup-1",
+          filterText: "",
+          collapsedGroups: {},
+          fileSearch: "",
+          selectedFilePath: "config/GregTech/Pollution.cfg",
+          fileEditorMode: "easy", // easy | advanced
+          fileDirty: false,
+          logFilter: "all", // all | warn
+          stagedTweaks: {},
+          lastAppliedTweaks: null,
+          accountPopoverOpen: false,
+          deviceCodeState: null, // null | { code, copied, pending }
+          paperStyle: "vellum", // vellum | cotton
+          gridVisible: true,
+          updateChannel: "stable",
+          backupRetention: 12,
+          driveConnected: true,
+          javaScanning: false,
+          javaRuntimes: [
+            {
+              vendor: "Eclipse Temurin",
+              version: "21.0.5+11",
+              arch: "x64",
+              path: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5\\bin\\javaw.exe",
+              recommended: true,
+            },
+            { vendor: "GraalVM CE", version: "21.0.2+13", arch: "x64", path: "C:\\Tools\\graalvm-jdk-21\\bin\\javaw.exe", recommended: false },
+            {
+              vendor: "Eclipse Temurin",
+              version: "1.8.0_432",
+              arch: "x64",
+              path: "C:\\Program Files\\Eclipse Adoptium\\jdk-8u432\\bin\\javaw.exe",
+              recommended: false,
+            },
+          ],
+          defaultJavaPath: "C:\\Program Files\\Eclipse Adoptium\\jdk-21.0.5\\bin\\javaw.exe",
+          accounts: [
+            { id: "acc-ms-1", username: "GregTechEng", type: "microsoft", license: "Minecraft Java Edition", isDefault: true, color: "#154B8A" },
+            { id: "acc-off-1", username: "CoilTester_Local", type: "offline", license: "Offline profile", isDefault: false, color: "#515962" },
+          ],
+          instances: [
+            {
+              id: "stargate-main",
+              plate: "DWG-01",
+              name: "Stargate Mainline",
+              group: "Production Lines",
+              schematic: "stargate",
+              version: "2.9.2",
+              latestVersion: "2.9.2",
+              updateStatus: "up-to-date",
+              imported: false,
+              frozen: false,
+              sizeGb: 4.82,
+              playSeconds: 412 * 3600 + 18 * 60,
+              java: "Temurin 21.0.5 (Java 17–25)",
+              minRam: 4096,
+              maxRam: 8192,
+              jvmArgs: "-XX:+UseZGC -XX:+ZGenerational -Dfml.ignoreInvalidMinecraftCertificates=true",
+              wrapperCmd: "",
+              envVars: [{ key: "GTNH_PROFILE", value: "production" }],
+              accountOverride: "",
+              backupsEnabled: true,
+              backupRetention: 14,
+              status: "idle", // idle | launching | running
+              launchPct: 0,
+              launchStage: "",
+              pid: null,
+              startedAt: null,
+              logs: [
+                { stream: "system", text: "[Industrialis] Previous session closed cleanly (exit code 0, 2h 14m)." },
+                {
+                  stream: "stdout",
+                  text: "[19:41:02] [main/INFO] [LaunchWrapper]: Loading tweak class name com.gtnewhorizons.retrofuturabootstrap.RfbSystemClassLoader",
+                },
+                { stream: "stdout", text: "[19:41:04] [Client thread/INFO] [lwjgl3ify]: Initialized LWJGL 3.3.3 bridge on Java 21.0.5" },
+                {
+                  stream: "stdout",
+                  text: "[19:41:18] [Client thread/INFO] [GT_Mod]: GregTech 5.09.51.144 loaded 4,912 recipes and 684 multiblock structures.",
+                },
+                { stream: "stdout", text: "[19:41:23] [Client thread/INFO] [Angelica]: Sodium/Iris compat shader pipeline ready (60 Hz VSync)." },
+                { stream: "stdout", text: "[21:55:10] [Server thread/INFO] [ServerUtilities]: Saved world backup world-2026-12-13-2155.zip (318.4 MB)." },
+              ],
+              mods: [
+                { name: "GregTech 5 Unofficial", file: "gregtech-5.09.51.jar", kind: "Pack", enabled: true, size: "48.2 MB" },
+                { name: "Applied Energistics 2 (GTNH)", file: "appliedenergistics2-rv3-beta-492.jar", kind: "Pack", enabled: true, size: "11.6 MB" },
+                { name: "Angelica Renderer", file: "angelica-1.0.0-beta34.jar", kind: "Pack", enabled: true, size: "6.4 MB" },
+                { name: "lwjgl3ify", file: "lwjgl3ify-2.1.8.jar", kind: "Pack", enabled: true, size: "3.1 MB" },
+                { name: "ServerUtilities", file: "ServerUtilities-2.1.14.jar", kind: "Pack", enabled: true, size: "2.9 MB" },
+                { name: "JourneyMap FairPlay", file: "journeymap-1.7.10-5.2.9.jar", kind: "Pack", enabled: true, size: "4.7 MB" },
+                { name: "Schematica Blueprint Overlay", file: "Schematica-1.7.10-1.7.6-custom.jar", kind: "Custom", enabled: true, size: "842 KB" },
+              ],
+              backups: [
+                { name: "world-2026-12-13-2155.zip", date: "Today, 21:55", size: "318.4 MB", cloud: "Synced" },
+                { name: "world-2026-12-13-1955.zip", date: "Today, 19:55", size: "317.9 MB", cloud: "Synced" },
+                { name: "world-2026-12-12-2310.zip", date: "Yesterday, 23:10", size: "312.1 MB", cloud: "Synced" },
+              ],
+            },
+            {
+              id: "ebf-kiln-coop",
+              plate: "DWG-02",
+              name: "HV Blast Kiln Co-op",
+              group: "Production Lines",
+              schematic: "ebf",
+              version: "2.8.0",
+              latestVersion: "2.9.2",
+              updateStatus: "update-available",
+              imported: false,
+              frozen: false,
+              sizeGb: 3.94,
+              playSeconds: 128 * 3600 + 44 * 60,
+              java: "Temurin 21.0.5 (Java 17–25)",
+              minRam: 4096,
+              maxRam: 6144,
+              jvmArgs: "-XX:+UseG1GC -XX:MaxGCPauseMillis=50",
+              wrapperCmd: "",
+              envVars: [],
+              accountOverride: "",
+              backupsEnabled: true,
+              backupRetention: 10,
+              status: "idle",
+              launchPct: 0,
+              launchStage: "",
+              pid: null,
+              startedAt: null,
+              logs: [
+                { stream: "system", text: "[Industrialis] Pack update available: GTNH 2.8.0 -> 2.9.2." },
+                { stream: "stdout", text: "[18:10:02] [Client thread/INFO] [FML]: Forge Mod Loader has identified 289 mods to load" },
+                { stream: "stderr", text: "[18:11:19] [Client thread/WARN] [GregTech]: Pollution tick exceeded 12ms in chunk (14, -8)." },
+              ],
+              mods: [
+                { name: "GregTech 5 Unofficial", file: "gregtech-5.09.48.jar", kind: "Pack", enabled: true, size: "46.9 MB" },
+                { name: "Applied Energistics 2 (GTNH)", file: "appliedenergistics2-rv3-beta-448.jar", kind: "Pack", enabled: true, size: "11.2 MB" },
+                { name: "Angelica Renderer", file: "angelica-1.0.0-beta22.jar", kind: "Pack", enabled: true, size: "5.9 MB" },
+                { name: "JourneyMap", file: "journeymap-1.7.10-5.2.6.jar", kind: "Pack", enabled: true, size: "4.5 MB" },
+              ],
+              backups: [{ name: "coop-base-2026-12-11.zip", date: "Dec 11, 20:40", size: "241.0 MB", cloud: "Synced" }],
+            },
+            {
+              id: "nightly-turbine",
+              plate: "DWG-03",
+              name: "2.9.3-beta Steam Bench",
+              group: "Testing & Nightly",
+              schematic: "turbine",
+              version: "2.9.3-beta-2",
+              latestVersion: "2.9.3-beta-2",
+              updateStatus: "up-to-date",
+              imported: false,
+              frozen: false,
+              sizeGb: 4.15,
+              playSeconds: 19 * 3600 + 5 * 60,
+              java: "GraalVM CE 21.0.2",
+              minRam: 4096,
+              maxRam: 6144,
+              jvmArgs: "-XX:+UseZGC -XX:+UnlockExperimentalVMOptions",
+              wrapperCmd: "",
+              envVars: [],
+              accountOverride: "acc-off-1",
+              backupsEnabled: false,
+              backupRetention: 6,
+              status: "idle",
+              launchPct: 0,
+              launchStage: "",
+              pid: null,
+              startedAt: null,
+              logs: [{ stream: "system", text: "[Industrialis] Ready to launch with offline account CoilTester_Local." }],
+              mods: [
+                { name: "GregTech 5 Unofficial", file: "gregtech-5.09.52-pre.jar", kind: "Pack", enabled: true, size: "48.8 MB" },
+                { name: "Angelica Renderer", file: "angelica-1.0.0-beta36.jar", kind: "Pack", enabled: true, size: "6.6 MB" },
+              ],
+              backups: [],
+            },
+            {
+              id: "prism-cleanroom",
+              plate: "DWG-04",
+              name: "Prism Cleanroom Archive",
+              group: "Imported from Prism",
+              schematic: "cleanroom",
+              version: "Imported",
+              latestVersion: null,
+              updateStatus: "frozen",
+              imported: true,
+              frozen: true,
+              sizeGb: 5.31,
+              playSeconds: 87 * 3600 + 52 * 60,
+              java: "Temurin 1.8.0_432 (Java 8)",
+              minRam: 4096,
+              maxRam: 6144,
+              jvmArgs: "-XX:+UseG1GC -Dsun.rmi.dgc.server.gcInterval=2147483646",
+              wrapperCmd: "",
+              envVars: [],
+              accountOverride: "",
+              backupsEnabled: true,
+              backupRetention: 8,
+              status: "idle",
+              launchPct: 0,
+              launchStage: "",
+              pid: null,
+              startedAt: null,
+              logs: [{ stream: "system", text: "[Industrialis] Imported from Prism Launcher. Assign an official GTNH version to enable updates." }],
+              mods: [
+                { name: "GregTech 5 Unofficial", file: "gregtech-5.09.45.jar", kind: "Pack", enabled: true, size: "44.1 MB" },
+                { name: "Thaumcraft 4", file: "Thaumcraft-1.7.10-4.2.3.5.jar", kind: "Pack", enabled: true, size: "13.4 MB" },
+              ],
+              backups: [{ name: "cleanroom-migrated.zip", date: "Dec 08, 14:15", size: "402.5 MB", cloud: "Local only" }],
+            },
+          ],
+          files: [
+            {
+              path: "config/GregTech/Pollution.cfg",
+              override: true,
+              easySupported: true,
+              easyFields: [
+                { key: "B:Activate Pollution", label: "Activate Pollution", desc: "Master toggle for GregTech chunk pollution.", type: "bool", value: false },
+                {
+                  key: "I:mPollutionSmogLimit",
+                  label: "Smog visibility threshold",
+                  desc: "Pollution units before sky smog renders.",
+                  type: "text",
+                  value: "500000",
+                },
+                {
+                  key: "I:mPollutionPoisonLimit",
+                  label: "Poison effect threshold",
+                  desc: "Pollution units before player nausea/poison triggers.",
+                  type: "text",
+                  value: "750000",
+                },
+              ],
+              content: `# Configuration file\n\npollution {\n    # Master toggle for GregTech chunk pollution.\n    B:"Activate Pollution"=false\n    I:mPollutionSmogLimit=500000\n    I:mPollutionPoisonLimit=750000\n    B:mPollutionReleasedByThrottle=true\n}\n`,
+            },
+            {
+              path: "config/lwjgl3ify.cfg",
+              override: true,
+              easySupported: true,
+              easyFields: [
+                {
+                  key: "B:borderless",
+                  label: "Borderless fullscreen",
+                  desc: "Use borderless window instead of exclusive fullscreen.",
+                  type: "bool",
+                  value: true,
+                },
+                {
+                  key: "B:showSplashMemoryBar",
+                  label: "Show splash memory bar",
+                  desc: "Display JVM heap allocation meter during Forge load.",
+                  type: "bool",
+                  value: true,
+                },
+              ],
+              content: `# lwjgl3ify Forge configuration\n\nwindow {\n    B:borderless=true\n    B:showSplashMemoryBar=true\n    B:maximized=false\n}\n`,
+            },
+            {
+              path: "serverutilities/serverutilities.cfg",
+              override: false,
+              easySupported: true,
+              easyFields: [
+                { key: "S:backup_timer", label: "Backup interval", desc: "Interval between automated world backups.", type: "text", value: "60m" },
+                { key: "I:backups_to_keep", label: "Backups to keep", desc: "Maximum local archive zips retained.", type: "text", value: "12" },
+              ],
+              content: `# ServerUtilities configuration\n\nbackups {\n    B:enable_backups=true\n    S:backup_timer=60m\n    I:backups_to_keep=12\n    I:compression_level=3\n}\n`,
+            },
+            {
+              path: "options.txt",
+              override: false,
+              easySupported: false,
+              content: `invertYMouse:false\nmouseSensitivity:0.48\nfov:0.25\ngamma:1.0\nrenderDistance:12\nmaxFps:144\nlang:en_US\n`,
+            },
+          ],
+          processes: [
+            {
+              id: "proc-backup-1",
+              name: "Cloud backup upload · Stargate Mainline",
+              operation: "Backup",
+              status: "completed",
+              pct: 100,
+              elapsed: "18s",
+              stage: "Uploaded world-2026-12-13-2155.zip to Google Drive",
+              logs: [
+                "[21:55:11] Detected completed local archive world-2026-12-13-2155.zip (318.4 MB)",
+                "[21:55:12] Authenticating Google Drive OAuth token… OK",
+                "[21:55:19] Streaming resumable upload chunk 1/2 (160.0 MB)",
+                "[21:55:27] Streaming resumable upload chunk 2/2 (158.4 MB)",
+                "[21:55:29] Verified SHA-256 digest and applied retention limit (14 snapshots).",
+              ],
+            },
+            {
+              id: "proc-catalog-1",
+              name: "Hourly pack catalog check",
+              operation: "Catalog",
+              status: "completed",
+              pct: 100,
+              elapsed: "2s",
+              stage: "Found update 2.9.2 for HV Blast Kiln Co-op",
+              logs: [
+                "[22:00:01] Polling GTNH release manifest (stable + beta channels)…",
+                "[22:00:02] Latest stable: 2.9.2 (Java 17–25 & Java 8 builds available).",
+                "[22:00:03] 1 instance eligible for upgrade: HV Blast Kiln Co-op (2.8.0 -> 2.9.2).",
+              ],
+            },
+          ],
+        };
+
+        /* Helper utilities */
+        const $ = (sel, root = document) => root.querySelector(sel);
+        const esc = (s) => String(s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[m]);
+
+        function formatPlayTime(sec) {
+          const h = Math.floor(sec / 3600);
+          const m = Math.floor((sec % 3600) / 60);
+          return `${h}h ${String(m).padStart(2, "0")}m`;
+        }
+
+        function formatElapsed(ms) {
+          const s = Math.max(0, Math.floor(ms / 1000));
+          const m = Math.floor(s / 60);
+          const rem = s % 60;
+          return `${String(m).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+        }
+
+        function getSelectedInstance() {
+          return state.instances.find((i) => i.id === state.selectedInstanceId) || state.instances[0];
+        }
+
+        function resolveAccount(inst) {
+          if (inst && inst.accountOverride) {
+            const ov = state.accounts.find((a) => a.id === inst.accountOverride);
+            if (ov) return { account: ov, via: "instance override" };
+          }
+          const def = state.accounts.find((a) => a.isDefault) || state.accounts[0];
+          return { account: def, via: "default" };
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+          const el = $("#toast-plate");
+          el.textContent = msg;
+          el.classList.add("show");
+          clearTimeout(toastTimer);
+          toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+        }
+
+        /* =========================================================================
+     LAUNCH & STOP SIMULATION
+     ========================================================================= */
+        const launchTimers = {};
+
+        function startLaunch(instId) {
+          const inst = state.instances.find((i) => i.id === instId);
+          if (!inst || inst.status !== "idle") return;
+          const { account } = resolveAccount(inst);
+          if (!account) {
+            showToast("Select or add an account before launching.");
+            switchNav("accounts");
+            return;
+          }
+
+          inst.status = "launching";
+          inst.launchPct = 10;
+          inst.launchStage = "Resolving account credentials";
+          inst.logs.push({ stream: "system", text: `[Industrialis] Launching ${inst.name} (${inst.version}) as ${account.username}…` });
+          renderAll();
+
+          const pid = 14200 + Math.floor(Math.random() * 900);
+          const steps = [
+            {
+              delay: 550,
+              pct: 32,
+              stage: `Starting ${inst.java.split(" ")[0]} (${inst.minRam}–${inst.maxRam} MB)`,
+              log: { stream: "stdout", text: `[Launch] ${inst.java} -Xms${inst.minRam}M -Xmx${inst.maxRam}M ${inst.jvmArgs}` },
+            },
+            {
+              delay: 1150,
+              pct: 58,
+              stage: "Bootstrapping lwjgl3ify & RetroFutura",
+              log: { stream: "stdout", text: "[main/INFO] [lwjgl3ify]: Early classloader patches applied (Java 21 bridge active)." },
+            },
+            {
+              delay: 1850,
+              pct: 84,
+              stage: "Loading Forge & GregTech 5u recipes",
+              log: { stream: "stdout", text: "[Client thread/INFO] [GT_Mod]: Material registry & 684 multiblock controllers verified." },
+            },
+            {
+              delay: 2450,
+              pct: 100,
+              stage: "Running",
+              done: true,
+              log: { stream: "system", text: `[Industrialis] Process live (PID ${pid}). Window attached.` },
+            },
+          ];
+
+          launchTimers[instId] = steps.map((step) =>
+            setTimeout(() => {
+              if (inst.status !== "launching") return;
+              inst.launchPct = step.pct;
+              inst.launchStage = step.stage;
+              inst.logs.push(step.log);
+              if (step.done) {
+                inst.status = "running";
+                inst.pid = pid;
+                inst.startedAt = Date.now();
+                showToast(`${inst.name} is running (PID ${inst.pid})`);
+              }
+              renderAll();
+              scrollConsoleBottom();
+            }, step.delay),
+          );
+        }
+
+        function stopInstance(instId) {
+          const inst = state.instances.find((i) => i.id === instId);
+          if (!inst) return;
+          if (launchTimers[instId]) {
+            launchTimers[instId].forEach(clearTimeout);
+            delete launchTimers[instId];
+          }
+          const elapsedSec = inst.startedAt ? Math.max(1, Math.floor((Date.now() - inst.startedAt) / 1000)) : 0;
+          inst.playSeconds += elapsedSec;
+          inst.status = "idle";
+          inst.launchPct = 0;
+          inst.launchStage = "";
+          inst.logs.push({ stream: "system", text: `[Industrialis] Stopped ${inst.name} (PID ${inst.pid || "—"}). Session recorded (+${elapsedSec}s).` });
+          inst.pid = null;
+          inst.startedAt = null;
+          showToast(`Stopped ${inst.name}`);
+          renderAll();
+          scrollConsoleBottom();
+        }
+
+        /* Live ticking uptime for any running instance */
+        setInterval(() => {
+          const inst = getSelectedInstance();
+          if (inst && inst.status === "running" && state.nav === "instances") {
+            const clockEl = $("#dock-uptime-val");
+            if (clockEl && inst.startedAt) {
+              clockEl.textContent = formatElapsed(Date.now() - inst.startedAt);
+            }
+          }
+        }, 1000);
+
+        /* Simulated background process runner (used for Updates, Backups, New Installs, Reinstall) */
+        function spawnProcess({ name, operation, stages, onComplete }) {
+          const id = "proc-" + Date.now();
+          const proc = {
+            id,
+            name,
+            operation,
+            status: "running",
+            pct: 8,
+            elapsed: "0s",
+            stage: stages[0],
+            startedAt: Date.now(),
+            logs: [`[${new Date().toTimeString().slice(0, 8)}] Started: ${name}`, `[${new Date().toTimeString().slice(0, 8)}] ${stages[0]}`],
+          };
+          state.processes.unshift(proc);
+          state.selectedProcessId = id;
+          renderAll();
+
+          stages.slice(1).forEach((stageText, idx) => {
+            setTimeout(
+              () => {
+                if (proc.status !== "running") return;
+                const pct = Math.min(95, Math.round(((idx + 2) / (stages.length + 1)) * 100));
+                proc.pct = pct;
+                proc.stage = stageText;
+                proc.elapsed = `${Math.max(1, Math.round((Date.now() - proc.startedAt) / 1000))}s`;
+                proc.logs.push(`[${new Date().toTimeString().slice(0, 8)}] ${stageText}`);
+                renderAll();
+              },
+              (idx + 1) * 700,
+            );
+          });
+
+          setTimeout(
+            () => {
+              if (proc.status !== "running") return;
+              proc.pct = 100;
+              proc.status = "completed";
+              proc.stage = "Completed cleanly";
+              proc.elapsed = `${Math.max(2, Math.round((Date.now() - proc.startedAt) / 1000))}s`;
+              proc.logs.push(`[${new Date().toTimeString().slice(0, 8)}] Completed cleanly.`);
+              if (onComplete) onComplete();
+              renderAll();
+            },
+            (stages.length + 1) * 700,
+          );
+        }
+
+        /* =========================================================================
+     RENDER: TOPBAR & ACCOUNT STAMP
+     ========================================================================= */
+        function renderTopbar() {
+          document.querySelectorAll(".nav-tab").forEach((btn) => {
+            btn.classList.toggle("active", btn.dataset.nav === state.nav);
+          });
+
+          const runningProcs = state.processes.filter((p) => p.status === "running").length;
+          const badge = $("#nav-process-count");
+          badge.textContent = runningProcs > 0 ? String(runningProcs) : String(state.processes.length);
+          badge.classList.toggle("running", runningProcs > 0);
+
+          const defAcc = state.accounts.find((a) => a.isDefault) || state.accounts[0];
+          if (defAcc) {
+            $("#topbar-account-name").textContent = defAcc.username;
+            const skin = $("#topbar-skin");
+            skin.textContent = defAcc.username[0].toUpperCase();
+            skin.style.background = defAcc.color;
+          }
+
+          const pop = $("#account-popover");
+          pop.classList.toggle("open", state.accountPopoverOpen);
+          pop.innerHTML = `
+      <div class="popover-head">
+        <span>Default launch account</span>
+        <span>${state.accounts.length}</span>
+      </div>
+      ${state.accounts
+        .map(
+          (a) => `
+        <button class="popover-row ${a.isDefault ? "selected" : ""}" data-pick-account="${a.id}">
+          <span class="skin-face" style="background:${a.color}">${esc(a.username[0].toUpperCase())}</span>
+          <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;">
+            ${esc(a.username)}
+            <span style="display:block;font-size:10.5px;color:var(--graphite);font-weight:400;">${a.type === "microsoft" ? "Microsoft" : "Offline"}</span>
+          </span>
+          ${a.isDefault ? '<span style="color:var(--blueprint);font-size:11px;font-family:var(--font-mono);">DEFAULT</span>' : ""}
+        </button>
+      `,
+        )
+        .join("")}
+      <button class="popover-foot" id="popover-manage-accounts">Manage accounts</button>
+    `;
+        }
+
+        /* =========================================================================
+     RENDER: SPECIMEN INDEX RAIL
+     ========================================================================= */
+        function renderSpecimenRail() {
+          const q = state.filterText.trim().toLowerCase();
+          const filtered = state.instances.filter(
+            (i) => !q || i.name.toLowerCase().includes(q) || i.version.toLowerCase().includes(q) || i.group.toLowerCase().includes(q),
+          );
+
+          const groups = [];
+          const map = new Map();
+          filtered.forEach((inst) => {
+            const g = inst.group || "Ungrouped";
+            if (!map.has(g)) {
+              map.set(g, []);
+              groups.push(g);
+            }
+            map.get(g).push(inst);
+          });
+
+          const listEl = $("#specimen-list");
+          if (filtered.length === 0) {
+            listEl.innerHTML = `<div style="padding:18px 10px;text-align:center;color:var(--graphite);font-size:12px;">No matching instances for "${esc(state.filterText)}".</div>`;
+          } else {
+            listEl.innerHTML = groups
+              .map((g) => {
+                const items = map.get(g);
+                const collapsed = !!state.collapsedGroups[g];
+                return `
+          <button class="group-header" data-toggle-group="${esc(g)}">
+            <span>${collapsed ? "▸" : "▾"} ${esc(g)}</span>
+            <span class="group-count">${items.length}</span>
+          </button>
+          <div class="group-items ${collapsed ? "collapsed" : ""}">
+            ${items
+              .map((inst) => {
+                const slotIdx = state.instances.indexOf(inst);
+                const lampClass =
+                  inst.status === "running" ? "running" : inst.status === "launching" ? "launching" : inst.updateStatus === "update-available" ? "update" : "";
+                return `
+                <button class="specimen-item ${inst.id === state.selectedInstanceId ? "selected" : ""} ${inst.status === "running" ? "is-running" : ""}" data-select-instance="${inst.id}">
+                  <span class="specimen-glyph" aria-hidden="true">${RAIL_GLYPHS[inst.schematic] || RAIL_GLYPHS.ebf}</span>
+                  <span class="specimen-meta">
+                    <span class="specimen-name">${esc(inst.name)}</span>
+                    <span class="specimen-sub">
+                      <span class="status-lamp ${lampClass}"></span>
+                      <span>${esc(inst.version)}</span>
+                    </span>
+                  </span>
+                  ${slotIdx < 4 ? `<span class="slot-tag">^${slotIdx + 1}</span>` : ""}
+                </button>
+              `;
+              })
+              .join("")}
+          </div>
+        `;
+              })
+              .join("");
+          }
+
+          const activeCount = state.instances.filter((i) => i.status !== "idle").length;
+          $("#rail-summary").textContent = activeCount > 0 ? `${state.instances.length} packs · ${activeCount} live` : `${state.instances.length} instances`;
+        }
+
+        /* =========================================================================
+     RENDER: PINNED BLUEPRINT FOLIO (ACTIVE INSTANCE)
+     ========================================================================= */
+        function renderFolio() {
+          const inst = getSelectedInstance();
+          if (!inst) return;
+          const sheet = $("#folio-sheet");
+          const heroStateClass = inst.status === "running" ? "is-running" : inst.status === "launching" ? "is-launching" : "";
+
+          let statusPill = `<span class="meta-pill ok">Up to date</span>`;
+          if (inst.status === "running") statusPill = `<span class="meta-pill running">Live · PID ${inst.pid}</span>`;
+          else if (inst.status === "launching") statusPill = `<span class="meta-pill frozen">Starting… ${inst.launchPct}%</span>`;
+          else if (inst.updateStatus === "update-available") statusPill = `<span class="meta-pill update">Update ${esc(inst.latestVersion)}</span>`;
+          else if (inst.frozen) statusPill = `<span class="meta-pill frozen">Frozen import</span>`;
+
+          const tabs = [
+            ["info", "Info"],
+            ["settings", "Settings"],
+            ["logs", "Logs", inst.logs.length],
+            ["files", "Files"],
+            ["addons", "Add-ons", inst.mods.length],
+            ["backups", "Backups", inst.backups.length],
+          ];
+
+          sheet.innerHTML = `
+      <div class="folio-hero ${heroStateClass}">
+        <div class="folio-schematic-box" aria-hidden="true">
+          <span class="schematic-plate-no">${esc(inst.plate)}</span>
+          ${SCHEMATICS[inst.schematic] || SCHEMATICS.ebf}
+          <span class="schematic-scale">1:50</span>
+        </div>
+        <div class="folio-hero-info">
+          <div class="folio-title-row">
+            <div class="folio-title-wrap">
+              <h1 class="folio-title">${esc(inst.name)}</h1>
+              <div class="folio-meta-strip">
+                <span>GTNH ${esc(inst.version)}</span>
+                <span>${inst.sizeGb.toFixed(2)} GB</span>
+                <span>${formatPlayTime(inst.playSeconds)}</span>
+                <span>${esc(inst.group)}</span>
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+              ${statusPill}
+              ${inst.updateStatus === "update-available" ? `<button class="btn-draft blueprint" id="btn-hero-update">Update to ${esc(inst.latestVersion)}</button>` : ""}
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;font-size:11.5px;color:var(--graphite);padding-top:6px;border-top:1px dashed var(--rule);">
+            <span>Runtime: <strong style="color:var(--india-ink);font-weight:600;">${esc(inst.java)}</strong></span>
+            <span style="font-family:var(--font-mono);font-size:11px;">ID: ${esc(inst.id)}</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet-tabs" role="tablist">
+        ${tabs
+          .map(
+            ([id, label, count]) => `
+          <button class="sheet-tab ${state.detailTab === id ? "active" : ""}" role="tab" aria-selected="${state.detailTab === id}" data-detail-tab="${id}">
+            <span>${label}</span>
+            ${count !== undefined ? `<span class="tab-badge">${count}</span>` : ""}
+          </button>
+        `,
+          )
+          .join("")}
+      </div>
+
+      <div class="sheet-body ${["settings", "logs", "files"].includes(state.detailTab) ? "flush" : ""}" id="sheet-body">
+        ${renderDetailBody(inst)}
+      </div>
+    `;
+
+          renderIgnitionDock(inst);
+          if (state.detailTab === "logs") scrollConsoleBottom();
+        }
+
+        function renderDetailBody(inst) {
+          if (state.detailTab === "info") return renderInfoTab(inst);
+          if (state.detailTab === "settings") return renderSettingsTab(inst);
+          if (state.detailTab === "logs") return renderLogsTab(inst);
+          if (state.detailTab === "files") return renderFilesTab(inst);
+          if (state.detailTab === "addons") return renderAddonsTab(inst);
+          if (state.detailTab === "backups") return renderBackupsTab(inst);
+          return "";
+        }
+
+        function renderInfoTab(inst) {
+          const { account, via } = resolveAccount(inst);
+          const totalHostMb = 32768;
+          const minPct = Math.min(100, (inst.minRam / totalHostMb) * 100);
+          const maxPct = Math.min(100, (inst.maxRam / totalHostMb) * 100);
+          const updateDesc = inst.frozen
+            ? "Frozen import"
+            : inst.updateStatus === "update-available"
+              ? `Update available (${inst.latestVersion})`
+              : "Up to date";
+
+          return `
+      <div class="spec-ledger">
+        <div class="spec-cell"><div class="spec-label">Pack version</div><div class="spec-val mono">${esc(inst.version)}</div></div>
+        <div class="spec-cell"><div class="spec-label">Update status</div><div class="spec-val">${esc(updateDesc)}</div></div>
+        <div class="spec-cell"><div class="spec-label">Disk size</div><div class="spec-val mono">${inst.sizeGb.toFixed(2)} GB</div></div>
+        <div class="spec-cell"><div class="spec-label">Group</div><div class="spec-val">${esc(inst.group)}</div></div>
+        <div class="spec-cell"><div class="spec-label">Java runtime</div><div class="spec-val">${esc(inst.java)}</div></div>
+        <div class="spec-cell"><div class="spec-label">Memory allocation</div><div class="spec-val mono">${inst.minRam}–${inst.maxRam} MB</div></div>
+        <div class="spec-cell"><div class="spec-label">Play time</div><div class="spec-val mono">${formatPlayTime(inst.playSeconds)}</div></div>
+        <div class="spec-cell"><div class="spec-label">Launch account</div><div class="spec-val">${account ? `${esc(account.username)} (${via})` : "None set"}</div></div>
+        <div class="spec-cell"><div class="spec-label">Cloud backups</div><div class="spec-val">${inst.backupsEnabled ? `Enabled · keep ${inst.backupRetention}` : "Disabled"}</div></div>
+      </div>
+
+      <div class="gauge-panel">
+        <div class="gauge-head">
+          <span style="font-weight:600;">JVM Heap Allocation Envelope</span>
+          <span style="font-family:var(--font-mono);font-size:11.5px;color:var(--blueprint);">Min ${inst.minRam} MB · Max ${inst.maxRam} MB / 32,768 MB Host</span>
+        </div>
+        <div class="gauge-track">
+          <div class="gauge-ticks"></div>
+          <div class="gauge-max" style="width:${maxPct}%"></div>
+          <div class="gauge-min" style="width:${minPct}%"></div>
+        </div>
+      </div>
+
+      <div class="maint-box">
+        ${
+          inst.imported
+            ? `
+          <div class="maint-row">
+            <div>
+              <div class="maint-title">GTNH version assignment</div>
+              <div class="maint-desc">Imported from Prism and kept frozen. Assign an official GTNH version to enable update checks, updates, and clean reinstall.</div>
+            </div>
+            <button class="btn-draft subtle" id="btn-assign-version">Assign 2.9.2</button>
+          </div>
+        `
+            : ""
+        }
+        <div class="maint-row">
+          <div>
+            <div class="maint-title">Clean reinstall</div>
+            <div class="maint-desc">Fresh pack install while keeping saves, JourneyMap, options.txt, and persistent launcher overlays intact.</div>
+          </div>
+          <button class="btn-draft subtle" id="btn-clean-reinstall" ${inst.frozen || inst.status !== "idle" ? "disabled" : ""}>Reinstall</button>
+        </div>
+      </div>
+    `;
+        }
+
+        function renderSettingsTab(inst) {
+          const subs = [
+            ["general", "General"],
+            ["tweaks", "Tweaks"],
+            ["java", "Java"],
+            ["commands", "Commands"],
+            ["environment", "Environment"],
+          ];
+
+          let body = "";
+          if (state.settingsSubtab === "general") {
+            body = `
+        <div class="form-grid">
+          <div class="field-group">
+            <label class="field-label" for="set-name">Instance name</label>
+            <input class="draft-input" id="set-name" value="${esc(inst.name)}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="set-group">Group</label>
+            <input class="draft-input" id="set-group" value="${esc(inst.group)}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="set-acct">Account override</label>
+            <select class="draft-input" id="set-acct">
+              <option value="" ${!inst.accountOverride ? "selected" : ""}>Use launcher default account</option>
+              ${state.accounts.map((a) => `<option value="${a.id}" ${inst.accountOverride === a.id ? "selected" : ""}>${esc(a.username)} (${a.type})</option>`).join("")}
+            </select>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="set-schematic">Blueprint schematic plate</label>
+            <select class="draft-input" id="set-schematic">
+              <option value="stargate" ${inst.schematic === "stargate" ? "selected" : ""}>Stargate Ring Assembly (UIV)</option>
+              <option value="ebf" ${inst.schematic === "ebf" ? "selected" : ""}>Electric Blast Furnace (3600K)</option>
+              <option value="turbine" ${inst.schematic === "turbine" ? "selected" : ""}>High-Pressure Steam Turbine</option>
+              <option value="cleanroom" ${inst.schematic === "cleanroom" ? "selected" : ""}>ISO Class 1 Cleanroom Rig</option>
+            </select>
+          </div>
+        </div>
+        <div class="tweak-row">
+          <div>
+            <div style="font-weight:600;">Automatic cloud backups</div>
+            <div class="field-hint">Upload completed .minecraft/backups archives to Google Drive automatically.</div>
+          </div>
+          <button class="toggle-switch ${inst.backupsEnabled ? "on" : ""}" id="toggle-inst-backups" aria-pressed="${inst.backupsEnabled}"></button>
+        </div>
+      `;
+          } else if (state.settingsSubtab === "tweaks") {
+            const stagedCount = Object.keys(state.stagedTweaks).length;
+            body = `
+        ${
+          stagedCount > 0
+            ? `
+          <div class="review-banner">
+            <div>
+              <strong>${stagedCount} config tweak${stagedCount > 1 ? "s" : ""} staged</strong>
+              <span style="display:block;font-size:11.5px;color:var(--graphite);">Applies only to ${esc(inst.name)} while preserving Forge comments.</span>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn-draft subtle" id="btn-discard-tweaks">Discard</button>
+              <button class="btn-draft blueprint" id="btn-apply-tweaks">Apply tweaks</button>
+            </div>
+          </div>
+        `
+            : state.lastAppliedTweaks
+              ? `
+          <div class="review-banner" style="border-color:var(--patina);background:var(--patina-tint);">
+            <span>Applied config profile to ${esc(inst.name)}.</span>
+            <button class="btn-draft subtle" id="btn-undo-tweaks">Undo tweaks</button>
+          </div>
+        `
+              : ""
+        }
+        ${GTNH_TWEAKS.map((tw) => {
+          const cur = state.stagedTweaks[tw.id] ?? tw.value;
+          const isStaged = state.stagedTweaks[tw.id] !== undefined && state.stagedTweaks[tw.id] !== tw.value;
+          return `
+            <div class="tweak-row ${isStaged ? "staged" : ""}">
+              <div style="min-width:0;">
+                <div style="font-weight:600;">${esc(tw.title)} <span style="font-weight:400;font-size:11px;color:var(--graphite);">· ${esc(tw.group)}</span></div>
+                <div class="field-hint">${esc(tw.detail)}</div>
+                <div class="tweak-file">${esc(tw.file)} · ${esc(tw.key)}</div>
+              </div>
+              <div class="choice-group">
+                ${tw.choices
+                  .map(
+                    ([lbl, val]) => `
+                  <button class="choice-btn ${cur === val ? "active" : ""}" data-tweak-id="${tw.id}" data-tweak-val="${val}">${lbl}</button>
+                `,
+                  )
+                  .join("")}
+              </div>
+            </div>
+          `;
+        }).join("")}
+      `;
+          } else if (state.settingsSubtab === "java") {
+            body = `
+        <div class="field-group">
+          <label class="field-label" for="set-java-runtime">Java runtime executable</label>
+          <select class="draft-input" id="set-java-runtime">
+            <option value="Temurin 21.0.5 (Java 17–25)" ${inst.java.includes("21.0.5") ? "selected" : ""}>Temurin 21.0.5 (Java 17–25 · Recommended)</option>
+            <option value="GraalVM CE 21.0.2" ${inst.java.includes("GraalVM") ? "selected" : ""}>GraalVM CE 21.0.2</option>
+            <option value="Temurin 1.8.0_432 (Java 8)" ${inst.java.includes("1.8.0") ? "selected" : ""}>Temurin 1.8.0_432 (Legacy Java 8)</option>
+          </select>
+        </div>
+        <div class="form-grid">
+          <div class="field-group">
+            <label class="field-label">Minimum heap (<span style="font-family:var(--font-mono);color:var(--blueprint);" id="lbl-min-ram">${inst.minRam} MB</span>)</label>
+            <div class="slider-row">
+              <input type="range" id="range-min-ram" min="2048" max="12288" step="1024" value="${inst.minRam}" />
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label">Maximum heap (<span style="font-family:var(--font-mono);color:var(--blueprint);" id="lbl-max-ram">${inst.maxRam} MB</span>)</label>
+            <div class="slider-row">
+              <input type="range" id="range-max-ram" min="4096" max="16384" step="1024" value="${inst.maxRam}" />
+            </div>
+          </div>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="set-jvm-args">JVM arguments</label>
+          <textarea class="mono-area" id="set-jvm-args">${esc(inst.jvmArgs)}</textarea>
+        </div>
+      `;
+          } else if (state.settingsSubtab === "commands") {
+            body = `
+        <div class="field-group">
+          <label class="field-label" for="set-wrapper">Wrapper command</label>
+          <input class="draft-input" id="set-wrapper" placeholder="e.g. mangohud --dlsym" value="${esc(inst.wrapperCmd)}" />
+          <span class="field-hint">Prepended before the Java binary when launching this instance.</span>
+        </div>
+      `;
+          } else {
+            body = `
+        <div class="field-group">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="field-label">Launch environment variables</span>
+            <button class="btn-draft subtle" id="btn-add-env">Add variable</button>
+          </div>
+          ${
+            inst.envVars.length === 0
+              ? `<div class="field-hint">No instance environment overrides configured.</div>`
+              : inst.envVars
+                  .map(
+                    (e, idx) => `
+            <div style="display:flex;gap:8px;margin-top:4px;">
+              <input class="draft-input" style="font-family:var(--font-mono);" value="${esc(e.key)}" data-env-k="${idx}" />
+              <input class="draft-input" style="font-family:var(--font-mono);" value="${esc(e.value)}" data-env-v="${idx}" />
+              <button class="btn-draft subtle" data-env-del="${idx}">Remove</button>
+            </div>
+          `,
+                  )
+                  .join("")
+          }
+        </div>
+      `;
+          }
+
+          return `
+      <div class="subtab-bar">
+        ${subs
+          .map(
+            ([id, label]) => `
+          <button class="subtab-btn ${state.settingsSubtab === id ? "active" : ""}" data-settings-sub="${id}">${label}</button>
+        `,
+          )
+          .join("")}
+        <span style="margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:var(--patina);">Autosaved</span>
+      </div>
+      <div class="subtab-body">${body}</div>
+    `;
+        }
+
+        function renderLogsTab(inst) {
+          const lines = inst.logs.filter((l) => {
+            if (state.logFilter === "warn") return l.stream === "stderr" || /WARN|ERROR/i.test(l.text);
+            return true;
+          });
+
+          return `
+      <div class="console-wrap">
+        <div class="console-toolbar">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <div class="choice-group">
+              <button class="choice-btn ${state.logFilter === "all" ? "active" : ""}" data-log-filter="all">All (${inst.logs.length})</button>
+              <button class="choice-btn ${state.logFilter === "warn" ? "active" : ""}" data-log-filter="warn">Warn / Error</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button class="btn-draft subtle" id="btn-copy-log">Copy log</button>
+            <button class="btn-draft subtle" id="btn-clear-log">Clear</button>
+          </div>
+        </div>
+        <div class="console-stream" id="console-stream">
+          ${
+            lines.length === 0
+              ? `<div style="color:var(--graphite-soft);padding:16px 0;">No log lines matching the active filter.</div>`
+              : lines
+                  .map((l, idx) => {
+                    const cls =
+                      l.stream === "system" ? "system" : /ERROR/i.test(l.text) ? "error" : l.stream === "stderr" || /WARN/i.test(l.text) ? "warn" : "";
+                    return `<div class="log-line ${cls}"><span class="log-num">${idx + 1}</span><span class="log-text">${esc(l.text)}</span></div>`;
+                  })
+                  .join("")
+          }
+        </div>
+      </div>
+    `;
+        }
+
+        function scrollConsoleBottom() {
+          const el = $("#console-stream");
+          if (el) el.scrollTop = el.scrollHeight;
+        }
+
+        function renderFilesTab() {
+          const q = state.fileSearch.trim().toLowerCase();
+          const matched = state.files.filter((f) => {
+            if (!q) return true;
+            return q.split(/\s+/).every((tok) => f.path.toLowerCase().includes(tok));
+          });
+          const activeFile = state.files.find((f) => f.path === state.selectedFilePath) || state.files[0];
+          const mode = activeFile.easySupported ? state.fileEditorMode : "advanced";
+          const lineCount = activeFile.content.split("\n").length;
+          const gutter = Array.from({ length: lineCount }, (_, i) => i + 1).join("\n");
+
+          return `
+      <div class="files-split">
+        <div class="files-tree-pane">
+          <div class="files-tree-top">
+            <input class="draft-input" id="file-search-input" type="text" placeholder="Fuzzy path search…" value="${esc(state.fileSearch)}" />
+          </div>
+          <div class="files-tree-list">
+            <div style="padding:4px 10px;font-family:var(--font-mono);font-size:10.5px;color:var(--graphite);">▾ .minecraft</div>
+            ${matched
+              .map(
+                (f) => `
+              <button class="tree-row ${f.path === activeFile.path ? "selected" : ""}" data-open-file="${esc(f.path)}">
+                <span style="font-family:var(--font-mono);font-size:10px;color:var(--graphite-soft);">${f.path.endsWith(".cfg") ? "CFG" : "TXT"}</span>
+                <span style="overflow:hidden;text-overflow:ellipsis;">${esc(f.path)}</span>
+                ${f.override ? `<span class="tree-override-dot" title="Persistent launcher override"></span>` : ""}
+              </button>
+            `,
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="files-editor-pane">
+          <div class="editor-bar">
+            <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+              <span class="editor-path">${esc(activeFile.path)}</span>
+              ${activeFile.override ? `<span class="meta-pill running" style="font-size:9.5px;">Override</span>` : ""}
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <div class="choice-group">
+                <button class="choice-btn ${mode === "easy" ? "active" : ""}" data-editor-mode="easy" ${!activeFile.easySupported ? 'disabled title="Easy mode unavailable for this format"' : ""}>Easy</button>
+                <button class="choice-btn ${mode === "advanced" ? "active" : ""}" data-editor-mode="advanced">Advanced</button>
+              </div>
+              <button class="btn-draft blueprint" id="btn-save-file">${state.fileDirty ? "Save*" : "Save"}</button>
+            </div>
+          </div>
+
+          <div class="editor-body">
+            ${
+              mode === "easy"
+                ? `
+              <div style="margin-bottom:10px;font-size:12px;color:var(--graphite);">Lossless Forge config form — preserves comments and updates the persistent overlay.</div>
+              ${activeFile.easyFields
+                .map(
+                  (ef, idx) => `
+                <div class="easy-row">
+                  <div>
+                    <div style="font-weight:600;">${esc(ef.label)}</div>
+                    <div class="field-hint">${esc(ef.desc)}</div>
+                  </div>
+                  ${
+                    ef.type === "bool"
+                      ? `<button class="toggle-switch ${ef.value ? "on" : ""}" data-easy-bool="${idx}" aria-pressed="${ef.value}"></button>`
+                      : `<input class="draft-input" style="width:130px;font-family:var(--font-mono);" value="${esc(ef.value)}" data-easy-text="${idx}" />`
+                  }
+                </div>
+              `,
+                )
+                .join("")}
+            `
+                : `
+              <div class="code-frame">
+                <pre class="code-gutter">${gutter}</pre>
+                <textarea class="code-input" id="advanced-code-input" spellcheck="false">${esc(activeFile.content)}</textarea>
+              </div>
+            `
+            }
+          </div>
+        </div>
+      </div>
+    `;
+        }
+
+        function renderAddonsTab(inst) {
+          return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div class="choice-group">
+          <button class="choice-btn ${state.addonSubtab === "mods" ? "active" : ""}" data-addon-sub="mods">Mods (${inst.mods.length})</button>
+          <button class="choice-btn ${state.addonSubtab === "resource" ? "active" : ""}" data-addon-sub="resource">Resource packs</button>
+          <button class="choice-btn ${state.addonSubtab === "recommended" ? "active" : ""}" data-addon-sub="recommended">Recommended</button>
+        </div>
+        <button class="btn-draft subtle" id="btn-add-custom-mod">Add custom .jar</button>
+      </div>
+
+      ${
+        state.addonSubtab === "mods"
+          ? `
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Mod</th>
+              <th>Archive</th>
+              <th>Origin</th>
+              <th>Size</th>
+              <th style="text-align:right;">Active</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${inst.mods
+              .map(
+                (m, idx) => `
+              <tr>
+                <td style="font-weight:600;${!m.enabled ? "opacity:0.5;text-decoration:line-through;" : ""}">${esc(m.name)}</td>
+                <td style="font-family:var(--font-mono);font-size:11px;color:var(--graphite);">${esc(m.file)}</td>
+                <td><span class="meta-pill ${m.kind === "Custom" ? "update" : ""}">${esc(m.kind)}</span></td>
+                <td style="font-family:var(--font-mono);font-size:11.5px;">${esc(m.size)}</td>
+                <td style="text-align:right;">
+                  <button class="toggle-switch ${m.enabled ? "on" : ""}" data-toggle-mod="${idx}" aria-pressed="${m.enabled}"></button>
+                </td>
+              </tr>
+            `,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      `
+          : state.addonSubtab === "resource"
+            ? `
+        <div class="maint-box">
+          <div class="maint-row">
+            <div>
+              <div class="maint-title">Modernity GTNH (1.7.10 Textures)</div>
+              <div class="maint-desc">Updated modern Minecraft & GregTech machine textures maintained for GTNH 2.9+.</div>
+            </div>
+            <button class="btn-draft blueprint" id="btn-install-modernity">Install release</button>
+          </div>
+          <div class="maint-row">
+            <div>
+              <div class="maint-title">Faithful 32x GTNH</div>
+              <div class="maint-desc">High-resolution crisp texture set for GregTech multiblocks and ore veins.</div>
+            </div>
+            <button class="btn-draft subtle" id="btn-install-faithful">Install release</button>
+          </div>
+        </div>
+      `
+            : `
+        <div class="maint-box">
+          <div class="maint-row">
+            <div>
+              <div class="maint-title">GTNH Performance & Visual Bundle</div>
+              <div class="maint-desc">Includes Angelica renderer presets, lwjgl3ify font tuning, and ArchaicFix memory flags.</div>
+            </div>
+            <span class="meta-pill ok">Installed</span>
+          </div>
+        </div>
+      `
+      }
+    `;
+        }
+
+        function renderBackupsTab(inst) {
+          return `
+      <div class="tweak-row" style="background:var(--vellum);">
+        <div>
+          <div style="font-weight:600;">Google Drive cloud sync · ${inst.backupsEnabled ? "Active" : "Paused"}</div>
+          <div class="field-hint">Watches .minecraft/backups and keeps the latest ${inst.backupRetention} archives per policy.</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button class="btn-draft blueprint" id="btn-backup-now">Snapshot now</button>
+          <button class="toggle-switch ${inst.backupsEnabled ? "on" : ""}" id="toggle-backup-tab" aria-pressed="${inst.backupsEnabled}"></button>
+        </div>
+      </div>
+
+      ${
+        inst.backups.length === 0
+          ? `
+        <div style="padding:20px;border:1px dashed var(--rule-strong);text-align:center;color:var(--graphite);">
+          No local backups archived yet. Create a snapshot or run the instance with ServerUtilities backups enabled.
+        </div>
+      `
+          : `
+        <table class="ledger-table">
+          <thead>
+            <tr>
+              <th>Archive file</th>
+              <th>Timestamp</th>
+              <th>Size</th>
+              <th>Cloud status</th>
+              <th style="text-align:right;">Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${inst.backups
+              .map(
+                (b, idx) => `
+              <tr>
+                <td style="font-family:var(--font-mono);font-size:11.5px;font-weight:600;">${esc(b.name)}</td>
+                <td>${esc(b.date)}</td>
+                <td style="font-family:var(--font-mono);font-size:11.5px;">${esc(b.size)}</td>
+                <td><span class="meta-pill ${b.cloud === "Synced" ? "ok" : ""}">${esc(b.cloud)}</span></td>
+                <td style="text-align:right;"><button class="btn-draft subtle" data-restore-backup="${idx}">Restore</button></td>
+              </tr>
+            `,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      `
+      }
+    `;
+        }
+
+        /* =========================================================================
+     RENDER: BOTTOM ENGINEERING TITLE BLOCK / IGNITION CONSOLE
+     ========================================================================= */
+        function renderIgnitionDock(inst) {
+          const { account } = resolveAccount(inst);
+          const dock = $("#ignition-dock");
+
+          const telemetry =
+            inst.status === "launching"
+              ? `
+      <div class="dock-progress-wrap">
+        <div class="dock-progress-head">
+          <span>${esc(inst.launchStage)}</span>
+          <span>${inst.launchPct}%</span>
+        </div>
+        <div class="draft-progress"><div class="draft-progress-fill" style="width:${inst.launchPct}%"></div></div>
+      </div>
+    `
+              : inst.status === "running"
+                ? `
+      <div class="dock-stat">
+        <span class="dock-stat-label">Process</span>
+        <span class="dock-stat-val" style="color:var(--kiln);">LIVE · PID ${inst.pid}</span>
+      </div>
+      <div class="dock-stat">
+        <span class="dock-stat-label">Session</span>
+        <span class="dock-stat-val" id="dock-uptime-val">${formatElapsed(Date.now() - inst.startedAt)}</span>
+      </div>
+      <div class="dock-stat">
+        <span class="dock-stat-label">Heap</span>
+        <span class="dock-stat-val">${inst.minRam}–${inst.maxRam} MB</span>
+      </div>
+      <div class="dock-stat dock-hide-compact">
+        <span class="dock-stat-label">Operator</span>
+        <span class="dock-stat-val">${account ? esc(account.username) : "—"}</span>
+      </div>
+    `
+                : `
+      <div class="dock-stat">
+        <span class="dock-stat-label">Operator</span>
+        <span class="dock-stat-val">${account ? esc(account.username) : "No default"}</span>
+      </div>
+      <div class="dock-stat">
+        <span class="dock-stat-label">Heap</span>
+        <span class="dock-stat-val">${inst.minRam}–${inst.maxRam} MB</span>
+      </div>
+      <div class="dock-stat dock-hide-compact">
+        <span class="dock-stat-label">Runtime</span>
+        <span class="dock-stat-val">${esc(inst.java.split(" (")[0])}</span>
+      </div>
+    `;
+
+          const igniteLabel = inst.status === "running" ? "Stop" : inst.status === "launching" ? "Launching…" : "Launch";
+
+          const igniteIcon =
+            inst.status === "running"
+              ? `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><rect x="5" y="5" width="14" height="14"/></svg>`
+              : `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>`;
+
+          dock.innerHTML = `
+      <div class="dock-telemetry">${telemetry}</div>
+      <div class="dock-controls">
+        <button class="icon-tool" id="dock-open-folder" title="Open instance folder" aria-label="Open instance folder">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+        </button>
+        <button class="icon-tool" id="dock-copy-inst" title="Copy instance" aria-label="Copy instance" ${inst.status !== "idle" ? "disabled" : ""}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="9" y="9" width="13" height="13" rx="1"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+        </button>
+        <button class="icon-tool" id="dock-delete-inst" title="Delete instance" aria-label="Delete instance" ${inst.status !== "idle" ? "disabled" : ""}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+        </button>
+        <button class="btn-ignite ${inst.status}" id="btn-ignite">
+          ${igniteIcon}
+          <span>${igniteLabel}</span>
+        </button>
+      </div>
+    `;
+        }
+
+        /* =========================================================================
+     RENDER: PROCESSES VIEW
+     ========================================================================= */
+        function renderProcessesView() {
+          const list = $("#process-list");
+          const detail = $("#process-detail");
+          const runningCount = state.processes.filter((p) => p.status === "running").length;
+          $("#processes-sub").textContent =
+            runningCount > 0 ? `${runningCount} active operation${runningCount > 1 ? "s" : ""}` : `${state.processes.length} recorded tasks`;
+
+          if (state.processes.length === 0) {
+            list.innerHTML = `<div style="padding:18px;color:var(--graphite);font-size:12px;">No background operations recorded.</div>`;
+            detail.innerHTML = `<div style="margin:auto;color:var(--graphite);">Trigger an update, backup snapshot, or new instance install to inspect its operation log here.</div>`;
+            return;
+          }
+
+          const active = state.processes.find((p) => p.id === state.selectedProcessId) || state.processes[0];
+          state.selectedProcessId = active.id;
+
+          list.innerHTML = state.processes
+            .map(
+              (p) => `
+      <button class="process-row ${p.id === active.id ? "selected" : ""}" data-select-proc="${p.id}">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <span style="font-weight:600;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.name)}</span>
+          <span class="meta-pill ${p.status === "running" ? "running" : "ok"}" style="font-size:9.5px;">${p.status === "running" ? p.pct + "%" : "Done"}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--graphite);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(p.stage)}</div>
+        ${p.status === "running" ? `<div class="draft-progress" style="height:5px;"><div class="draft-progress-fill blue" style="width:${p.pct}%"></div></div>` : ""}
+      </button>
+    `,
+            )
+            .join("");
+
+          detail.innerHTML = `
+      <div class="binder-head" style="display:flex;justify-content:space-between;align-items:center;background:var(--cardstock);">
+        <div>
+          <div style="font-family:var(--font-display);font-size:18px;font-weight:700;">${esc(active.name)}</div>
+          <div style="font-family:var(--font-mono);font-size:11px;color:var(--graphite);margin-top:2px;">${esc(active.operation)} · Elapsed ${esc(active.elapsed)} · ${active.logs.length} lines</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          ${active.status !== "running" ? `<button class="btn-draft subtle" id="btn-dismiss-proc">Dismiss</button>` : ""}
+        </div>
+      </div>
+      <div class="console-stream">
+        ${active.logs
+          .map(
+            (line, i) => `
+          <div class="log-line ${i === active.logs.length - 1 && active.status === "completed" ? "system" : ""}">
+            <span class="log-num">${i + 1}</span>
+            <span class="log-text">${esc(line)}</span>
+          </div>
+        `,
+          )
+          .join("")}
+      </div>
+    `;
+        }
+
+        /* =========================================================================
+     RENDER: ACCOUNTS VIEW
+     ========================================================================= */
+        function renderAccountsView() {
+          $("#accounts-count-pill").textContent = `${state.accounts.length} profile${state.accounts.length === 1 ? "" : "s"}`;
+          $("#accounts-body").innerHTML = `
+      <div class="accounts-grid">
+        <div class="plate-box">
+          <h3>Registered profiles</h3>
+          <table class="ledger-table">
+            <thead>
+              <tr><th>Account</th><th>Type</th><th style="text-align:right;">Controls</th></tr>
+            </thead>
+            <tbody>
+              ${state.accounts
+                .map(
+                  (a) => `
+                <tr>
+                  <td>
+                    <div style="display:flex;align-items:center;gap:9px;">
+                      <span class="skin-face" style="background:${a.color};width:24px;height:24px;">${esc(a.username[0].toUpperCase())}</span>
+                      <div>
+                        <div style="font-weight:600;">${esc(a.username)}</div>
+                        <div style="font-size:11px;color:var(--graphite);">${esc(a.license)}</div>
+                      </div>
+                    </div>
+                  </td>
+                  <td><span class="meta-pill ${a.type === "microsoft" ? "update" : ""}">${a.type === "microsoft" ? "Microsoft" : "Offline"}</span></td>
+                  <td style="text-align:right;white-space:nowrap;">
+                    ${
+                      a.isDefault
+                        ? `<span class="meta-pill ok">Default</span>`
+                        : `<button class="btn-draft subtle" data-set-default-acc="${a.id}">Set default</button>`
+                    }
+                    ${state.accounts.length > 1 ? `<button class="btn-draft subtle" style="margin-left:4px;" data-remove-acc="${a.id}">Remove</button>` : ""}
+                  </td>
+                </tr>
+              `,
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="plate-box">
+            <h3>Sign in with Microsoft</h3>
+            <p style="font-size:12px;color:var(--graphite);">Uses Microsoft device-code authentication via Prism Launcher's public client ID.</p>
+            ${
+              state.deviceCodeState
+                ? `
+              <div class="device-code-box">
+                <span style="font-size:11.5px;color:var(--graphite);">Enter this code at microsoft.com/link:</span>
+                <div class="device-code-val">${esc(state.deviceCodeState.code)}</div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                  <button class="btn-draft subtle" id="btn-copy-device-code">${state.deviceCodeState.copied ? "Copied" : "Copy code"}</button>
+                  <button class="btn-draft blueprint" id="btn-complete-ms-login">Complete sign-in</button>
+                  <button class="btn-draft subtle" id="btn-cancel-ms-login">Cancel</button>
+                </div>
+              </div>
+            `
+                : `
+              <div><button class="btn-draft blueprint" id="btn-start-ms-login">Generate device code</button></div>
+            `
+            }
+          </div>
+
+          <div class="plate-box">
+            <h3>Add offline account</h3>
+            <p style="font-size:12px;color:var(--graphite);">For singleplayer worlds and LAN testing servers.</p>
+            <div style="display:flex;gap:8px;">
+              <input class="draft-input" id="input-offline-user" placeholder="Offline username" />
+              <button class="btn-draft" id="btn-add-offline">Add</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+        }
+
+        /* =========================================================================
+     RENDER: PREFERENCES BINDER
+     ========================================================================= */
+        const PREF_SECTIONS = [
+          ["java", "Java"],
+          ["appearance", "Appearance"],
+          ["shortcuts", "Shortcuts"],
+          ["backups", "Backups"],
+          ["profiles", "Config profiles"],
+          ["updates", "Updates"],
+          ["about", "About"],
+        ];
+
+        function renderPreferencesView() {
+          const q = ($("#pref-search")?.value || "").trim().toLowerCase();
+          const visibleSecs = PREF_SECTIONS.filter(([, label]) => !q || label.toLowerCase().includes(q));
+          $("#pref-nav").innerHTML = visibleSecs
+            .map(
+              ([id, label]) => `
+      <button class="pref-nav-btn ${state.prefSection === id ? "active" : ""}" data-pref-sec="${id}">
+        <span>${label}</span>
+      </button>
+    `,
+            )
+            .join("");
+
+          const body = $("#pref-body");
+          if (state.prefSection === "java") {
+            body.innerHTML = `
+        <div class="plate-box">
+          <h3>Default Java executable</h3>
+          <input class="draft-input" style="font-family:var(--font-mono);" value="${esc(state.defaultJavaPath)}" id="pref-java-path" />
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;">
+            <span class="field-hint">Used by all instances unless overridden in Instance Settings → Java.</span>
+            <button class="btn-draft blueprint" id="btn-scan-java" ${state.javaScanning ? "disabled" : ""}>${state.javaScanning ? "Scanning…" : "Auto-detect runtimes"}</button>
+          </div>
+        </div>
+        <table class="ledger-table">
+          <thead><tr><th>Vendor</th><th>Version</th><th>Executable path</th><th style="text-align:right;">Select</th></tr></thead>
+          <tbody>
+            ${state.javaRuntimes
+              .map(
+                (j, i) => `
+              <tr>
+                <td style="font-weight:600;">${esc(j.vendor)} ${j.recommended ? '<span class="meta-pill ok" style="margin-left:4px;">GTNH 17–25</span>' : ""}</td>
+                <td style="font-family:var(--font-mono);font-size:11.5px;">${esc(j.version)}</td>
+                <td style="font-family:var(--font-mono);font-size:11px;color:var(--graphite);">${esc(j.path)}</td>
+                <td style="text-align:right;"><button class="btn-draft subtle" data-use-java="${i}">${state.defaultJavaPath === j.path ? "Active" : "Use"}</button></td>
+              </tr>
+            `,
+              )
+              .join("")}
+          </tbody>
+        </table>
+      `;
+          } else if (state.prefSection === "appearance") {
+            body.innerHTML = `
+        <div class="plate-box">
+          <h3>Drafting table paper stock</h3>
+          <div class="tweak-row">
+            <div>
+              <div style="font-weight:600;">Sheet tone</div>
+              <div class="field-hint">Switch between sun-aged cotton vellum and crisp architectural bristol.</div>
+            </div>
+            <div class="choice-group">
+              <button class="choice-btn ${state.paperStyle === "vellum" ? "active" : ""}" data-paper="vellum">Warm Vellum</button>
+              <button class="choice-btn ${state.paperStyle === "cotton" ? "active" : ""}" data-paper="cotton">Crisp Cotton</button>
+            </div>
+          </div>
+          <div class="tweak-row">
+            <div>
+              <div style="font-weight:600;">Drafting gridlines</div>
+              <div class="field-hint">Show subtle 24px / 96px cyanotype coordinate grid on the desk mat.</div>
+            </div>
+            <button class="toggle-switch ${state.gridVisible ? "on" : ""}" id="toggle-gridlines" aria-pressed="${state.gridVisible}"></button>
+          </div>
+        </div>
+      `;
+          } else if (state.prefSection === "shortcuts") {
+            body.innerHTML = `
+        <div class="plate-box">
+          <h3>Launch slots</h3>
+          <p class="field-hint">Keyboard shortcuts mapped to the first four instances in your Specimen Index. Press Ctrl+1..4 anytime in this prototype to launch!</p>
+          ${[0, 1, 2, 3]
+            .map((idx) => {
+              const inst = state.instances[idx];
+              return `
+              <div class="tweak-row">
+                <div>
+                  <div style="font-weight:600;">Slot ${idx + 1}</div>
+                  <div class="field-hint">${inst ? esc(inst.name) : "No instance at this position"}</div>
+                </div>
+                <span class="meta-pill">Ctrl + ${idx + 1}</span>
+              </div>
+            `;
+            })
+            .join("")}
+        </div>
+      `;
+          } else if (state.prefSection === "backups") {
+            body.innerHTML = `
+        <div class="plate-box">
+          <h3>Cloud backup provider (Google Drive)</h3>
+          <div class="tweak-row">
+            <div>
+              <div style="font-weight:600;">Connection status</div>
+              <div class="field-hint">${state.driveConnected ? "Connected to Industrialis Backups folder · Auto-upload active." : "Disconnected. Connect Google Drive to sync world archives."}</div>
+            </div>
+            <button class="btn-draft ${state.driveConnected ? "subtle" : "blueprint"}" id="btn-toggle-drive">${state.driveConnected ? "Disconnect" : "Connect Google Drive"}</button>
+          </div>
+          <div class="tweak-row">
+            <div>
+              <div style="font-weight:600;">Default backup retention</div>
+              <div class="field-hint">Maximum snapshots kept per instance before older zips are pruned.</div>
+            </div>
+            <input class="draft-input" id="pref-retention" style="width:86px;font-family:var(--font-mono);" type="number" min="1" max="99" value="${state.backupRetention}" />
+          </div>
+        </div>
+      `;
+          } else if (state.prefSection === "profiles") {
+            body.innerHTML = `
+        <div class="plate-box">
+          <h3>Saved config profiles</h3>
+          <div class="tweak-row">
+            <div>
+              <div style="font-weight:600;">Stargate Clean Defaults</div>
+              <div class="field-hint">Pollution off · Machine explosions off · Borderless fullscreen · 1h backups</div>
+            </div>
+            <span class="meta-pill ok">6 rules</span>
+          </div>
+          <div class="tweak-row">
+            <div>
+              <div style="font-weight:600;">Hardcore Stargate Legal</div>
+              <div class="field-hint">Borderless fullscreen · Detailed NEI tooltips only</div>
+            </div>
+            <span class="meta-pill">2 rules</span>
+          </div>
+        </div>
+      `;
+          } else if (state.prefSection === "updates") {
+            body.innerHTML = `
+        <div class="plate-box">
+          <h3>Launcher update channel</h3>
+          <div class="tweak-row">
+            <div>
+              <div style="font-weight:600;">Release track</div>
+              <div class="field-hint">Choose between verified stable tags and preview prereleases.</div>
+            </div>
+            <div class="choice-group">
+              <button class="choice-btn ${state.updateChannel === "stable" ? "active" : ""}" data-channel="stable">Stable</button>
+              <button class="choice-btn ${state.updateChannel === "beta" ? "active" : ""}" data-channel="beta">Beta</button>
+            </div>
+          </div>
+        </div>
+      `;
+          } else {
+            body.innerHTML = `
+        <div class="plate-box">
+          <h3>Industrialis GTNH Launcher</h3>
+          <div class="spec-ledger" style="grid-template-columns:repeat(2,minmax(0,1fr));">
+            <div class="spec-cell"><div class="spec-label">Version</div><div class="spec-val mono">0.4.2-drafting</div></div>
+            <div class="spec-cell"><div class="spec-label">Runtime</div><div class="spec-val mono">Rust · Native Desktop</div></div>
+            <div class="spec-cell"><div class="spec-label">Target modpack</div><div class="spec-val">GregTech: New Horizons</div></div>
+            <div class="spec-cell"><div class="spec-label">Design folio</div><div class="spec-val">Light Drafting Table</div></div>
+          </div>
+        </div>
+      `;
+          }
+        }
+
+        /* =========================================================================
+     MODALS (NEW INSTANCE REQUISITION / PRISM IMPORT / DELETE)
+     ========================================================================= */
+        function openNewInstanceModal(mode = "new") {
+          const backdrop = $("#modal-backdrop");
+          const sheet = $("#modal-sheet");
+          backdrop.classList.add("open");
+
+          if (mode === "prism") {
+            sheet.innerHTML = `
+        <div class="modal-header">
+          <span class="modal-title">Import from Prism Launcher</span>
+          <button class="btn-draft subtle" id="modal-close">Close</button>
+        </div>
+        <div class="modal-body">
+          <p style="font-size:12.5px;color:var(--graphite);">Detected local Prism Launcher instances ready to import with saves, JourneyMap, and options intact.</p>
+          <div class="version-option selected">
+            <div>
+              <div style="font-weight:600;">GTNH-2.8.0-Base</div>
+              <div class="field-hint">4.12 GB · Last played 3 days ago · Java 21</div>
+            </div>
+            <span class="meta-pill update">GTNH 2.8.0</span>
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="prism-import-name">Imported instance name</label>
+            <input class="draft-input" id="prism-import-name" value="Prism GTNH Base" />
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button class="btn-draft subtle" id="modal-cancel">Cancel</button>
+          <button class="btn-draft blueprint" id="modal-confirm-prism">Import instance</button>
+        </div>
+      `;
+            return;
+          }
+
+          sheet.innerHTML = `
+      <div class="modal-header">
+        <span class="modal-title">New GTNH instance</span>
+        <button class="btn-draft subtle" id="modal-close">Close</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <div class="field-group">
+            <label class="field-label" for="new-inst-name">Instance name</label>
+            <input class="draft-input" id="new-inst-name" value="GTNH 2.9.2 Fresh Line" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="new-inst-group">Group</label>
+            <input class="draft-input" id="new-inst-group" value="Production Lines" />
+          </div>
+        </div>
+        <div class="field-group">
+          <span class="field-label">Pack version</span>
+          <div style="display:flex;flex-direction:column;gap:6px;" id="new-version-list">
+            <button type="button" class="version-option selected" data-pick-ver="2.9.2">
+              <div><strong>GTNH 2.9.2</strong> <span class="field-hint">· Latest stable · Java 17–25</span></div>
+              <span class="meta-pill ok">Stable</span>
+            </button>
+            <button type="button" class="version-option" data-pick-ver="2.9.3-beta-2">
+              <div><strong>GTNH 2.9.3-beta-2</strong> <span class="field-hint">· Prerelease · Java 17–25</span></div>
+              <span class="meta-pill frozen">Beta</span>
+            </button>
+            <button type="button" class="version-option" data-pick-ver="2.8.0">
+              <div><strong>GTNH 2.8.0</strong> <span class="field-hint">· Archive stable · Java 17–25 / Java 8</span></div>
+              <span class="meta-pill">Archive</span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn-draft subtle" id="modal-cancel">Cancel</button>
+        <button class="btn-draft blueprint" id="modal-confirm-new">Install instance</button>
+      </div>
+    `;
+        }
+
+        function closeModal() {
+          $("#modal-backdrop").classList.remove("open");
+        }
+
+        /* =========================================================================
+     VIEW SWITCHING & MASTER RENDER
+     ========================================================================= */
+        function switchNav(target) {
+          state.nav = target;
+          state.accountPopoverOpen = false;
+          document.querySelectorAll(".view-screen").forEach((el) => el.classList.remove("active"));
+          $(`#view-${target}`).classList.add("active");
+          renderAll();
+        }
+
+        function renderAll() {
+          document.body.classList.toggle("paper-cotton", state.paperStyle === "cotton");
+          document.body.classList.toggle("grid-off", !state.gridVisible);
+          renderTopbar();
+          if (state.nav === "instances") {
+            renderSpecimenRail();
+            renderFolio();
+          } else if (state.nav === "processes") {
+            renderProcessesView();
+          } else if (state.nav === "accounts") {
+            renderAccountsView();
+          } else if (state.nav === "preferences") {
+            renderPreferencesView();
+          }
+        }
+
+        /* =========================================================================
+     EVENT DELEGATION
+     ========================================================================= */
+        document.addEventListener("click", (e) => {
+          const t = e.target;
+
+          // Close account popover when clicking outside
+          if (state.accountPopoverOpen && !t.closest("#account-popover") && !t.closest("#btn-account-stamp")) {
+            state.accountPopoverOpen = false;
+            renderTopbar();
+          }
+
+          // Primary Navigation
+          const navBtn = t.closest("[data-nav]");
+          if (navBtn) {
+            switchNav(navBtn.dataset.nav);
+            return;
+          }
+
+          // Topbar Account Stamp
+          if (t.closest("#btn-account-stamp")) {
+            state.accountPopoverOpen = !state.accountPopoverOpen;
+            renderTopbar();
+            return;
+          }
+
+          const pickAcc = t.closest("[data-pick-account]");
+          if (pickAcc) {
+            state.accounts.forEach((a) => (a.isDefault = a.id === pickAcc.dataset.pickAccount));
+            state.accountPopoverOpen = false;
+            showToast(`Default account set to ${state.accounts.find((a) => a.isDefault).username}`);
+            renderAll();
+            return;
+          }
+
+          if (t.closest("#popover-manage-accounts")) {
+            switchNav("accounts");
+            return;
+          }
+
+          // New Instance / Prism Import triggers
+          if (t.closest("#btn-new-instance")) {
+            openNewInstanceModal("new");
+            return;
+          }
+          if (t.closest("#btn-import-prism-quick")) {
+            openNewInstanceModal("prism");
+            return;
+          }
+
+          // Modal controls
+          if (t.closest("#modal-close") || t.closest("#modal-cancel") || t === $("#modal-backdrop")) {
+            closeModal();
+            return;
+          }
+
+          const pickVer = t.closest("[data-pick-ver]");
+          if (pickVer) {
+            document.querySelectorAll("[data-pick-ver]").forEach((el) => el.classList.remove("selected"));
+            pickVer.classList.add("selected");
+            return;
+          }
+
+          if (t.closest("#modal-confirm-new")) {
+            const name = ($("#new-inst-name").value || "GTNH Instance").trim();
+            const group = ($("#new-inst-group").value || "Production Lines").trim();
+            const verEl = $(".version-option.selected");
+            const ver = verEl ? verEl.dataset.pickVer : "2.9.2";
+            closeModal();
+            showToast(`Installing ${name} (${ver})…`);
+            spawnProcess({
+              name: `Install ${name} (GTNH ${ver})`,
+              operation: "Install",
+              stages: [
+                `Downloading GTNH ${ver} Java 17–25 archive…`,
+                "Extracting 294 pack mods and Forge configs…",
+                "Writing instance.json and registering lwjgl3ify libraries…",
+              ],
+              onComplete: () => {
+                const newId = "inst-" + Date.now();
+                state.instances.push({
+                  id: newId,
+                  plate: `DWG-0${state.instances.length + 1}`,
+                  name,
+                  group,
+                  schematic: "ebf",
+                  version: ver,
+                  latestVersion: "2.9.2",
+                  updateStatus: "up-to-date",
+                  imported: false,
+                  frozen: false,
+                  sizeGb: 4.38,
+                  playSeconds: 0,
+                  java: "Temurin 21.0.5 (Java 17–25)",
+                  minRam: 4096,
+                  maxRam: 6144,
+                  jvmArgs: "-XX:+UseZGC -XX:+ZGenerational",
+                  wrapperCmd: "",
+                  envVars: [],
+                  accountOverride: "",
+                  backupsEnabled: true,
+                  backupRetention: 12,
+                  status: "idle",
+                  launchPct: 0,
+                  launchStage: "",
+                  pid: null,
+                  startedAt: null,
+                  logs: [{ stream: "system", text: `[Industrialis] Installed GTNH ${ver} cleanly.` }],
+                  mods: [
+                    { name: "GregTech 5 Unofficial", file: "gregtech-5.09.51.jar", kind: "Pack", enabled: true, size: "48.2 MB" },
+                    { name: "Angelica Renderer", file: "angelica-1.0.0-beta34.jar", kind: "Pack", enabled: true, size: "6.4 MB" },
+                  ],
+                  backups: [],
+                });
+                state.selectedInstanceId = newId;
+                showToast(`Installed ${name}`);
+              },
+            });
+            return;
+          }
+
+          if (t.closest("#modal-confirm-prism")) {
+            const name = ($("#prism-import-name").value || "Prism GTNH Base").trim();
+            closeModal();
+            showToast(`Importing ${name} from Prism…`);
+            spawnProcess({
+              name: `Import from Prism · ${name}`,
+              operation: "Import",
+              stages: ["Scanning Prism instance metadata…", "Copying saves, JourneyMap & persistent configs…", "Verifying imported manifest…"],
+              onComplete: () => {
+                const newId = "prism-" + Date.now();
+                state.instances.push({
+                  id: newId,
+                  plate: `DWG-0${state.instances.length + 1}`,
+                  name,
+                  group: "Imported from Prism",
+                  schematic: "cleanroom",
+                  version: "2.8.0",
+                  latestVersion: "2.9.2",
+                  updateStatus: "update-available",
+                  imported: true,
+                  frozen: false,
+                  sizeGb: 4.12,
+                  playSeconds: 34 * 3600,
+                  java: "Temurin 21.0.5 (Java 17–25)",
+                  minRam: 4096,
+                  maxRam: 6144,
+                  jvmArgs: "-XX:+UseG1GC",
+                  wrapperCmd: "",
+                  envVars: [],
+                  accountOverride: "",
+                  backupsEnabled: false,
+                  backupRetention: 8,
+                  status: "idle",
+                  launchPct: 0,
+                  launchStage: "",
+                  pid: null,
+                  startedAt: null,
+                  logs: [{ stream: "system", text: "[Industrialis] Imported from Prism Launcher." }],
+                  mods: [{ name: "GregTech 5 Unofficial", file: "gregtech-5.09.48.jar", kind: "Pack", enabled: true, size: "46.9 MB" }],
+                  backups: [],
+                });
+                state.selectedInstanceId = newId;
+                showToast(`Imported ${name}`);
+              },
+            });
+            return;
+          }
+
+          // Group collapse in rail
+          const grpBtn = t.closest("[data-toggle-group]");
+          if (grpBtn) {
+            const g = grpBtn.dataset.toggleGroup;
+            state.collapsedGroups[g] = !state.collapsedGroups[g];
+            renderSpecimenRail();
+            return;
+          }
+
+          // Instance selection
+          const instBtn = t.closest("[data-select-instance]");
+          if (instBtn) {
+            state.selectedInstanceId = instBtn.dataset.selectInstance;
+            state.stagedTweaks = {};
+            state.lastAppliedTweaks = null;
+            renderSpecimenRail();
+            renderFolio();
+            return;
+          }
+
+          // Detail Sheet Tabs
+          const detailTabBtn = t.closest("[data-detail-tab]");
+          if (detailTabBtn) {
+            state.detailTab = detailTabBtn.dataset.detailTab;
+            renderFolio();
+            return;
+          }
+
+          // Launch / Stop Ignition Button
+          if (t.closest("#btn-ignite")) {
+            const inst = getSelectedInstance();
+            if (inst.status === "idle") startLaunch(inst.id);
+            else if (inst.status === "running") stopInstance(inst.id);
+            return;
+          }
+
+          // Hero Update Button
+          if (t.closest("#btn-hero-update")) {
+            const inst = getSelectedInstance();
+            showToast(`Updating ${inst.name} to ${inst.latestVersion}…`);
+            spawnProcess({
+              name: `Update ${inst.name} (${inst.version} -> ${inst.latestVersion})`,
+              operation: "Update",
+              stages: [
+                "Preserving saves & persistent config overlays…",
+                `Fetching GTNH ${inst.latestVersion} modpack…`,
+                "Re-applying custom mods and overrides…",
+              ],
+              onComplete: () => {
+                inst.version = inst.latestVersion;
+                inst.updateStatus = "up-to-date";
+                inst.logs.push({ stream: "system", text: `[Industrialis] Updated pack cleanly to GTNH ${inst.version}.` });
+                showToast(`${inst.name} updated to ${inst.version}`);
+              },
+            });
+            return;
+          }
+
+          // Assign GTNH version on frozen import
+          if (t.closest("#btn-assign-version")) {
+            const inst = getSelectedInstance();
+            inst.version = "2.9.2";
+            inst.latestVersion = "2.9.2";
+            inst.frozen = false;
+            inst.updateStatus = "up-to-date";
+            showToast(`Assigned GTNH 2.9.2 to ${inst.name}`);
+            renderAll();
+            return;
+          }
+
+          // Clean Reinstall
+          if (t.closest("#btn-clean-reinstall")) {
+            const inst = getSelectedInstance();
+            spawnProcess({
+              name: `Clean reinstall · ${inst.name}`,
+              operation: "Reinstall",
+              stages: ["Backing up saves, JourneyMap & overlays…", `Restoring clean GTNH ${inst.version} files…`, "Re-applying persistent overlays…"],
+              onComplete: () => showToast(`Clean reinstall completed for ${inst.name}`),
+            });
+            return;
+          }
+
+          // Dock quick tools
+          if (t.closest("#dock-open-folder")) {
+            const inst = getSelectedInstance();
+            showToast(`Opened folder: instances/${inst.id}/.minecraft`);
+            return;
+          }
+          if (t.closest("#dock-copy-inst")) {
+            const inst = getSelectedInstance();
+            const clone = JSON.parse(JSON.stringify(inst));
+            clone.id = inst.id + "-copy-" + String(Date.now()).slice(-3);
+            clone.name = inst.name + " (Copy)";
+            clone.plate = `DWG-0${state.instances.length + 1}`;
+            clone.status = "idle";
+            state.instances.push(clone);
+            state.selectedInstanceId = clone.id;
+            showToast(`Copied instance to "${clone.name}"`);
+            renderAll();
+            return;
+          }
+          if (t.closest("#dock-delete-inst")) {
+            if (state.instances.length <= 1) {
+              showToast("Keep at least one instance in the workspace.");
+              return;
+            }
+            const inst = getSelectedInstance();
+            state.instances = state.instances.filter((i) => i.id !== inst.id);
+            state.selectedInstanceId = state.instances[0].id;
+            showToast(`Deleted ${inst.name}`);
+            renderAll();
+            return;
+          }
+
+          // Settings subtabs & controls
+          const setSub = t.closest("[data-settings-sub]");
+          if (setSub) {
+            state.settingsSubtab = setSub.dataset.settingsSub;
+            renderFolio();
+            return;
+          }
+
+          if (t.closest("#toggle-inst-backups") || t.closest("#toggle-backup-tab")) {
+            const inst = getSelectedInstance();
+            inst.backupsEnabled = !inst.backupsEnabled;
+            showToast(`Cloud backups ${inst.backupsEnabled ? "enabled" : "paused"} for ${inst.name}`);
+            renderFolio();
+            return;
+          }
+
+          const tweakChoice = t.closest("[data-tweak-id]");
+          if (tweakChoice) {
+            state.stagedTweaks[tweakChoice.dataset.tweakId] = tweakChoice.dataset.tweakVal;
+            renderFolio();
+            return;
+          }
+          if (t.closest("#btn-discard-tweaks")) {
+            state.stagedTweaks = {};
+            renderFolio();
+            return;
+          }
+          if (t.closest("#btn-apply-tweaks")) {
+            const prev = {};
+            GTNH_TWEAKS.forEach((tw) => {
+              if (state.stagedTweaks[tw.id] !== undefined) {
+                prev[tw.id] = tw.value;
+                tw.value = state.stagedTweaks[tw.id];
+              }
+            });
+            state.lastAppliedTweaks = prev;
+            state.stagedTweaks = {};
+            showToast(`Applied config profile to ${getSelectedInstance().name}`);
+            renderFolio();
+            return;
+          }
+          if (t.closest("#btn-undo-tweaks")) {
+            if (state.lastAppliedTweaks) {
+              GTNH_TWEAKS.forEach((tw) => {
+                if (state.lastAppliedTweaks[tw.id] !== undefined) tw.value = state.lastAppliedTweaks[tw.id];
+              });
+              state.lastAppliedTweaks = null;
+              showToast("Undid tweaks cleanly");
+              renderFolio();
+            }
+            return;
+          }
+
+          if (t.closest("#btn-add-env")) {
+            getSelectedInstance().envVars.push({ key: "NEW_VAR", value: "1" });
+            renderFolio();
+            return;
+          }
+          const envDel = t.closest("[data-env-del]");
+          if (envDel) {
+            getSelectedInstance().envVars.splice(Number(envDel.dataset.envDel), 1);
+            renderFolio();
+            return;
+          }
+
+          // Logs controls
+          const logFlt = t.closest("[data-log-filter]");
+          if (logFlt) {
+            state.logFilter = logFlt.dataset.logFilter;
+            renderFolio();
+            return;
+          }
+          if (t.closest("#btn-copy-log")) {
+            const text = getSelectedInstance()
+              .logs.map((l) => l.text)
+              .join("\n");
+            navigator.clipboard?.writeText(text).catch(() => {});
+            showToast("Copied console log to clipboard");
+            return;
+          }
+          if (t.closest("#btn-clear-log")) {
+            getSelectedInstance().logs = [];
+            renderFolio();
+            return;
+          }
+
+          // Files explorer & Easy/Advanced editor
+          const openFile = t.closest("[data-open-file]");
+          if (openFile) {
+            state.selectedFilePath = openFile.dataset.openFile;
+            state.fileDirty = false;
+            renderFolio();
+            return;
+          }
+          const edMode = t.closest("[data-editor-mode]");
+          if (edMode && !edMode.disabled) {
+            state.fileEditorMode = edMode.dataset.editorMode;
+            renderFolio();
+            return;
+          }
+          const easyBool = t.closest("[data-easy-bool]");
+          if (easyBool) {
+            const f = state.files.find((x) => x.path === state.selectedFilePath);
+            const ef = f.easyFields[Number(easyBool.dataset.easyBool)];
+            ef.value = !ef.value;
+            // Sync lossless change into raw Forge config content
+            const re = new RegExp(`(${ef.key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}|${ef.key.split(":")[0]}:"${ef.key.split(":")[1]}")=(true|false)`);
+            f.content = f.content.replace(re, `$1=${ef.value}`);
+            state.fileDirty = true;
+            renderFolio();
+            return;
+          }
+          if (t.closest("#btn-save-file")) {
+            const f = state.files.find((x) => x.path === state.selectedFilePath);
+            f.override = true;
+            state.fileDirty = false;
+            showToast(`Saved ${f.path} + persistent overlay`);
+            renderFolio();
+            return;
+          }
+
+          // Add-ons controls
+          const addSub = t.closest("[data-addon-sub]");
+          if (addSub) {
+            state.addonSubtab = addSub.dataset.addonSub;
+            renderFolio();
+            return;
+          }
+          const modToggle = t.closest("[data-toggle-mod]");
+          if (modToggle) {
+            const inst = getSelectedInstance();
+            const mod = inst.mods[Number(modToggle.dataset.toggleMod)];
+            mod.enabled = !mod.enabled;
+            showToast(`${mod.name} ${mod.enabled ? "enabled" : "disabled"}`);
+            renderFolio();
+            return;
+          }
+          if (t.closest("#btn-add-custom-mod")) {
+            const inst = getSelectedInstance();
+            inst.mods.push({ name: "GTNH Custom Utility Mod", file: `custom-util-${inst.mods.length + 1}.jar`, kind: "Custom", enabled: true, size: "512 KB" });
+            showToast("Added custom .jar mod");
+            renderFolio();
+            return;
+          }
+          if (t.closest("#btn-install-modernity") || t.closest("#btn-install-faithful")) {
+            const packName = t.closest("#btn-install-modernity") ? "Modernity GTNH" : "Faithful 32x GTNH";
+            spawnProcess({
+              name: `Install resource pack · ${packName}`,
+              operation: "Content",
+              stages: [`Downloading ${packName} archive…`, "Placing zip into .minecraft/resourcepacks…"],
+              onComplete: () => showToast(`Installed ${packName}`),
+            });
+            return;
+          }
+
+          // Backups controls
+          if (t.closest("#btn-backup-now")) {
+            const inst = getSelectedInstance();
+            const stamp = new Date().toISOString().slice(0, 16).replace("T", "-").replace(":", "");
+            spawnProcess({
+              name: `Manual snapshot · ${inst.name}`,
+              operation: "Backup",
+              stages: ["Compressing saves/world into .minecraft/backups…", "Uploading snapshot to Google Drive…"],
+              onComplete: () => {
+                inst.backups.unshift({ name: `world-${stamp}.zip`, date: "Just now", size: "319.1 MB", cloud: state.driveConnected ? "Synced" : "Local only" });
+                showToast(`Snapshot created for ${inst.name}`);
+              },
+            });
+            return;
+          }
+          const restoreBtn = t.closest("[data-restore-backup]");
+          if (restoreBtn) {
+            const inst = getSelectedInstance();
+            const bk = inst.backups[Number(restoreBtn.dataset.restoreBackup)];
+            showToast(`Restored ${bk.name} into ${inst.name}`);
+            return;
+          }
+
+          // Processes view
+          const procSel = t.closest("[data-select-proc]");
+          if (procSel) {
+            state.selectedProcessId = procSel.dataset.selectProc;
+            renderProcessesView();
+            return;
+          }
+          if (t.closest("#btn-dismiss-proc")) {
+            state.processes = state.processes.filter((p) => p.id !== state.selectedProcessId);
+            state.selectedProcessId = state.processes[0]?.id || null;
+            renderAll();
+            return;
+          }
+
+          // Accounts view
+          const setDef = t.closest("[data-set-default-acc]");
+          if (setDef) {
+            state.accounts.forEach((a) => (a.isDefault = a.id === setDef.dataset.setDefaultAcc));
+            renderAll();
+            return;
+          }
+          const remAcc = t.closest("[data-remove-acc]");
+          if (remAcc) {
+            state.accounts = state.accounts.filter((a) => a.id !== remAcc.dataset.removeAcc);
+            if (!state.accounts.some((a) => a.isDefault) && state.accounts[0]) state.accounts[0].isDefault = true;
+            renderAll();
+            return;
+          }
+          if (t.closest("#btn-start-ms-login")) {
+            state.deviceCodeState = { code: "K7Q9-MX4R", copied: false };
+            renderAccountsView();
+            return;
+          }
+          if (t.closest("#btn-copy-device-code")) {
+            navigator.clipboard?.writeText(state.deviceCodeState.code).catch(() => {});
+            state.deviceCodeState.copied = true;
+            renderAccountsView();
+            return;
+          }
+          if (t.closest("#btn-cancel-ms-login")) {
+            state.deviceCodeState = null;
+            renderAccountsView();
+            return;
+          }
+          if (t.closest("#btn-complete-ms-login")) {
+            state.deviceCodeState = null;
+            state.accounts.push({
+              id: "acc-ms-" + Date.now(),
+              username: "LuvArchitect",
+              type: "microsoft",
+              license: "Minecraft Java Edition",
+              isDefault: false,
+              color: "#1B7A65",
+            });
+            showToast("Signed in with Microsoft as LuvArchitect");
+            renderAll();
+            return;
+          }
+          if (t.closest("#btn-add-offline")) {
+            const inp = $("#input-offline-user");
+            const name = (inp?.value || "").trim();
+            if (!name) return;
+            state.accounts.push({
+              id: "acc-off-" + Date.now(),
+              username: name,
+              type: "offline",
+              license: "Offline profile",
+              isDefault: false,
+              color: "#9E6510",
+            });
+            showToast(`Added offline account ${name}`);
+            renderAll();
+            return;
+          }
+
+          // Preferences view
+          const prefSec = t.closest("[data-pref-sec]");
+          if (prefSec) {
+            state.prefSection = prefSec.dataset.prefSec;
+            renderPreferencesView();
+            return;
+          }
+          const useJava = t.closest("[data-use-java]");
+          if (useJava) {
+            state.defaultJavaPath = state.javaRuntimes[Number(useJava.dataset.useJava)].path;
+            showToast("Updated default Java runtime");
+            renderPreferencesView();
+            return;
+          }
+          if (t.closest("#btn-scan-java")) {
+            state.javaScanning = true;
+            renderPreferencesView();
+            setTimeout(() => {
+              state.javaScanning = false;
+              showToast(`Detected ${state.javaRuntimes.length} Java installations`);
+              renderPreferencesView();
+            }, 650);
+            return;
+          }
+          const paperBtn = t.closest("[data-paper]");
+          if (paperBtn) {
+            state.paperStyle = paperBtn.dataset.paper;
+            renderAll();
+            return;
+          }
+          if (t.closest("#toggle-gridlines")) {
+            state.gridVisible = !state.gridVisible;
+            renderAll();
+            return;
+          }
+          if (t.closest("#btn-toggle-drive")) {
+            state.driveConnected = !state.driveConnected;
+            showToast(state.driveConnected ? "Connected Google Drive backups" : "Disconnected Google Drive");
+            renderPreferencesView();
+            return;
+          }
+          const chanBtn = t.closest("[data-channel]");
+          if (chanBtn) {
+            state.updateChannel = chanBtn.dataset.channel;
+            renderPreferencesView();
+            return;
+          }
+        });
+
+        /* Input & change listeners */
+        document.addEventListener("input", (e) => {
+          const t = e.target;
+          if (t.id === "instance-filter") {
+            state.filterText = t.value;
+            renderSpecimenRail();
+          } else if (t.id === "pref-search") {
+            renderPreferencesView();
+          } else if (t.id === "file-search-input") {
+            state.fileSearch = t.value;
+            renderFolio();
+            const el = $("#file-search-input");
+            if (el) {
+              el.focus();
+              el.setSelectionRange(el.value.length, el.value.length);
+            }
+          } else if (t.id === "set-name") {
+            getSelectedInstance().name = t.value || "Unnamed Instance";
+            renderSpecimenRail();
+            const title = $(".folio-title");
+            if (title) title.textContent = getSelectedInstance().name;
+          } else if (t.id === "set-group") {
+            getSelectedInstance().group = t.value || "Ungrouped";
+            renderSpecimenRail();
+          } else if (t.id === "range-min-ram") {
+            const inst = getSelectedInstance();
+            inst.minRam = Number(t.value);
+            if (inst.minRam > inst.maxRam) inst.maxRam = inst.minRam;
+            $("#lbl-min-ram").textContent = `${inst.minRam} MB`;
+            $("#lbl-max-ram").textContent = `${inst.maxRam} MB`;
+            $("#range-max-ram").value = inst.maxRam;
+            renderIgnitionDock(inst);
+          } else if (t.id === "range-max-ram") {
+            const inst = getSelectedInstance();
+            inst.maxRam = Number(t.value);
+            if (inst.maxRam < inst.minRam) inst.minRam = inst.maxRam;
+            $("#lbl-min-ram").textContent = `${inst.minRam} MB`;
+            $("#lbl-max-ram").textContent = `${inst.maxRam} MB`;
+            $("#range-min-ram").value = inst.minRam;
+            renderIgnitionDock(inst);
+          } else if (t.id === "set-jvm-args") {
+            getSelectedInstance().jvmArgs = t.value;
+          } else if (t.id === "set-wrapper") {
+            getSelectedInstance().wrapperCmd = t.value;
+          } else if (t.id === "advanced-code-input") {
+            const f = state.files.find((x) => x.path === state.selectedFilePath);
+            f.content = t.value;
+            state.fileDirty = true;
+            const saveBtn = $("#btn-save-file");
+            if (saveBtn) saveBtn.textContent = "Save*";
+            const gutter = $(".code-gutter");
+            if (gutter) {
+              const count = t.value.split("\n").length;
+              gutter.textContent = Array.from({ length: count }, (_, i) => i + 1).join("\n");
+            }
+          } else if (t.dataset.easyText !== undefined) {
+            const f = state.files.find((x) => x.path === state.selectedFilePath);
+            const ef = f.easyFields[Number(t.dataset.easyText)];
+            ef.value = t.value;
+            const escKey = ef.key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            f.content = f.content.replace(new RegExp(`(${escKey})=.*`), `$1=${t.value}`);
+            state.fileDirty = true;
+            const saveBtn = $("#btn-save-file");
+            if (saveBtn) saveBtn.textContent = "Save*";
+          } else if (t.dataset.envK !== undefined) {
+            getSelectedInstance().envVars[Number(t.dataset.envK)].key = t.value;
+          } else if (t.dataset.envV !== undefined) {
+            getSelectedInstance().envVars[Number(t.dataset.envV)].value = t.value;
+          } else if (t.id === "pref-java-path") {
+            state.defaultJavaPath = t.value;
+          } else if (t.id === "pref-retention") {
+            state.backupRetention = Math.max(1, Number(t.value) || 12);
+          }
+        });
+
+        document.addEventListener("change", (e) => {
+          const t = e.target;
+          if (t.id === "set-acct") {
+            getSelectedInstance().accountOverride = t.value;
+            renderIgnitionDock(getSelectedInstance());
+          } else if (t.id === "set-schematic") {
+            getSelectedInstance().schematic = t.value;
+            renderSpecimenRail();
+            renderFolio();
+          } else if (t.id === "set-java-runtime") {
+            getSelectedInstance().java = t.value;
+            renderFolio();
+          }
+        });
+
+        /* Keyboard launch slot shortcuts (Ctrl+1..4) and Escape modal close */
+        document.addEventListener("keydown", (e) => {
+          if (e.key === "Escape") {
+            closeModal();
+            state.accountPopoverOpen = false;
+            renderTopbar();
+          }
+          if ((e.ctrlKey || e.metaKey) && ["1", "2", "3", "4"].includes(e.key)) {
+            const idx = Number(e.key) - 1;
+            const inst = state.instances[idx];
+            if (inst) {
+              e.preventDefault();
+              state.selectedInstanceId = inst.id;
+              switchNav("instances");
+              if (inst.status === "idle") startLaunch(inst.id);
+            }
+          }
+        });
+
+        /* Initial mount */
+        renderAll();
+      })();
+    </script>
+  </body>
+</html>

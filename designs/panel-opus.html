@@ -1,0 +1,1175 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Overworld Foundry — instance panel (Opus)</title>
+    <style>
+      :root {
+        --ink: #16130f;
+        --ink2: #1d1914;
+        --ink3: #26211a;
+        --line: rgba(255, 220, 170, 0.09);
+        --line2: rgba(255, 220, 170, 0.16);
+        --text: #f3e8d8;
+        --mute: #a8998a;
+        --dim: #76695c;
+        --amber: #f2a44b;
+        --amber2: #ffcc84;
+        --ember: #e0683a;
+        --ok: #9fcf8a;
+        --bad: #e8735c;
+        --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+        --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+        --mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      html,
+      body {
+        height: 100%;
+        background: var(--ink);
+        color: var(--text);
+        font: 13px/1.45 var(--sans);
+        overflow: hidden;
+      }
+      button,
+      input,
+      select {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+        background: none;
+        border: 0;
+      }
+      :focus-visible {
+        outline: 2px solid var(--amber);
+        outline-offset: 2px;
+        border-radius: 6px;
+      }
+      .panel {
+        height: 100vh;
+        display: flex;
+        flex-direction: column;
+        position: relative;
+      }
+
+      /* hero */
+      .hero {
+        position: relative;
+        flex: 0 0 clamp(170px, 37vh, 240px);
+        overflow: hidden;
+        isolation: isolate;
+      }
+      .hero::before {
+        content: "";
+        position: absolute;
+        inset: -4%;
+        background: url(../apps/launcher/crates/app/assets/dusk.jpg) center 62% / cover;
+        z-index: -2;
+        animation: drift 40s ease-in-out infinite alternate;
+        filter: saturate(1.08);
+      }
+      .hero::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        background:
+          radial-gradient(120% 70% at 78% 18%, rgba(255, 170, 80, 0.22), transparent 60%),
+          linear-gradient(180deg, rgba(22, 19, 15, 0.45) 0%, rgba(22, 19, 15, 0) 28%, rgba(22, 19, 15, 0.25) 58%, var(--ink) 100%);
+      }
+      @keyframes drift {
+        to {
+          transform: scale(1.06) translate(-1.5%, -1%);
+        }
+      }
+      .top {
+        position: absolute;
+        top: 12px;
+        left: 16px;
+        right: 12px;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .eyebrow {
+        font: 600 10.5px/1 var(--sans);
+        letter-spacing: 0.18em;
+        text-transform: uppercase;
+        color: rgba(255, 236, 210, 0.85);
+        text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+        margin-right: auto;
+      }
+      .ib {
+        width: 30px;
+        height: 30px;
+        border-radius: 9px;
+        display: grid;
+        place-items: center;
+        background: rgba(20, 16, 12, 0.42);
+        backdrop-filter: blur(8px);
+        border: 1px solid rgba(255, 230, 200, 0.12);
+        color: #f6ead9;
+        transition: background 0.2s;
+      }
+      .ib:hover {
+        background: rgba(40, 30, 20, 0.7);
+      }
+      .ib svg {
+        width: 15px;
+        height: 15px;
+      }
+      .title {
+        position: absolute;
+        left: 20px;
+        right: 20px;
+        bottom: 14px;
+      }
+      .title h1 {
+        font: 400 clamp(26px, 7.4vw, 38px)/1.02 var(--serif);
+        letter-spacing: -0.01em;
+        text-shadow: 0 2px 18px rgba(0, 0, 0, 0.45);
+      }
+      .title h1 em {
+        font-style: italic;
+        color: var(--amber2);
+      }
+      .sub {
+        margin-top: 7px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        color: var(--mute);
+        font-size: 12px;
+      }
+      .sub b {
+        color: var(--text);
+        font-weight: 500;
+      }
+      .dot {
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--dim);
+        margin-right: 6px;
+        vertical-align: 1px;
+      }
+      .running .dot {
+        background: var(--ok);
+        box-shadow: 0 0 0 0 rgba(159, 207, 138, 0.6);
+        animation: pulse 1.6s infinite;
+      }
+      @keyframes pulse {
+        70% {
+          box-shadow: 0 0 0 7px rgba(159, 207, 138, 0);
+        }
+      }
+
+      /* action row */
+      .act {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 20px 14px;
+      }
+      .play {
+        flex: 1;
+        height: 44px;
+        border-radius: 12px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        font-weight: 650;
+        letter-spacing: 0.02em;
+        color: #2a1706;
+        background: linear-gradient(180deg, var(--amber2), var(--amber) 55%, #e08a2c);
+        box-shadow:
+          0 8px 24px -10px rgba(242, 164, 75, 0.7),
+          inset 0 1px 0 rgba(255, 255, 255, 0.35);
+        transition:
+          transform 0.15s,
+          filter 0.2s;
+      }
+      .play:hover {
+        filter: brightness(1.06);
+      }
+      .play:active {
+        transform: translateY(1px);
+      }
+      .play svg {
+        width: 14px;
+        height: 14px;
+      }
+      .running .play {
+        background: linear-gradient(180deg, #3a2b20, #2c2119);
+        color: var(--text);
+        box-shadow: inset 0 0 0 1px var(--line2);
+      }
+      .play .t {
+        font: 500 12px var(--mono);
+        color: var(--mute);
+        font-variant-numeric: tabular-nums;
+      }
+      .sec {
+        height: 44px;
+        padding: 0 14px;
+        border-radius: 12px;
+        background: var(--ink2);
+        border: 1px solid var(--line);
+        color: var(--mute);
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        transition: 0.2s;
+      }
+      .sec:hover {
+        color: var(--text);
+        border-color: var(--line2);
+      }
+      .sec svg {
+        width: 15px;
+        height: 15px;
+      }
+      .upd {
+        color: var(--amber2);
+        border-color: rgba(242, 164, 75, 0.3);
+        background: rgba(242, 164, 75, 0.07);
+      }
+      .upd.done {
+        display: none;
+      }
+
+      /* tabs */
+      .tabs {
+        display: flex;
+        gap: 2px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--line);
+        overflow-x: auto;
+        scrollbar-width: none;
+      }
+      .tabs button {
+        padding: 9px 8px 10px;
+        color: var(--dim);
+        font-size: 12.5px;
+        position: relative;
+        white-space: nowrap;
+        transition: color 0.2s;
+      }
+      .tabs button:hover {
+        color: var(--mute);
+      }
+      .tabs button[aria-selected="true"] {
+        color: var(--text);
+      }
+      .tabs button[aria-selected="true"]::after {
+        content: "";
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        bottom: -1px;
+        height: 2px;
+        border-radius: 2px;
+        background: var(--amber);
+      }
+      .body {
+        flex: 1;
+        overflow: auto;
+        padding: 16px 20px 22px;
+        scrollbar-width: thin;
+        scrollbar-color: #3a3127 transparent;
+      }
+      section[hidden] {
+        display: none;
+      }
+      section {
+        animation: fade 0.25s ease;
+      }
+      @keyframes fade {
+        from {
+          opacity: 0;
+          transform: translateY(4px);
+        }
+      }
+      h3 {
+        font: 600 10.5px/1 var(--sans);
+        letter-spacing: 0.16em;
+        text-transform: uppercase;
+        color: var(--dim);
+        margin: 18px 0 10px;
+      }
+      h3:first-child {
+        margin-top: 0;
+      }
+
+      /* info */
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 1px;
+        background: var(--line);
+        border-radius: 12px;
+        overflow: hidden;
+        border: 1px solid var(--line);
+      }
+      .stats div {
+        background: var(--ink2);
+        padding: 11px 12px;
+      }
+      .stats b {
+        display: block;
+        font: 400 21px/1.1 var(--serif);
+        color: var(--text);
+      }
+      .stats small {
+        color: var(--dim);
+        font-size: 11px;
+      }
+      .rows {
+        border-top: 1px solid var(--line);
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 0;
+        border-bottom: 1px solid var(--line);
+        min-height: 40px;
+      }
+      .row span:first-child {
+        color: var(--mute);
+      }
+      .row .v {
+        text-align: right;
+      }
+      .pill {
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 99px;
+        background: rgba(242, 164, 75, 0.12);
+        color: var(--amber2);
+        margin-left: 6px;
+      }
+      .note {
+        color: var(--mute);
+        font: italic 14px/1.5 var(--serif);
+        border-left: 2px solid rgba(242, 164, 75, 0.4);
+        padding: 2px 0 2px 12px;
+      }
+
+      /* forms */
+      .field {
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .field label {
+        display: flex;
+        justify-content: space-between;
+        color: var(--mute);
+        margin-bottom: 8px;
+      }
+      .field label output {
+        color: var(--text);
+        font: 500 12px var(--mono);
+      }
+      input[type="range"] {
+        width: 100%;
+        accent-color: var(--amber);
+      }
+      .txt,
+      select {
+        width: 100%;
+        background: var(--ink2);
+        border: 1px solid var(--line2);
+        border-radius: 9px;
+        padding: 8px 10px;
+        outline: 0;
+      }
+      .txt:focus,
+      select:focus {
+        border-color: rgba(242, 164, 75, 0.5);
+      }
+      .txt.mono {
+        font: 12px var(--mono);
+      }
+      .sw {
+        position: relative;
+        width: 34px;
+        height: 20px;
+        flex: none;
+      }
+      .sw input {
+        position: absolute;
+        opacity: 0;
+        inset: 0;
+        cursor: pointer;
+        margin: 0;
+      }
+      .sw i {
+        position: absolute;
+        inset: 0;
+        border-radius: 99px;
+        background: #3a3128;
+        transition: 0.2s;
+        pointer-events: none;
+      }
+      .sw i::after {
+        content: "";
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #cdbfae;
+        transition: 0.2s;
+      }
+      .sw input:checked + i {
+        background: var(--amber);
+      }
+      .sw input:checked + i::after {
+        transform: translateX(14px);
+        background: #2a1706;
+      }
+      .hint {
+        color: var(--dim);
+        font-size: 11.5px;
+        margin-top: 6px;
+      }
+
+      /* lists */
+      .list {
+        display: flex;
+        flex-direction: column;
+      }
+      .item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .item .ic {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        background: var(--ink3);
+        display: grid;
+        place-items: center;
+        color: var(--amber);
+        flex: none;
+      }
+      .item .ic svg {
+        width: 15px;
+        height: 15px;
+      }
+      .item .m {
+        flex: 1;
+        min-width: 0;
+      }
+      .item .m b {
+        display: block;
+        font-weight: 550;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .item .m small {
+        color: var(--dim);
+      }
+      .item.off .m {
+        opacity: 0.45;
+      }
+      .lnk {
+        color: var(--mute);
+        font-size: 12px;
+        padding: 5px 8px;
+        border-radius: 7px;
+      }
+      .lnk:hover {
+        color: var(--amber2);
+        background: rgba(242, 164, 75, 0.08);
+      }
+      .lnk.danger:hover {
+        color: var(--bad);
+        background: rgba(232, 115, 92, 0.1);
+      }
+      .bar {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .bar .txt {
+        flex: 1;
+      }
+      .btn {
+        padding: 7px 12px;
+        border-radius: 9px;
+        background: var(--ink3);
+        border: 1px solid var(--line2);
+        white-space: nowrap;
+      }
+      .btn:hover {
+        border-color: rgba(242, 164, 75, 0.45);
+      }
+      .btn.pri {
+        background: rgba(242, 164, 75, 0.14);
+        border-color: rgba(242, 164, 75, 0.4);
+        color: var(--amber2);
+      }
+
+      /* logs */
+      .log {
+        background: #0f0d0a;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+        font: 11.5px/1.65 var(--mono);
+        height: clamp(150px, 34vh, 260px);
+        overflow: auto;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .log .w {
+        color: var(--amber2);
+      }
+      .log .e {
+        color: var(--bad);
+      }
+      .log .i {
+        color: #bdb1a2;
+      }
+      .log .ts {
+        color: #5b5046;
+      }
+      .chips {
+        display: flex;
+        gap: 4px;
+        margin-right: auto;
+      }
+      .chips button {
+        padding: 4px 9px;
+        border-radius: 99px;
+        font-size: 11.5px;
+        color: var(--dim);
+        border: 1px solid var(--line);
+      }
+      .chips button.on {
+        color: var(--text);
+        border-color: var(--line2);
+        background: var(--ink3);
+      }
+
+      /* menu, confirm, toast */
+      .menu {
+        position: absolute;
+        top: 48px;
+        right: 12px;
+        width: 200px;
+        background: rgba(30, 25, 20, 0.96);
+        backdrop-filter: blur(12px);
+        border: 1px solid var(--line2);
+        border-radius: 12px;
+        padding: 5px;
+        box-shadow: 0 20px 50px -10px rgba(0, 0, 0, 0.7);
+        z-index: 10;
+        transform-origin: top right;
+        animation: pop 0.14s ease;
+      }
+      @keyframes pop {
+        from {
+          opacity: 0;
+          transform: scale(0.96);
+        }
+      }
+      .menu button {
+        display: flex;
+        width: 100%;
+        padding: 8px 10px;
+        border-radius: 8px;
+        text-align: left;
+        gap: 10px;
+        color: var(--text);
+      }
+      .menu button:hover {
+        background: rgba(242, 164, 75, 0.1);
+      }
+      .menu hr {
+        border: 0;
+        border-top: 1px solid var(--line);
+        margin: 4px;
+      }
+      .menu .danger {
+        color: var(--bad);
+      }
+      .scrim {
+        position: absolute;
+        inset: 0;
+        background: rgba(10, 8, 6, 0.6);
+        backdrop-filter: blur(3px);
+        display: grid;
+        place-items: center;
+        z-index: 20;
+        padding: 20px;
+      }
+      .dlg {
+        background: var(--ink2);
+        border: 1px solid var(--line2);
+        border-radius: 14px;
+        padding: 18px;
+        max-width: 320px;
+        animation: pop 0.15s;
+      }
+      .dlg h4 {
+        font: 400 20px var(--serif);
+        margin-bottom: 6px;
+      }
+      .dlg p {
+        color: var(--mute);
+        margin-bottom: 14px;
+      }
+      .dlg .bar {
+        justify-content: flex-end;
+        margin: 0;
+      }
+      .dlg .del {
+        background: rgba(232, 115, 92, 0.15);
+        border-color: rgba(232, 115, 92, 0.45);
+        color: #ffb3a3;
+      }
+      .toast {
+        position: absolute;
+        left: 50%;
+        bottom: 16px;
+        transform: translate(-50%, 20px);
+        opacity: 0;
+        background: #2d251d;
+        border: 1px solid var(--line2);
+        padding: 8px 14px;
+        border-radius: 10px;
+        font-size: 12px;
+        transition: 0.25s;
+        pointer-events: none;
+        white-space: nowrap;
+        z-index: 30;
+        box-shadow: 0 10px 30px -10px #000;
+      }
+      .toast.show {
+        opacity: 1;
+        transform: translate(-50%, 0);
+      }
+      .prog {
+        height: 3px;
+        border-radius: 3px;
+        background: var(--ink3);
+        overflow: hidden;
+        margin-top: 8px;
+      }
+      .prog i {
+        display: block;
+        height: 100%;
+        width: 0;
+        background: var(--amber);
+        transition: width 0.2s;
+      }
+
+      /* compact */
+      @media (max-width: 440px) {
+        .stats {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .act,
+        .title {
+          padding-left: 16px;
+          padding-right: 16px;
+        }
+        .title {
+          left: 16px;
+          right: 16px;
+        }
+        .body {
+          padding: 14px 16px 18px;
+        }
+        .sec .lbl {
+          display: none;
+        }
+        .sec {
+          padding: 0 12px;
+        }
+      }
+      @media (max-height: 560px) {
+        .hero {
+          flex-basis: 150px;
+        }
+        .title h1 {
+          font-size: 26px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          animation: none !important;
+          transition: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="panel" id="panel">
+      <header class="hero">
+        <div class="top">
+          <span class="eyebrow">GT New Horizons · <span id="ver">2.9.0</span></span>
+          <button class="ib" id="moreBtn" aria-label="Manage instance" aria-haspopup="menu">
+            <svg viewBox="0 0 16 16" fill="currentColor">
+              <circle cx="3" cy="8" r="1.5" />
+              <circle cx="8" cy="8" r="1.5" />
+              <circle cx="13" cy="8" r="1.5" />
+            </svg>
+          </button>
+          <button class="ib" id="closeBtn" aria-label="Close panel">
+            <svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" fill="none"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+          </button>
+        </div>
+        <div class="title">
+          <h1 id="name">Overworld <em>Foundry</em></h1>
+          <div class="sub">
+            <span id="state"><span class="dot"></span>Ready</span><span><b>142h</b> played</span><span>Last played yesterday</span>
+          </div>
+        </div>
+      </header>
+
+      <div class="act">
+        <button class="play" id="play">
+          <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9.5-5.5z" /></svg><span id="playLbl">Play</span
+          ><span class="t" id="timer" hidden>00:00</span>
+        </button>
+        <button class="sec upd" id="upd" title="Update to 2.9.3">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 2v9M4 7l4 4 4-4M3 14h10" /></svg
+          ><span class="lbl">2.9.3</span>
+        </button>
+        <button class="sec" data-toast="Opened instance folder" title="Open folder">
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 4.5v8h13v-6.5h-7l-1.5-1.5z" /></svg
+          ><span class="lbl">Folder</span>
+        </button>
+      </div>
+
+      <nav class="tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-tab="info">Info</button>
+        <button role="tab" aria-selected="false" data-tab="settings">Settings</button>
+        <button role="tab" aria-selected="false" data-tab="logs">Logs</button>
+        <button role="tab" aria-selected="false" data-tab="files">Files</button>
+        <button role="tab" aria-selected="false" data-tab="addons">Add-ons</button>
+        <button role="tab" aria-selected="false" data-tab="backups">Backups</button>
+      </nav>
+
+      <main class="body">
+        <section id="info">
+          <div class="stats">
+            <div><b>142h</b><small>Playtime</small></div>
+            <div>
+              <b>6.4<small> GB</small></b
+              ><small>On disk</small>
+            </div>
+            <div><b id="sMem">6144</b><small>MB memory</small></div>
+            <div><b id="sJava">21</b><small>Java</small></div>
+          </div>
+          <h3>Pack</h3>
+          <div class="rows">
+            <div class="row">
+              <span>Version</span><span class="v" id="verRow">2.9.0 <span class="pill">2.9.3 available</span></span>
+            </div>
+            <div class="row"><span>Minecraft</span><span class="v">1.7.10 · Forge</span></div>
+            <div class="row"><span>Add-ons</span><span class="v" id="addonCount">—</span></div>
+            <div class="row"><span>Last backup</span><span class="v" id="lastBak">2 days ago</span></div>
+          </div>
+          <h3>Notes</h3>
+          <p class="note">Steam age done. Bronze boilers humming, LV assembler line next — keep an eye on the ore smelting backlog.</p>
+        </section>
+
+        <section id="settings" hidden>
+          <div class="field">
+            <label>Memory <output id="memOut">6144 MB</output></label>
+            <input type="range" id="mem" min="2048" max="16384" step="512" value="6144" aria-label="Memory in MB" />
+            <div class="hint">GTNH recommends 6–8 GB. Your system has 32 GB.</div>
+          </div>
+          <div class="field">
+            <label for="java">Java runtime</label>
+            <select id="java">
+              <option value="21" selected>Java 21 (bundled, recommended)</option>
+              <option value="17">Java 17</option>
+              <option value="8">Java 8 (legacy)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="jvm">JVM arguments</label> <input class="txt mono" id="jvm" value="-XX:+UseZGC -XX:+ZGenerational" spellcheck="false" />
+          </div>
+          <div class="row">
+            <span>Close launcher when game starts</span
+            ><label class="sw"><input type="checkbox" checked aria-label="Close launcher when game starts" /><i></i></label>
+          </div>
+          <div class="row">
+            <span>Start in fullscreen</span><label class="sw"><input type="checkbox" aria-label="Start in fullscreen" /><i></i></label>
+          </div>
+          <div class="row">
+            <span>Back up before each update</span><label class="sw"><input type="checkbox" checked aria-label="Back up before each update" /><i></i></label>
+          </div>
+        </section>
+
+        <section id="logs" hidden>
+          <div class="bar" style="align-items: center">
+            <div class="chips" id="lvl"><button class="on" data-l="all">All</button><button data-l="w">Warn</button><button data-l="e">Error</button></div>
+            <button class="btn" id="copyLog">Copy</button>
+          </div>
+          <div class="log" id="log" role="log" aria-live="polite"></div>
+        </section>
+
+        <section id="files" hidden>
+          <div class="list" id="fileList"></div>
+        </section>
+
+        <section id="addons" hidden>
+          <div class="bar">
+            <input class="txt" id="q" placeholder="Filter add-ons" aria-label="Filter add-ons" /><button
+              class="btn pri"
+              data-toast="Browse catalog — opens add-on catalog"
+            >
+              Browse
+            </button>
+          </div>
+          <div class="list" id="addonList"></div>
+        </section>
+
+        <section id="backups" hidden>
+          <div class="bar"><button class="btn pri" id="bakNow" style="flex: 1">Back up now</button></div>
+          <div class="prog" id="bakProg" hidden><i></i></div>
+          <div class="list" id="bakList"></div>
+        </section>
+      </main>
+
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+
+    <script>
+      const $ = (s) => document.querySelector(s),
+        $$ = (s) => [...document.querySelectorAll(s)];
+      const ic = {
+        folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M1.5 4.5v8h13v-6.5h-7l-1.5-1.5z"/></svg>',
+        puzzle:
+          '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 5h3V3.5a1.5 1.5 0 013 0V5h3v3h-1.5a1.5 1.5 0 000 3H12v3H3z"/></svg>',
+        box: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5l6-3 6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6"/></svg>',
+      };
+      const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+      let tt;
+      function toast(m) {
+        const t = $("#toast");
+        t.textContent = m;
+        t.classList.add("show");
+        clearTimeout(tt);
+        tt = setTimeout(() => t.classList.remove("show"), 2200);
+      }
+
+      /* close + tabs */
+      $("#closeBtn").onclick = () => parent.postMessage("close-panel", "*");
+      addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          if (closeOverlays()) return;
+          parent.postMessage("close-panel", "*");
+        }
+      });
+      $$(".tabs button").forEach(
+        (b) =>
+          (b.onclick = () => {
+            $$(".tabs button").forEach((x) => x.setAttribute("aria-selected", x === b));
+            $$("main section").forEach((s) => (s.hidden = s.id !== b.dataset.tab));
+            if (b.dataset.tab === "logs") $("#log").scrollTop = 1e9;
+          }),
+      );
+      document.addEventListener("click", (e) => {
+        const t = e.target.closest("[data-toast]");
+        if (t) toast(t.dataset.toast);
+      });
+
+      /* launch / stop */
+      let running = false,
+        start = 0,
+        tick;
+      const fmt = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+      $("#play").onclick = () => {
+        running = !running;
+        $("#panel").classList.toggle("running", running);
+        $("#playLbl").textContent = running ? "Stop" : "Play";
+        $("#play svg").innerHTML = running ? '<rect x="3.5" y="3.5" width="9" height="9" rx="1.5"/>' : '<path d="M4 2.5v11l9.5-5.5z"/>';
+        $("#timer").hidden = !running;
+        $("#state").innerHTML = '<span class="dot"></span>' + (running ? "Running" : "Ready");
+        if (running) {
+          start = Date.now();
+          $("#timer").textContent = "00:00";
+          tick = setInterval(() => {
+            $("#timer").textContent = fmt(Math.floor((Date.now() - start) / 1000));
+            if (Math.random() < 0.5) pushLog(randLine());
+          }, 1000);
+          pushLog(["i", "Launching with " + mem.value + " MB on Java " + java.value]);
+          toast("Launching Overworld Foundry…");
+        } else {
+          clearInterval(tick);
+          pushLog(["i", "Game exited (code 0)"]);
+          toast("Game stopped");
+        }
+      };
+
+      /* update */
+      $("#upd").onclick = function () {
+        if (running) return toast("Stop the game before updating");
+        this.disabled = true;
+        let p = 0;
+        const l = this.querySelector(".lbl");
+        const iv = setInterval(() => {
+          p += 7;
+          l.textContent = Math.min(p, 100) + "%";
+          if (p >= 100) {
+            clearInterval(iv);
+            this.classList.add("done");
+            $("#ver").textContent = "2.9.3";
+            $("#verRow").textContent = "2.9.3 · up to date";
+            addBackup("Before update 2.9.3", "auto");
+            toast("Updated to 2.9.3 — backup created first");
+          }
+        }, 120);
+      };
+
+      /* settings */
+      const mem = $("#mem"),
+        java = $("#java");
+      mem.oninput = () => {
+        $("#memOut").textContent = mem.value + " MB";
+        $("#sMem").textContent = mem.value;
+      };
+      mem.onchange = java.onchange = () => {
+        $("#sJava").textContent = java.value;
+        toast("Settings saved" + (running ? " — applies next launch" : ""));
+      };
+      $("#jvm").onchange = () => toast("JVM arguments saved");
+
+      /* logs */
+      const logs = [
+        ["i", "[Client thread] Setting user: Steve"],
+        ["i", "[FML] Forge Mod Loader 7.99.40 initialising"],
+        ["i", "[GregTech] Loaded 1,284 recipes for Assembler"],
+        ["w", "[Thaumcraft] Aspect for item gregtech:gt.metaitem.01 missing"],
+        ["i", "[NEI] Indexed 42,118 items"],
+        ["e", "[OpenGL] Shader compile warning in shaders/composite.fsh"],
+        ["i", "[Sound] Loaded 3 sound packs"],
+        ["w", "[TickMonitor] Server tick took 61ms"],
+      ];
+      const pool = [
+        ["i", "[GregTech] Pollution chunk update (12)"],
+        ["i", '[Server] Saving chunks for level "Overworld"'],
+        ["w", "[AE2] Grid recalculation took 38ms"],
+        ["i", "[Chat] Steve has made the advancement [Bronze Age]"],
+        ["e", "[Netty] Packet buffer overflow, resending"],
+      ];
+      const randLine = () => pool[Math.floor(Math.random() * pool.length)];
+      let lvl = "all";
+      function renderLog() {
+        const el = $("#log"),
+          stick = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+        el.innerHTML = logs
+          .filter((l) => lvl === "all" || l[0] === lvl)
+          .map((l) => `<div class="${l[0]}"><span class="ts">${l[2] || "19:42:07"}</span> ${esc(l[1])}</div>`)
+          .join("");
+        if (stick) el.scrollTop = el.scrollHeight;
+      }
+      function pushLog(l) {
+        logs.push([l[0], l[1], new Date().toTimeString().slice(0, 8)]);
+        if (logs.length > 400) logs.shift();
+        renderLog();
+      }
+      $$("#lvl button").forEach(
+        (b) =>
+          (b.onclick = () => {
+            lvl = b.dataset.l;
+            $$("#lvl button").forEach((x) => x.classList.toggle("on", x === b));
+            renderLog();
+          }),
+      );
+      $("#copyLog").onclick = () => {
+        navigator.clipboard?.writeText(logs.map((l) => l[1]).join("\n")).catch(() => {});
+        toast("Log copied");
+      };
+
+      /* files */
+      $("#fileList").innerHTML = [
+        ["mods", "214 files · 1.9 GB"],
+        ["config", "1,042 files · 38 MB"],
+        ["saves", "2 worlds · 3.1 GB"],
+        ["screenshots", "87 images · 412 MB"],
+        ["resourcepacks", "3 packs · 96 MB"],
+        ["logs", "latest.log · 2.4 MB"],
+      ]
+        .map(
+          ([n, m]) =>
+            `<div class="item"><div class="ic">${ic.folder}</div><div class="m"><b>${n}</b><small>${m}</small></div><button class="lnk" data-toast="Opened ${n}/">Open</button></div>`,
+        )
+        .join("");
+
+      /* add-ons */
+      const addons = [
+        ["JourneyMap", "Minimap · 5.2.6", 1],
+        ["Angelica", "Shader support · 1.0.0", 1],
+        ["Complementary Shaders", "Shader pack · r5.1", 0],
+        ["Xaero's World Map", "Map · 1.33", 0],
+        ["Better Foliage", "Visual · 2.6.5", 1],
+        ["Inventory Tweaks", "Utility · 1.7.0", 1],
+      ];
+      function renderAddons() {
+        const q = $("#q").value.toLowerCase();
+        $("#addonList").innerHTML =
+          addons
+            .map((a, i) =>
+              a[0].toLowerCase().includes(q)
+                ? `<div class="item ${a[2] ? "" : "off"}"><div class="ic">${ic.puzzle}</div><div class="m"><b>${esc(a[0])}</b><small>${a[1]}</small></div><button class="lnk danger" data-rm="${i}">Remove</button><label class="sw"><input type="checkbox" data-i="${i}" ${a[2] ? "checked" : ""} aria-label="Enable ${esc(a[0])}"><i></i></label></div>`
+                : "",
+            )
+            .join("") || '<p class="hint">No add-ons match.</p>';
+        $("#addonCount").textContent = addons.filter((a) => a[2]).length + " enabled of " + addons.length;
+      }
+      $("#q").oninput = renderAddons;
+      $("#addonList").onchange = (e) => {
+        const a = addons[e.target.dataset.i];
+        a[2] = e.target.checked ? 1 : 0;
+        renderAddons();
+        toast(a[0] + (a[2] ? " enabled" : " disabled"));
+      };
+      $("#addonList").onclick = (e) => {
+        const i = e.target.dataset.rm;
+        if (i == null) return;
+        const n = addons[i][0];
+        confirmDlg("Remove " + n + "?", "The add-on file is moved to the recycle bin.", "Remove", () => {
+          addons.splice(i, 1);
+          renderAddons();
+          toast(n + " removed");
+        });
+      };
+
+      /* backups */
+      const baks = [
+        ["World + config", "2 days ago · 3.2 GB", "manual"],
+        ["Before update 2.9.0", "3 weeks ago · 3.0 GB", "auto"],
+        ["Weekly", "1 month ago · 2.7 GB", "auto"],
+      ];
+      function renderBaks() {
+        $("#bakList").innerHTML =
+          baks
+            .map(
+              (b, i) =>
+                `<div class="item"><div class="ic">${ic.box}</div><div class="m"><b>${esc(b[0])}</b><small>${b[1]} · ${b[2]}</small></div><button class="lnk" data-rs="${i}">Restore</button><button class="lnk danger" data-dl="${i}">Delete</button></div>`,
+            )
+            .join("") || '<p class="hint">No backups yet.</p>';
+        $("#lastBak").textContent = baks[0] ? baks[0][1].split(" · ")[0] : "never";
+      }
+      function addBackup(n, k) {
+        baks.unshift([n, "Just now · 3.3 GB", k]);
+        renderBaks();
+      }
+      $("#bakNow").onclick = function () {
+        if (running) return toast("Stop the game to back up safely");
+        this.disabled = true;
+        const p = $("#bakProg");
+        p.hidden = false;
+        let v = 0;
+        const iv = setInterval(() => {
+          v += 10;
+          p.firstChild.style.width = v + "%";
+          if (v >= 100) {
+            clearInterval(iv);
+            p.hidden = true;
+            p.firstChild.style.width = 0;
+            this.disabled = false;
+            addBackup("Manual backup", "manual");
+            toast("Backup complete");
+          }
+        }, 110);
+      };
+      $("#bakList").onclick = (e) => {
+        const r = e.target.dataset.rs,
+          d = e.target.dataset.dl;
+        if (r != null)
+          confirmDlg("Restore backup?", '"' + baks[r][0] + '" replaces your current world and config. A safety backup is taken first.', "Restore", () =>
+            toast('Restored "' + baks[r][0] + '"'),
+          );
+        if (d != null)
+          confirmDlg("Delete backup?", '"' + baks[d][0] + '" will be permanently deleted.', "Delete", () => {
+            baks.splice(d, 1);
+            renderBaks();
+            toast("Backup deleted");
+          });
+      };
+
+      /* management menu + confirm */
+      function closeOverlays() {
+        const o = $$(".menu,.scrim");
+        o.forEach((x) => x.remove());
+        return o.length > 0;
+      }
+      $("#moreBtn").onclick = (e) => {
+        e.stopPropagation();
+        if (closeOverlays()) return;
+        const m = document.createElement("div");
+        m.className = "menu";
+        m.setAttribute("role", "menu");
+        m.innerHTML = ["Rename", "Duplicate", "Export as .zip", "Repair files", "Change icon", "|", "Delete instance"]
+          .map((x) => (x === "|" ? "<hr>" : `<button role="menuitem" class="${x.startsWith("Delete") ? "danger" : ""}">${x}</button>`))
+          .join("");
+        m.onclick = (ev) => {
+          const t = ev.target.textContent;
+          if (!t || ev.target.tagName !== "BUTTON") return;
+          closeOverlays();
+          if (t === "Rename") {
+            const n = prompt("Rename instance", "Overworld Foundry");
+            if (n && n.trim()) {
+              const w = esc(n.trim()).split(" ");
+              $("#name").innerHTML = w.length > 1 ? w.slice(0, -1).join(" ") + " <em>" + w.at(-1) + "</em>" : w[0];
+              toast("Renamed");
+            }
+          } else if (t.startsWith("Delete"))
+            confirmDlg("Delete Overworld Foundry?", "All worlds, config and 6.4 GB of files are removed. Backups are kept.", "Delete", () => {
+              toast("Instance deleted");
+              setTimeout(() => parent.postMessage("close-panel", "*"), 900);
+            });
+          else toast(t.replace(/ as.*/, "") + (t === "Repair files" ? " — verifying 2,341 files…" : " — done"));
+        };
+        $("#panel").appendChild(m);
+        m.querySelector("button").focus();
+      };
+      document.addEventListener("click", (e) => {
+        if (!e.target.closest(".menu,#moreBtn")) $$(".menu").forEach((x) => x.remove());
+      });
+      function confirmDlg(t, p, ok, fn) {
+        closeOverlays();
+        const s = document.createElement("div");
+        s.className = "scrim";
+        s.innerHTML = `<div class="dlg" role="alertdialog" aria-modal="true"><h4>${esc(t)}</h4><p>${esc(p)}</p><div class="bar"><button class="btn" data-x>Cancel</button><button class="btn del" data-ok>${ok}</button></div></div>`;
+        s.onclick = (e) => {
+          if (e.target === s || "x" in e.target.dataset) s.remove();
+          if ("ok" in e.target.dataset) {
+            s.remove();
+            fn();
+          }
+        };
+        $("#panel").appendChild(s);
+        s.querySelector("[data-ok]").focus();
+      }
+
+      renderLog();
+      renderAddons();
+      renderBaks();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,823 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /><title>Industrialis · Library studies</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      background: #181a1f;
+      margin: 0;
+      color: var(--foreground, #eee);
+      font: 14px var(--font-sans, system-ui);
+    }
+    button,
+    input {
+      font: inherit;
+      color: inherit;
+      border: 0;
+      cursor: pointer;
+      background: none;
+      padding: 0;
+    }
+    nav {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    nav button {
+      font-size: 12px;
+      padding: 7px 10px;
+      background: var(--secondary, #27282d);
+      border: 1px solid var(--border, #444);
+      border-radius: 6px;
+    }
+    nav button:last-child {
+      margin-left: auto;
+    }
+    nav button[aria-pressed="true"] {
+      color: var(--primary-foreground, black);
+      background: var(--primary, #f99a34);
+    }
+    #wrap {
+      container-type: inline-size;
+    }
+    #app {
+      --bg: #f3e9de;
+      --card: #fffaf4;
+      --line: #d8c4b2;
+      --ink: #312016;
+      --muted: #795f50;
+      --primary: #ff8b1d;
+      --warm: #974000;
+      --stripe: #763100;
+      --glass: #f6e9db;
+      --grid: #ad6d3814;
+      display: grid;
+      grid-template-columns: 6.8% 1fr;
+      grid-template-rows: 4.7cqw 53.6cqw 2.3cqw;
+      background: var(--card);
+      color: var(--ink);
+      font:
+        1.24cqw "Segoe UI",
+        system-ui,
+        sans-serif;
+      border-radius: 1cqw;
+      overflow: hidden;
+      box-shadow: 0 0 0 1px #8885;
+    }
+    #app.dark {
+      --bg: #101115;
+      --card: #191b20;
+      --line: #383b42;
+      --ink: #f6f1ec;
+      --muted: #b6b3b3;
+      --primary: #ff9f29;
+      --warm: #ffb95d;
+      --stripe: #382215;
+      --glass: #2a2520;
+      --grid: #d8af7e0d;
+    }
+    header,
+    footer,
+    .bar,
+    .meta,
+    .split,
+    .tabs,
+    .detailhead {
+      display: flex;
+      align-items: center;
+      gap: 1cqw;
+    }
+    aside {
+      grid-row: 1/4;
+      border-right: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      flex-direction: column;
+      gap: 1.5cqw;
+      padding: 1.25cqw 0.4cqw;
+      color: var(--muted);
+      font-size: 0.93cqw;
+    }
+    aside img {
+      width: 3cqw;
+    }
+    aside div {
+      text-align: center;
+      width: 100%;
+      padding: 0.9cqw 0;
+    }
+    aside div:nth-child(3) {
+      color: var(--warm);
+      background: var(--glass);
+      box-shadow: -0.28cqw 0 var(--primary);
+      border-radius: 0.5cqw;
+    }
+    svg {
+      height: 1.45cqw;
+      width: 1.45cqw;
+      vertical-align: middle;
+    }
+    aside svg {
+      display: block;
+      margin: 0 auto 0.4cqw;
+      width: 1.9cqw;
+      height: 1.9cqw;
+    }
+    header,
+    footer {
+      padding: 0 1.7cqw;
+      border-bottom: 1px solid var(--line);
+    }
+    header b {
+      font-size: 1.42cqw;
+    }
+    footer {
+      font-size: 1cqw;
+      color: var(--muted);
+      justify-content: space-between;
+    }
+    em {
+      font-style: normal;
+      margin-left: auto;
+      background: var(--primary);
+      color: #261607;
+      padding: 0.65cqw 1.1cqw;
+      border-radius: 0.45cqw;
+      font-weight: 650;
+    }
+    main {
+      position: relative;
+      background-color: var(--bg);
+      background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+      background-size: 1.7cqw 1.7cqw;
+      display: flex;
+      overflow: hidden;
+    }
+    main:before,
+    main:after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 0.72cqw;
+      background: repeating-linear-gradient(117deg, var(--primary) 0 1cqw, var(--stripe) 1cqw 2cqw);
+      z-index: 2;
+    }
+    main:after {
+      bottom: 0;
+    }
+    section {
+      flex: 1;
+      min-width: 0;
+      padding: 2.4cqw 3.4cqw;
+    }
+    .bar {
+      height: 4cqw;
+      margin-bottom: 1.6cqw;
+    }
+    .bar b {
+      font-size: 2.45cqw;
+      letter-spacing: -0.09cqw;
+    }
+    .bar small {
+      color: var(--muted);
+      font-size: 1.25cqw;
+    }
+    input {
+      margin-left: auto;
+      cursor: text;
+      width: 27cqw;
+      background: var(--card);
+      border: 1px solid var(--line);
+      padding: 0.85cqw 1cqw;
+      border-radius: 0.6cqw;
+      font-size: 1.15cqw;
+    }
+    input::placeholder {
+      color: var(--muted);
+    }
+    #items {
+      display: grid;
+      gap: 1.35cqw;
+      grid-template-columns: repeat(3, 1fr);
+    }
+    .tile {
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+      border-radius: 0.78cqw;
+      border: 1px solid var(--line);
+      background: var(--card);
+      min-width: 0;
+      box-shadow: 0 0.2cqw 0.4cqw #48230a08;
+    }
+    .tile:hover,
+    .tile:focus-visible,
+    .selected {
+      outline: 2px solid var(--primary);
+      outline-offset: 1px;
+    }
+    .art {
+      position: relative;
+      isolation: isolate;
+      overflow: hidden;
+      width: 100%;
+      height: 13.2cqw;
+      background: #292632;
+      flex: none;
+      color: white;
+    }
+    .art img,
+    .art:after {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: -1;
+    }
+    .art:after {
+      content: "";
+      background: linear-gradient(155deg, #070a1766, transparent 50%, #0d111a33);
+    }
+    .art i,
+    .art u {
+      position: absolute;
+      top: 0.9cqw;
+      left: 1cqw;
+      padding: 0.32cqw 0.66cqw;
+      background: #13101abc;
+      color: #fff;
+      font: 1.13cqw monospace;
+      border-radius: 0.35cqw;
+      text-decoration: none;
+    }
+    .art u {
+      left: auto;
+      right: 1cqw;
+      font-family: inherit;
+      color: #ffdfab;
+    }
+    .meta {
+      width: 100%;
+      padding: 1.1cqw 1.25cqw;
+      min-width: 0;
+    }
+    .copy {
+      flex: 1;
+      min-width: 0;
+    }
+    .copy b {
+      display: block;
+      font-size: 1.52cqw;
+      letter-spacing: -0.035cqw;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+    .copy small {
+      display: block;
+      color: var(--muted);
+      font-size: 1.12cqw;
+      margin-top: 0.34cqw;
+    }
+    .play {
+      display: grid;
+      place-items: center;
+      width: 3.2cqw;
+      height: 3.2cqw;
+      color: var(--warm);
+      background: var(--glass);
+      border-radius: 0.6cqw;
+    }
+    .play svg {
+      fill: currentColor;
+    }
+    .star {
+      color: var(--warm);
+    }
+    #items.focus {
+      grid-template-columns: 1.08fr 1fr;
+      grid-template-rows: repeat(5, 7.35cqw);
+      gap: 1.15cqw 1.7cqw;
+    }
+    .focus .tile:first-child {
+      grid-row: 1/6;
+    }
+    .focus .tile:first-child .art {
+      height: 100%;
+    }
+    .focus .tile:first-child .art:after,
+    .posters .art:after {
+      background: linear-gradient(transparent 15%, #090a12ef);
+    }
+    .focus .tile:first-child .meta,
+    .posters .meta {
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      color: white;
+      padding: 2.4cqw;
+    }
+    .focus .tile:first-child .copy b {
+      font-size: 2.95cqw;
+      white-space: normal;
+    }
+    .focus .tile:first-child .copy small,
+    .posters .copy small {
+      color: #eee;
+    }
+    .focus .tile:first-child .play,
+    .posters .play {
+      background: var(--primary);
+      color: #231509;
+    }
+    .focus .tile:first-child .star,
+    .posters .star {
+      color: #ffc06a;
+    }
+    .focus .tile:not(:first-child),
+    .compact .tile,
+    .listing .tile {
+      flex-direction: row;
+      align-items: center;
+    }
+    .focus .tile:not(:first-child) .art {
+      width: 10cqw;
+      height: 100%;
+    }
+    .focus .tile:not(:first-child) u,
+    .compact .tile u {
+      display: none;
+    }
+    #items.posters {
+      grid-template-columns: repeat(6, 1fr);
+      gap: 1cqw;
+      padding-top: 2cqw;
+    }
+    .posters .art {
+      height: 36cqw;
+    }
+    .posters .meta {
+      padding: 1.2cqw;
+      display: block;
+    }
+    .posters .copy b {
+      white-space: normal;
+      font-size: 1.74cqw;
+      line-height: 1.18;
+      min-height: 4.3cqw;
+    }
+    .posters .play {
+      margin-top: 1.5cqw;
+      width: 100%;
+      height: 2.9cqw;
+    }
+    #items.listing,
+    #items.compact {
+      grid-template-columns: 1fr;
+      gap: 0.72cqw;
+    }
+    .listing .tile,
+    .compact .tile {
+      height: 6.35cqw;
+    }
+    .listing .art,
+    .compact .art {
+      width: 8cqw;
+      height: 100%;
+    }
+    .listing .art u,
+    .listing .copy small {
+      display: none;
+    }
+    .listing .meta {
+      padding: 0.6cqw 1.4cqw;
+    }
+    .listing .copy b {
+      font-size: 1.42cqw;
+    }
+    .cell {
+      width: 11cqw;
+      font-size: 1.18cqw;
+    }
+    .cell:last-of-type {
+      color: var(--warm);
+    }
+    .cell small {
+      display: block;
+      font-size: 0.96cqw;
+      letter-spacing: 0.05cqw;
+      color: var(--muted);
+    }
+    .open section {
+      padding-inline: 1.6cqw;
+    }
+    .open input {
+      width: 20cqw;
+    }
+    #detail {
+      width: 49%;
+      background: var(--card);
+      border-left: 1px solid var(--line);
+      padding-top: 0.72cqw;
+    }
+    #detail .art {
+      height: 22cqw;
+    }
+    #detail .art:after {
+      background: linear-gradient(#0004, transparent, #000c);
+    }
+    #detail h2 {
+      position: absolute;
+      bottom: 1.7cqw;
+      left: 2cqw;
+      font-size: 2.7cqw;
+    }
+    #detail .detailhead {
+      padding: 1cqw 1.4cqw;
+    }
+    .detailhead button {
+      font-size: 2cqw;
+      margin-left: auto;
+      background: #1119;
+      border-radius: 0.4cqw;
+      width: 3cqw;
+    }
+    .tabs {
+      margin: 2cqw 1.2cqw;
+      gap: 0.55cqw;
+    }
+    .tabs div {
+      flex: 1;
+      padding: 1cqw 0;
+      text-align: center;
+      background: var(--glass);
+      font-size: 1cqw;
+      border-radius: 0.5cqw;
+    }
+    .tabs img {
+      display: block;
+      width: 2.6cqw;
+      margin: auto auto 0.6cqw;
+    }
+    .tabs div:first-child {
+      outline: 1px solid var(--primary);
+    }
+    .split {
+      padding: 0 1.5cqw;
+      gap: 9cqw;
+    }
+    .split b {
+      display: block;
+      font-size: 2cqw;
+    }
+    .launch {
+      display: block;
+      margin: 3.6cqw 1.5cqw 0;
+      text-align: center;
+      padding: 1.1cqw;
+    }
+    #note {
+      font-size: 13px;
+      line-height: 1.45;
+      margin: 10px 0 0;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (min-width: 850px) {
+      body {
+        max-width: 1440px;
+        margin: 24px auto;
+        padding: 0 16px;
+      }
+      nav button {
+        font-size: 15px;
+      }
+    }
+  </style>
+  <nav><button>Cover grid</button><button>Spotlight</button><button>Posters</button><button>Details list</button><button id="mode">Dark</button></nav>
+  <div id="wrap">
+    <div id="app">
+      <aside>
+        <img src="../apps/launcher/crates/app/assets/brand.png" alt="" />
+        <div>
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <rect width="18" height="18" x="3" y="3" rx="2" />
+            <path d="M3 9h18" />
+            <path d="M9 21V9" /></svg
+          >Home
+        </div>
+        <div>
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z" />
+            <path d="m7 16.5-4.74-2.85" />
+            <path d="m7 16.5 5-3" />
+            <path d="M7 16.5v5.17" />
+            <path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z" />
+            <path d="m17 16.5-5-3" />
+            <path d="m17 16.5 4.74-2.85" />
+            <path d="M17 16.5v5.17" />
+            <path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z" />
+            <path d="M12 8 7.26 5.15" />
+            <path d="m12 8 4.74-2.85" />
+            <path d="M12 13.5V8" /></svg
+          >Instances
+        </div>
+        <div>
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></svg
+          >Processes
+        </div>
+        <div style="margin-top: auto">
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            width="24"
+            height="24"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+            <path d="M16 3.128a4 4 0 0 1 0 7.744" />
+            <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+            <circle cx="9" cy="7" r="4" /></svg
+          >Accounts
+        </div>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path
+            d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"
+          />
+          <circle cx="12" cy="12" r="3" /></svg
+        ><svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401" />
+        </svg>
+      </aside>
+      <header>
+        <b>Industrialis</b> /　 Instances <em>＋ New instance</em>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <circle cx="12" cy="12" r="10" />
+          <circle cx="12" cy="10" r="3" />
+          <path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662" />
+        </svg>
+        No account　
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M5 12h14" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect width="18" height="18" x="3" y="3" rx="2" />
+        </svg>
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          width="24"
+          height="24"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M18 6 6 18" />
+          <path d="m6 6 12 12" />
+        </svg>
+      </header>
+      <main>
+        <section>
+          <div class="bar">
+            <b>Library</b><small id="count"></small><input id="search" aria-label="Search instances" placeholder="Search instances or versions" />
+          </div>
+          <div id="items"></div>
+        </section>
+        <div id="detail" hidden>
+          <div class="art">
+            <div id="picture"></div>
+            <div class="detailhead">●　Ready<button id="close" aria-label="Close details">×</button></div>
+            <h2 id="selected"></h2>
+          </div>
+          <div class="tabs">
+            <div><img alt="" src="../apps/launcher/crates/app/assets/hotbar-info.png" />Info</div>
+            <div><img alt="" src="../apps/launcher/crates/app/assets/hotbar-settings.png" />Settings</div>
+            <div><img alt="" src="../apps/launcher/crates/app/assets/hotbar-logs.png" />Logs</div>
+            <div><img alt="" src="../apps/launcher/crates/app/assets/hotbar-files.png" />Files</div>
+            <div><img alt="" src="../apps/launcher/crates/app/assets/hotbar-addons.png" />Add-ons</div>
+            <div><img alt="" src="../apps/launcher/crates/app/assets/hotbar-backups.png" />Backups</div>
+          </div>
+          <div class="split">
+            <div>Time played<b id="hours"></b></div>
+            <div>Disk usage<b id="disk"></b></div>
+          </div>
+          <em class="launch">▷　Launch</em>
+        </div>
+      </main>
+      <footer>All instances stopped<span>Java 21　 ·　 6 GB allocated</span></footer>
+    </div>
+  </div>
+  <p id="note"></p>
+  <div hidden id="assets">
+    <img src="../apps/launcher/crates/app/assets/dawn.jpg" alt="" /><img src="../apps/launcher/crates/app/assets/dusk.jpg" alt="" /><img
+      src="../apps/launcher/crates/app/assets/night.jpg"
+      alt=""
+    /><img src="../apps/launcher/crates/app/assets/eclipse.jpg" alt="" />
+  </div>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const names = ["Overworld Foundry", "Nightly Test Bench", "Sky Factory", "Steam Age Hardcore", "Creative Laboratory", "Modernity Sandbox"];
+    const scenes = [1, 2, 0, 3, 2, 0],
+      sizes = [6.4, 5.2, 2.7, 4.8, 4.2, 3.1],
+      times = [142, 18, 64, 37, 12, 8];
+    const notes = [
+      "Equal-sized covers make each world easy to find. Select one to open its details.",
+      "Your starred world gets the largest cover. The rest stay one click away.",
+      "Tall covers turn six instances into a shelf. Best for a small library with distinct artwork.",
+      "Version, play time, storage and updates line up for quick comparisons.",
+    ];
+    const modes = ["grid", "focus", "posters", "listing"];
+    const buttons = [...document.querySelectorAll("nav button")].slice(0, 4);
+    let mode = 0,
+      selected = -1;
+    function art(i) {
+      const img = $("assets").children[scenes[i]].cloneNode();
+      if (i === 4) img.style.filter = "hue-rotate(86deg)";
+      if (i === 5) img.style.filter = "sepia(.65)";
+      return img;
+    }
+    function render() {
+      const open = selected >= 0;
+      $("app").classList.toggle("open", open);
+      $("detail").hidden = !open;
+      const list = $("items");
+      list.className = open ? "compact" : modes[mode];
+      list.replaceChildren();
+      buttons.forEach((b, i) => b.setAttribute("aria-pressed", i === mode));
+      names.forEach((name, i) => {
+        const version = i === 1 ? "2.9.3" : "2.9.0";
+        if (!(name + " " + version).toLowerCase().includes($("search").value.trim().toLowerCase())) return;
+        const tile = document.createElement("button");
+        tile.className = "tile" + (selected === i ? " selected" : "");
+        const star = i === 0 ? '<span class="star">★ </span>' : "";
+        const extra =
+          !open && mode === 3
+            ? ["Version", "Played", "Storage", "Pack"]
+                .map(
+                  (s, j) =>
+                    '<div class="cell"><small>' + s + "</small>" + [version, times[i] + " h", sizes[i] + " GB", i === 1 ? "Current" : "↑ Update"][j] + "</div>",
+                )
+                .join("")
+            : "";
+        tile.innerHTML =
+          '<div class="art"><i>0' +
+          (i + 1) +
+          "</i>" +
+          (i === 1 ? "" : "<u>↑ Update</u>") +
+          '</div><div class="meta"><div class="copy"><b>' +
+          star +
+          name +
+          "</b><small>" +
+          version +
+          "　·　" +
+          times[i] +
+          " h</small></div>" +
+          extra +
+          '<span class="play"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg></span></div>';
+        tile.firstChild.prepend(art(i));
+        tile.onclick = () => {
+          selected = i;
+          render();
+        };
+        list.append(tile);
+      });
+      $("count").textContent = list.children.length;
+      if (!list.children.length) list.textContent = "No matching instances";
+      if (open) {
+        $("picture").replaceChildren(art(selected));
+        $("selected").textContent = names[selected];
+        $("hours").textContent = times[selected] + " h";
+        $("disk").textContent = sizes[selected] + " GB";
+      }
+      $("note").textContent = open ? "Close the panel with × to return to the same library view." : notes[mode];
+    }
+    buttons.forEach(
+      (b, i) =>
+        (b.onclick = () => {
+          mode = i;
+          selected = -1;
+          render();
+        }),
+    );
+    $("mode").onclick = () => {
+      $("mode").textContent = $("app").classList.toggle("dark") ? "Light" : "Dark";
+    };
+    $("close").onclick = () => {
+      selected = -1;
+      render();
+    };
+    $("search").oninput = render;
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") $("close").click();
+    });
+    render();
+  </script>
+</html>

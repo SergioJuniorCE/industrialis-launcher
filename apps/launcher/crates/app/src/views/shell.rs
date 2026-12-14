@@ -1,14 +1,15 @@
-//! LauncherToolbar / LauncherFooter dimensions and responsive controls.
+//! Persistent navigation rail, title bar and footer.
 use super::{LauncherRoot, Tab};
 use crate::ui::{btn, icon, icon_btn, spinner, tint, ButtonVariant};
 use gpui::{
-    div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, Window,
-    WindowControlArea,
+    div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, Window, WindowControlArea,
 };
 use industrialis_core::launcher_settings::ThemeMode;
 
+pub(super) const SIDEBAR_WIDTH: f32 = 82.;
+
 impl LauncherRoot {
-    fn nav_button(&self, tab: Tab, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn nav_button(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let page = if self.tab == Tab::Settings {
             self.settings_under
         } else {
@@ -17,6 +18,7 @@ impl LauncherRoot {
         let selected = page == tab;
         let t = &self.theme;
         let glyph = match tab {
+            Tab::Home => "panels-top-left",
             Tab::Instances => "boxes",
             Tab::Processes => "activity",
             Tab::Accounts => "users",
@@ -36,13 +38,14 @@ impl LauncherRoot {
             .occlude()
             .relative()
             .rounded(px(7.0))
-            .h(px(34.0))
-            .px(px(10.0))
+            .w_full()
+            .h(px(62.))
+            .flex_col()
             .flex()
             .items_center()
             .justify_center()
             .gap(px(6.0))
-            .text_size(px(13.0))
+            .text_size(px(11.0))
             .font_weight(if selected {
                 FontWeight::SEMIBOLD
             } else {
@@ -50,82 +53,123 @@ impl LauncherRoot {
             })
             .cursor_pointer()
             .bg(if selected {
-                tint(t.secondary(), 0.85)
+                tint(t.primary(), 0.12)
             } else {
                 gpui::rgba(0x00000000)
             })
             .text_color(if selected {
-                active_fg
+                t.primary()
             } else {
                 t.muted_foreground()
             })
             .hover(move |s| s.bg(hover_bg).text_color(active_fg))
-            .child(icon(glyph, 15.0));
-        if !compact {
-            button = button.child(tab.label());
-        }
+            .child(icon(glyph, 20.0))
+            .child(tab.label());
         if selected {
             button = button.child(
                 div()
                     .absolute()
-                    .left(px(10.0))
-                    .right(px(10.0))
-                    .bottom(px(-9.0))
-                    .h(px(2.0))
+                    .left(px(-6.0))
+                    .top(px(10.))
+                    .bottom(px(10.))
+                    .w(px(3.))
                     .rounded_full()
                     .bg(t.primary()),
             );
         }
-        let count = self.processes_ui.history.running_count();
-        if tab == Tab::Processes && count > 0 {
-            button = button.child(
-                div()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(t.primary())
-                    .child(count.to_string()),
-            );
-        }
         button.on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
             cx.stop_propagation();
+            if tab == Tab::Home {
+                v.library_search = crate::input::FieldState::empty();
+            }
+            if tab == Tab::Instances && v.tab == Tab::Home && v.selected_id.is_none() {
+                if let Some(id) = v.launch_slot_ids().into_iter().next() {
+                    v.select_instance(id, cx);
+                }
+            }
             v.tab = tab;
             v.processes_ui.dropdown = false;
             cx.notify();
         }))
     }
 
+    pub(super) fn sidebar(&self, cx: &mut Context<Self>) -> Div {
+        let t = &self.theme;
+        let dark = matches!(self.data.settings.theme_mode, ThemeMode::Dark);
+        div()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(5.))
+            .px(px(6.))
+            .pb_3()
+            .bg(t.chrome_background())
+            .border_r_1()
+            .border_color(t.border())
+            .child(
+                div()
+                    .h(px(64.))
+                    .flex()
+                    .items_center()
+                    .child(img("brand.png").size(px(32.))),
+            )
+            .children(
+                [Tab::Home, Tab::Instances, Tab::Processes]
+                    .into_iter()
+                    .map(|tab| self.nav_button(tab, cx)),
+            )
+            .child(div().flex_1())
+            .child(self.nav_button(Tab::Accounts, cx))
+            .child(div().h(px(1.)).w(px(44.)).my_1().bg(t.border()))
+            .child(
+                icon_btn(
+                    t,
+                    "settings",
+                    if self.tab == Tab::Settings {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    },
+                )
+                .id("toolbar-settings")
+                .aria_label("Launcher preferences")
+                .debug_selector(|| "toolbar-settings".into())
+                .size(px(40.0))
+                .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
+                    v.tab = Tab::Settings;
+                    cx.notify();
+                })),
+            )
+            .child(
+                icon_btn(t, if dark { "sun" } else { "moon" }, ButtonVariant::Ghost)
+                    .id("toolbar-theme")
+                    .aria_label(if dark {
+                        "Switch to light theme"
+                    } else {
+                        "Switch to dark theme"
+                    })
+                    .debug_selector(|| "toolbar-theme".into())
+                    .size(px(40.0))
+                    .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
+                        v.set_theme(
+                            if dark {
+                                ThemeMode::Light
+                            } else {
+                                ThemeMode::Dark
+                            },
+                            v.data.settings.theme_preset.clone(),
+                            cx,
+                        );
+                    })),
+            )
+    }
     pub(super) fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let t = &self.theme;
         let width = f32::from(window.viewport_size().width);
-        let compact = width <= 960.0;
-        let dark = matches!(self.data.settings.theme_mode, ThemeMode::Dark);
-        let mut brand = div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .pr(px(8.0))
-            .child(
-                div()
-                    .size(px(28.0))
-                    .rounded(px(7.0))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(tint(t.border(), 0.9))
-                    .bg(t.secondary())
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(img("brand.png").size(px(26.0))),
-            );
-        if width > 860.0 {
-            brand = brand.child(
-                div()
-                    .text_size(px(15.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(t.foreground())
-                    .child("Industrialis"),
-            );
-        }
+        let compact = width <= 1060.0;
         let mut add = btn(t, "", ButtonVariant::Primary)
             .aria_label("Add instance")
             .id("toolbar-add")
@@ -184,27 +228,17 @@ impl LauncherRoot {
             // in the pinned Windows adapter; Linux still needs the mouse hook.
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-            .child(brand)
             .child(
                 div()
-                    .w(px(1.0))
-                    .h(px(20.0))
-                    .bg(tint(t.border(), 0.75))
-                    .mr_1(),
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Industrialis"),
             )
+            .child(div().text_color(t.muted_foreground()).child("/"))
             .child(
                 div()
-                    .flex()
-                    .h(px(34.0))
-                    .items_center()
-                    .gap(px(4.0))
-                    // Exclude interactive controls from the native drag region.
-                    .occlude()
-                    .children(
-                        [Tab::Instances, Tab::Processes, Tab::Accounts]
-                            .into_iter()
-                            .map(|tab| self.nav_button(tab, compact, cx)),
-                    ),
+                    .text_color(t.muted_foreground())
+                    .child(self.settings_under.label()),
             )
             .child(div().flex_1())
             .when(self.launcher_update.notice_visible(), |el| {
@@ -219,10 +253,12 @@ impl LauncherRoot {
                     .h(px(32.0))
                     .text_size(px(12.0))
                     .occlude()
-                    .on_click(cx.listener(|v, _: &gpui::ClickEvent, window, cx| {
-                        cx.stop_propagation();
-                        v.open_launcher_update(window, cx);
-                    })),
+                    .on_click(cx.listener(
+                        |v, _: &gpui::ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            v.open_launcher_update(window, cx);
+                        },
+                    )),
                 )
             })
             .child(
@@ -246,55 +282,16 @@ impl LauncherRoot {
                             .bg(tint(t.border(), 0.65))
                             .mx(px(2.0)),
                     )
-                    .child(self.account_switcher(width <= 860.0, cx))
-                    .child(process.on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
-                        if v.processes_ui.history.is_empty() {
-                            v.tab = Tab::Processes;
-                        } else {
-                            v.processes_ui.dropdown = !v.processes_ui.dropdown;
-                        }
-                        cx.notify();
-                    })))
+                    .child(self.account_switcher(width <= 1060.0, cx))
                     .child(
-                        icon_btn(
-                            t,
-                            "settings",
-                            if self.tab == Tab::Settings {
-                                ButtonVariant::Secondary
+                        process.on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
+                            if v.processes_ui.history.is_empty() {
+                                v.tab = Tab::Processes;
                             } else {
-                                ButtonVariant::Ghost
-                            },
-                        )
-                        .id("toolbar-settings")
-                        .aria_label("Launcher preferences")
-                        .debug_selector(|| "toolbar-settings".into())
-                        .size(px(32.0))
-                        .on_click(cx.listener(|v, _: &gpui::ClickEvent, _, cx| {
-                            v.tab = Tab::Settings;
+                                v.processes_ui.dropdown = !v.processes_ui.dropdown;
+                            }
                             cx.notify();
                         })),
-                    )
-                    .child(
-                        icon_btn(t, if dark { "sun" } else { "moon" }, ButtonVariant::Ghost)
-                            .id("toolbar-theme")
-                            .aria_label(if dark {
-                                "Switch to light theme"
-                            } else {
-                                "Switch to dark theme"
-                            })
-                            .debug_selector(|| "toolbar-theme".into())
-                            .size(px(32.0))
-                            .on_click(cx.listener(move |v, _: &gpui::ClickEvent, _, cx| {
-                                v.set_theme(
-                                    if dark {
-                                        ThemeMode::Light
-                                    } else {
-                                        ThemeMode::Dark
-                                    },
-                                    v.data.settings.theme_preset.clone(),
-                                    cx,
-                                );
-                            })),
                     ),
             )
             .when(cfg!(target_os = "windows"), |el| {
@@ -498,25 +495,16 @@ impl LauncherRoot {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(
-                        div()
-                            .size(px(7.0))
-                            .rounded_full()
-                            .bg(gpui::rgb(0x37d67a)),
-                    )
+                    .child(div().size(px(7.0)).rounded_full().bg(gpui::rgb(0x37d67a)))
                     .child(format!("Running {}", running.join(", "))),
             );
         }
         let background = self.processes_ui.history.running_count();
         if background > 0 {
-            footer = footer.child(
-                div()
-                    .text_color(t.primary())
-                    .child(format!(
-                        "{background} active process{}",
-                        if background == 1 { "" } else { "es" }
-                    )),
-            );
+            footer = footer.child(div().text_color(t.primary()).child(format!(
+                "{background} active process{}",
+                if background == 1 { "" } else { "es" }
+            )));
         }
         if self.data.status != "Ready" {
             footer = footer.child(
@@ -585,6 +573,7 @@ mod hover_tests {
         // modality change itself invalidates the view and could mask the bug.
         visual.simulate_mouse_move(point(px(600.0), px(300.0)), None, Default::default());
         let mut selectors = vec![
+            "toolbar-nav-home",
             "toolbar-add",
             "toolbar-nav-instances",
             "toolbar-nav-processes",
