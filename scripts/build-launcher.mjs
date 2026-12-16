@@ -54,6 +54,7 @@ if (
     ["win32", "x64"],
     ["linux", "x64"],
     ["darwin", "arm64"],
+    ["darwin", "x64"],
   ].some(([os, arch]) => process.platform === os && process.arch === arch)
 )
   throw new Error("Supported builds: Windows x64, Linux x64, macOS arm64");
@@ -65,12 +66,24 @@ function run(command, parameters, cwd = app, env = process.env) {
 if (!skipBuild)
   run(
     "cargo",
-    ["build", "--release", "--locked", "--jobs", "1", "-p", "industrialis-app", "--features", channel === "stable" ? "stable-updates" : "packaged-updates"],
+    [
+      "build",
+      "--release",
+      "--locked",
+      "--jobs",
+      "1",
+      "-p",
+      "industrialis-app",
+      ...(process.platform === "darwin" ? ["--target", "aarch64-apple-darwin"] : []),
+      "--features",
+      channel === "stable" ? "stable-updates" : "packaged-updates",
+    ],
     app,
     process.platform === "win32" ? windowsPackageEnvironment(process.env) : process.env,
   );
 if (option("--binary") && !skipBuild) throw new Error("--binary requires --skip-build (packaging smoke tests only)");
-const binary = path.resolve(option("--binary") ?? path.join(app, "target/release", process.platform === "win32" ? "industrialis.exe" : "industrialis"));
+const releaseDir = process.platform === "darwin" ? "target/aarch64-apple-darwin/release" : "target/release";
+const binary = path.resolve(option("--binary") ?? path.join(app, releaseDir, process.platform === "win32" ? "industrialis.exe" : "industrialis"));
 if (!(await stat(binary)).isFile()) throw new Error("Launcher executable not found");
 if (process.platform === "win32") verifyWindowsRuntime(await readFile(binary));
 await mkdir(out, { recursive: true });

@@ -99,6 +99,15 @@ test("nightly builds publish a parseable prerelease that never becomes latest", 
   assert.ok(workflow.includes("Prune old nightly releases"));
 });
 
+test("macOS arm64 artifacts cross-compile from the Intel runner", async () => {
+  const workflow = await readFile(path.join(app, "../../.github/workflows/launcher-build.yml"), "utf8");
+  const packager = await readFile(path.join(app, "../../scripts/build-launcher.mjs"), "utf8");
+  assert.match(workflow, /os: macos-15-intel/);
+  assert.ok(workflow.includes("rustup target add aarch64-apple-darwin"));
+  assert.ok(packager.includes('["--target", "aarch64-apple-darwin"]'));
+  assert.ok(packager.includes('"target/aarch64-apple-darwin/release"'));
+});
+
 test("stable packaging cannot relabel a preview binary without compiling its update channel", () => {
   const script = path.join(app, "../../scripts/build-launcher.mjs");
   for (const args of [
