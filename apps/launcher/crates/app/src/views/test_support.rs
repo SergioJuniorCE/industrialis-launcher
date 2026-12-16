@@ -112,6 +112,14 @@ impl Fixture {
         visual.simulate_click(bounds.center(), Default::default());
     }
     pub fn cleanup(&self) {
+        // Detached saves can still be writing in the profile while a test ends.
+        for _ in 0..100 {
+            match std::fs::remove_dir_all(self.paths.base()) {
+                Ok(()) => return,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
         std::fs::remove_dir_all(self.paths.base()).unwrap();
     }
 }
