@@ -1,18 +1,17 @@
 <!-- industrialis-launcher-release-v1 -->
 
-# Industrialis Launcher 0.8.0
+# Industrialis Launcher 0.9.0
 
-This release adds GTNH tweak setup with file review and undo, an Evangelion theme with an animated hex field backdrop and per-theme fonts, and a searchable settings modal, and it simplifies instance settings.
+This release adds a Home screen and navigation rail, redesigns the instance library and details sheet, and refreshes the theme gallery.
 
 ## Highlights
 
-- New instance setup asks whether to customize GTNH or keep the pack defaults. Choose individual tweaks or a saved profile, and the choice applies to every world in the instance.
-- Instance settings → Tweaks shows the actual file values before applying a change, reports settings that are missing, and rejects stale previews. Undo covers the most recent application per instance for the current session and refuses to overwrite later file edits.
-- Settings → Config profiles offers 14 searchable tweaks adapted from GTNH Tweaks, targeting GTNH 2.9.2. The raw editor is still available.
-- A built-in Evangelion preset (amber on black, vermilion alerts, square corners), plus an animated native hex field backdrop with operation, breach and spread modes. Mode, style, intensity, bands, frame, pointer effects and nameplate text are configured in Appearance.
-- Themes can name their own UI and monospace fonts. Barlow Condensed and Share Tech Mono are embedded for the Evangelion preset; other presets keep Segoe UI Variable and Consolas.
-- Settings opens as a centered modal over the current page. Escape, the close button or the backdrop returns, focus stays inside the modal, and the sidebar search filters sections and lists matching individual settings, opening and scrolling to the one you pick.
-- Instance settings use folder tabs with collapsible sections, and min/max memory now have whole-GB sliders kept in sync with the exact MiB fields.
+- Home is the new landing screen, with a full-window backdrop for the selected instance, quick launch controls, account and memory summaries, and shortcuts to Details, Files and Backups. The left and right arrow keys step between instances.
+- A persistent navigation rail keeps Home, Instances, Processes, Accounts, Settings and the light/dark switch in one place.
+- The instance library switches between Cover grid, Spotlight, Posters and Details list, and remembers the choice. Spotlight features a starred favorite when one is set.
+- Library search filters instances by name, group or pack version without changing launch slots or the saved order. Instances still reorder by drag and drop, and Right-click or Shift+F10 opens the instance menu.
+- The instance details pane is a draggable, resizable sheet with six section shortcuts (Info, Settings, Logs, Files, Add-ons and Backups), a favorite toggle, and a choice of bundled Dusk, Night, Eclipse and Dawn backgrounds or an imported JPEG, PNG or WebP image.
+- Theme cards are clickable across their full area. Saved themes have separate edit and delete buttons, with a confirmation step before deletion.
 
 ## Downloads
 
