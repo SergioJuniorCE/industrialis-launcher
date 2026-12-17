@@ -51,10 +51,12 @@ nor prerelease and whose body carries the stable marker (or the legacy marker),
 so Electron releases and GitHub prereleases never reach stable installs. Nightly
 admits only `launcher-nightly-v` tags with a numeric version, an eight-digit UTC
 build date and a lowercase commit; the extra `-v` keeps the tag outside the
-`launcher-v*` release-workflow glob. A nightly install never falls back to stable:
-with no nightly published it reports that and stays where it is. Preview keeps its
-tags and asset name, and Settings offers it only for preview builds or installs
-already on preview.
+`launcher-v*` release-workflow glob. A nightly install prefers a newer nightly,
+but when none is available and the newest stable release has a strictly newer
+numeric version, the updater offers that stable release as a channel switch.
+Older or equal stable versions are never offered to a nightly install. Preview
+keeps its tags and asset name, and Settings offers it only for preview builds or
+installs already on preview.
 
 Changing the channel persists immediately, applies to the next check, and
 discards an update already offered on the old channel, so a cached artifact is
@@ -62,8 +64,11 @@ never installed after a switch. Inside stable and preview the updater compares
 semantic versions and needs a strictly newer release. Inside nightly it compares
 the tag's build date, then `published_at`, then the commit, and never re-offers
 the build that is already running; if a newer nightly was deleted, an older one
-does not pull the install backwards. Builds that agree on date, publication second
-and commit are the same build for ordering.
+does not pull the install backwards. On a nightly install with no newer nightly,
+a strictly newer stable release is offered as a switch to the stable channel;
+accepting it persists the stable channel before the installer handoff. Builds
+that agree on date, publication second and commit are the same build for
+ordering.
 
 ### Switching back to stable
 
@@ -293,10 +298,11 @@ GitHub release, and unique folders that are removed afterwards.
 
 Stable-channel tests reject unmarked historical releases, GitHub prereleases and
 the opposite channel. The channel tests cover one channel per release, a newer
-nightly never reaching stable, the equal-version switch in both directions, an
-older stable offered as a deliberate downgrade, nightly ordering by date then
-publication then commit, nightly tag parsing, and the running build's own
-channel and label.
+nightly never reaching stable, a newer nightly winning over a newer stable
+release, a newer stable release offered to a nightly install as a channel switch
+while older and equal versions are hidden, an older stable offered as a deliberate
+downgrade, nightly ordering by date then publication then commit, nightly tag
+parsing, and the running build's own channel and label.
 
 The separate [Windows Sandbox acceptance](LIVE_ACCEPTANCE.md#installed-launcher-in-windows-sandbox)
 uses the actual stable launcher artifact. Only generated profile data and owned

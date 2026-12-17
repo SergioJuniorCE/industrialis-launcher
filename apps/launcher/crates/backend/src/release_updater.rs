@@ -199,8 +199,8 @@ impl RunningBuild {
 pub struct AvailableUpdate {
     pub version: String,
     pub channel: UpdateChannel,
-    /// The newest build in the selected channel is not newer than this one;
-    /// installing it is what moves the installation onto that channel.
+    /// Installing this moves the installation onto `channel`; it is offered even
+    /// when its version is not newer than the running build.
     pub channel_switch: bool,
     /// The offered build is numerically older than the running one.
     pub is_downgrade: bool,
@@ -387,13 +387,11 @@ fn release_url(tag: &str) -> String {
     format!("https://github.com/{REPOSITORY}/releases/tag/{tag}")
 }
 
-fn select_update(
-    releases: &[Release],
-    build: &RunningBuild,
+fn newest_release<'a>(
+    releases: &'a [Release],
     channel: UpdateChannel,
-    platform: Platform,
-) -> Result<UpdateCheck> {
-    let mut newest: Option<Candidate> = None;
+) -> Option<Candidate<'a>> {
+    let mut newest: Option<Candidate<'a>> = None;
     for release in releases {
         let Some((version, nightly)) = channel_candidate(release, channel) else {
             continue;
@@ -406,36 +404,75 @@ fn select_update(
             newest = Some(candidate);
         }
     }
-    let Some((release, version, nightly)) = newest else {
-        return Ok(UpdateCheck::NoReleases);
-    };
-    let channel_switch = build.channel() != channel;
-    let offer = if channel_switch {
-        true
-    } else {
-        match (channel, &nightly) {
-            (UpdateChannel::Nightly, Some(candidate)) => match build.nightly() {
-                Some(_) if build.tag.as_deref() == Some(release.tag_name.as_str()) => false,
-                // A deleted newer nightly must not pull the install backwards.
-                Some(running) => candidate.date >= running.date,
-                None => true,
-            },
-            _ => version > build.version,
-        }
-    };
-    if !offer {
-        return Ok(UpdateCheck::Current);
-    }
+    newest
+}
+
+/// A nightly install still wants the newest stable release when it is
+/// numerically newer than the nightly and no newer nightly is available.
+fn newer_stable_release<'a>(
+    releases: &'a [Release],
+    build: &RunningBuild,
+) -> Option<Candidate<'a>> {
+    let candidate = newest_release(releases, UpdateChannel::Stable)?;
+    candidate.1.cmp(&build.version).is_gt().then_some(candidate)
+}
+
+fn select_update(
+    releases: &[Release],
+    build: &RunningBuild,
+    channel: UpdateChannel,
+    platform: Platform,
+) -> Result<UpdateCheck> {
+    let switched = build.channel() != channel;
+    let selected = newest_release(releases, channel);
+    let (release, version, nightly, target_channel) =
+        if let Some((release, version, nightly)) = selected {
+            let offer = if switched {
+                true
+            } else {
+                match (channel, &nightly) {
+                    (UpdateChannel::Nightly, Some(candidate)) => match build.nightly() {
+                        Some(_) if build.tag.as_deref() == Some(release.tag_name.as_str()) => false,
+                        // A deleted newer nightly must not pull the install backwards.
+                        Some(running) => candidate.date >= running.date,
+                        None => true,
+                    },
+                    _ => version > build.version,
+                }
+            };
+            if offer {
+                (release, version, nightly, channel)
+            } else if channel == UpdateChannel::Nightly {
+                match newer_stable_release(releases, build) {
+                    Some((release, version, nightly)) => {
+                        (release, version, nightly, UpdateChannel::Stable)
+                    }
+                    None => return Ok(UpdateCheck::Current),
+                }
+            } else {
+                return Ok(UpdateCheck::Current);
+            }
+        } else if channel == UpdateChannel::Nightly && !switched {
+            match newer_stable_release(releases, build) {
+                Some((release, version, nightly)) => {
+                    (release, version, nightly, UpdateChannel::Stable)
+                }
+                None => return Ok(UpdateCheck::NoReleases),
+            }
+        } else {
+            return Ok(UpdateCheck::NoReleases);
+        };
+    let channel_switch = build.channel() != target_channel;
     let asset = platform
-        .asset_name(channel)
+        .asset_name(target_channel)
         .and_then(|name| release.assets.iter().find(|a| a.name == name))
         .cloned();
     if let Some(asset) = &asset {
-        validate_asset(asset, &release.tag_name, channel, platform)?;
+        validate_asset(asset, &release.tag_name, target_channel, platform)?;
     }
     Ok(UpdateCheck::Available(AvailableUpdate {
         version: version.to_string(),
-        channel,
+        channel: target_channel,
         channel_switch,
         is_downgrade: version < build.version,
         same_version: version == build.version,
@@ -945,11 +982,60 @@ mod tests {
     }
 
     #[test]
-    fn nightly_channel_never_falls_back_to_stable() {
-        let stable_only = vec![release(UpdateChannel::Stable, "9.0.0", Platform::WindowsX64)];
+    fn nightly_channel_offers_a_newer_stable_release() {
+        let running = build("0.8.0", UpdateChannel::Nightly);
+        let nightly = nightly_release("0.8.0", 20261120, "abcdef0", Platform::WindowsX64);
+        assert_eq!(running.tag.as_deref(), Some(nightly.tag_name.as_str()));
+        let stable = release(UpdateChannel::Stable, "0.9.0", Platform::WindowsX64);
+        let UpdateCheck::Available(update) = select_update(
+            &[nightly.clone(), stable.clone()],
+            &running,
+            UpdateChannel::Nightly,
+            Platform::WindowsX64,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(update.version, "0.9.0");
+        assert_eq!(update.channel, UpdateChannel::Stable);
+        assert!(update.channel_switch);
+        assert!(!update.is_downgrade);
+        assert!(!update.same_version);
+        assert!(update.has_windows_installer());
+        assert_eq!(update.tag, stable.tag_name);
+
+        let same = release(UpdateChannel::Stable, "0.8.0", Platform::WindowsX64);
+        let older = release(UpdateChannel::Stable, "0.7.1", Platform::WindowsX64);
+        for stable in [same, older] {
+            assert!(matches!(
+                select_update(
+                    &[nightly.clone(), stable],
+                    &running,
+                    UpdateChannel::Nightly,
+                    Platform::WindowsX64
+                )
+                .unwrap(),
+                UpdateCheck::Current
+            ));
+        }
+
+        let UpdateCheck::Available(update) = select_update(
+            &[stable],
+            &build("0.5.0", UpdateChannel::Nightly),
+            UpdateChannel::Nightly,
+            Platform::WindowsX64,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(update.version, "0.9.0");
+        assert_eq!(update.channel, UpdateChannel::Stable);
+        assert!(update.channel_switch);
+
+        let older_only = vec![release(UpdateChannel::Stable, "0.4.0", Platform::WindowsX64)];
         assert!(matches!(
             select_update(
-                &stable_only,
+                &older_only,
                 &build("0.5.0", UpdateChannel::Nightly),
                 UpdateChannel::Nightly,
                 Platform::WindowsX64
@@ -957,12 +1043,34 @@ mod tests {
             .unwrap(),
             UpdateCheck::NoReleases
         ));
+
         let newest = nightly_release("0.5.0", 20261125, "abc1234", Platform::WindowsX64);
         let running = RunningBuild::new("0.5.0", Some(&newest.tag_name)).unwrap();
         assert!(matches!(
             select_update(&[newest], &running, UpdateChannel::Nightly, Platform::WindowsX64).unwrap(),
             UpdateCheck::Current
         ));
+    }
+
+    #[test]
+    fn nightly_channel_prefers_a_newer_nightly_over_a_newer_stable() {
+        let releases = vec![
+            nightly_release("0.8.0", 20261125, "abc1234", Platform::WindowsX64),
+            release(UpdateChannel::Stable, "0.9.0", Platform::WindowsX64),
+        ];
+        let UpdateCheck::Available(update) = select_update(
+            &releases,
+            &build("0.8.0", UpdateChannel::Nightly),
+            UpdateChannel::Nightly,
+            Platform::WindowsX64,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert_eq!(update.channel, UpdateChannel::Nightly);
+        assert!(!update.channel_switch);
+        assert_eq!(update.label(), "Nightly 2026-11-25 · v0.8.0");
+        assert_eq!(update.version, "0.8.0");
     }
 
     #[test]

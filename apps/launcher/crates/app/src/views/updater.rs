@@ -424,6 +424,13 @@ impl LauncherRoot {
             return;
         }
         let directory = self.launcher_update.installation.clone().unwrap();
+        let target_channel = update.channel;
+        let channel_settings = (target_channel != update_channel(&self.data.settings)).then(|| {
+            let mut settings = self.data.settings.clone();
+            settings.update_channel = Some(target_channel);
+            settings
+        });
+        let paths = self.data.paths.clone();
         self.launcher_update.state = State::Downloading(DownloadProgress::default());
         cx.notify();
         let progress = Arc::new(Mutex::new(DownloadProgress::default()));
@@ -484,6 +491,42 @@ impl LauncherRoot {
                 .unwrap_or(false);
             if !proceed {
                 return;
+            }
+            if let Some(settings) = channel_settings {
+                let saved = rt
+                    .spawn(async move {
+                        industrialis_backend::settings::save_launcher_preferences(&paths, &settings)
+                            .await
+                    })
+                    .await;
+                let proceed = view
+                    .update(cx, |v, cx| match saved {
+                        Ok(Ok(())) => {
+                            v.data.settings.update_channel = Some(target_channel);
+                            v.settings_saved.update_channel = Some(target_channel);
+                            v.refresh_generation += 1;
+                            cx.notify();
+                            true
+                        }
+                        Ok(Err(error)) => {
+                            v.launcher_update.state = State::Failed(format!(
+                                "Could not save the update channel: {error:#}"
+                            ));
+                            cx.notify();
+                            false
+                        }
+                        Err(error) => {
+                            v.launcher_update.state = State::Failed(format!(
+                                "Could not save the update channel: {error}"
+                            ));
+                            cx.notify();
+                            false
+                        }
+                    })
+                    .unwrap_or(false);
+                if !proceed {
+                    return;
+                }
             }
             let result = rt
                 .spawn(async move { installer.hand_off(&directory).await })
