@@ -1384,7 +1384,8 @@ impl Render for LauncherRoot {
         } else if let Some(menu) = self.toolbar_add_menu(window, cx) {
             root = root.child(menu);
         }
-        root.into_any_element()
+        root.children(shell::resize_handles(window))
+            .into_any_element()
     }
 }
 

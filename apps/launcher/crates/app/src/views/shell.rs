@@ -2,11 +2,79 @@
 use super::{LauncherRoot, Tab};
 use crate::ui::{btn, icon, icon_btn, spinner, tint, ButtonVariant};
 use gpui::{
-    div, img, prelude::*, px, Context, Div, FontWeight, MouseButton, Window, WindowControlArea,
+    div, img, prelude::*, px, Context, CursorStyle, Decorations, Div, FontWeight, MouseButton,
+    ResizeEdge, Tiling, Window, WindowControlArea,
 };
 use industrialis_core::launcher_settings::ThemeMode;
 
 pub(super) const SIDEBAR_WIDTH: f32 = 82.;
+
+/// GNOME on Wayland never draws a title bar, so the app has to supply one.
+pub(super) fn client_decorated(window: &Window) -> bool {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
+/// Edges the user can drag. Tiled and maximized edges are pinned by the
+/// compositor. Corners come last so they win over the edges they overlap.
+fn resize_edges(tiling: Tiling) -> Vec<ResizeEdge> {
+    let (top, right) = (!tiling.top, !tiling.right);
+    let (bottom, left) = (!tiling.bottom, !tiling.left);
+    [
+        (top, ResizeEdge::Top),
+        (right, ResizeEdge::Right),
+        (bottom, ResizeEdge::Bottom),
+        (left, ResizeEdge::Left),
+        (top && left, ResizeEdge::TopLeft),
+        (top && right, ResizeEdge::TopRight),
+        (bottom && left, ResizeEdge::BottomLeft),
+        (bottom && right, ResizeEdge::BottomRight),
+    ]
+    .into_iter()
+    .filter_map(|(free, edge)| free.then_some(edge))
+    .collect()
+}
+
+/// Invisible resize borders for windows without a native frame. Add these as
+/// the last children of the window root so they stay above its content.
+pub(super) fn resize_handles(window: &Window) -> Vec<Div> {
+    let Decorations::Client { tiling } = window.window_decorations() else {
+        return Vec::new();
+    };
+    let edge_size = px(5.0);
+    let corner_size = px(10.0);
+    resize_edges(tiling)
+        .into_iter()
+        .map(|edge| {
+            let handle = div().absolute();
+            let handle = match edge {
+                ResizeEdge::Top => handle.top_0().left_0().right_0().h(edge_size),
+                ResizeEdge::Bottom => handle.bottom_0().left_0().right_0().h(edge_size),
+                ResizeEdge::Left => handle.left_0().top_0().bottom_0().w(edge_size),
+                ResizeEdge::Right => handle.right_0().top_0().bottom_0().w(edge_size),
+                ResizeEdge::TopLeft => handle.top_0().left_0().size(corner_size),
+                ResizeEdge::TopRight => handle.top_0().right_0().size(corner_size),
+                ResizeEdge::BottomLeft => handle.bottom_0().left_0().size(corner_size),
+                ResizeEdge::BottomRight => handle.bottom_0().right_0().size(corner_size),
+            };
+            handle
+                .block_mouse_except_scroll()
+                .cursor(match edge {
+                    ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+                    ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+                    ResizeEdge::TopLeft | ResizeEdge::BottomRight => {
+                        CursorStyle::ResizeUpLeftDownRight
+                    }
+                    ResizeEdge::TopRight | ResizeEdge::BottomLeft => {
+                        CursorStyle::ResizeUpRightDownLeft
+                    }
+                })
+                .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                    cx.stop_propagation();
+                    window.start_window_resize(edge);
+                })
+        })
+        .collect()
+}
 
 impl LauncherRoot {
     fn nav_button(&self, tab: Tab, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
@@ -294,84 +362,92 @@ impl LauncherRoot {
                         })),
                     ),
             )
-            .when(cfg!(target_os = "windows"), |el| {
-                el.child(
-                    div()
-                        .flex()
-                        .h_full()
-                        .ml_1()
-                        .mr(px(-16.0))
-                        .occlude()
-                        .children(
-                            [
-                                ("minus", 0),
-                                (
-                                    if window.is_maximized() {
-                                        "panels-top-left"
-                                    } else {
-                                        "square"
-                                    },
-                                    1,
-                                ),
-                                ("x", 2),
-                            ]
-                            .into_iter()
-                            .map(|(glyph, action)| {
-                                crate::ui::button_base(&self.theme, "")
-                                    .id(("toolbar-window-control", action as usize))
-                                    .aria_label(match action {
-                                        0 => "Minimize window",
-                                        1 if window.is_maximized() => "Restore window",
-                                        1 => "Maximize window",
-                                        _ => "Close launcher",
-                                    })
-                                    .debug_selector(move || {
-                                        match action {
-                                            0 => "toolbar-minimize",
-                                            1 => "toolbar-maximize",
-                                            _ => "toolbar-close",
-                                        }
-                                        .into()
-                                    })
-                                    .w(px(46.0))
-                                    .h_full()
-                                    .p_0()
-                                    .rounded_none()
-                                    // Let Windows retain the native caption-button
-                                    // fallback when a framework click is not dispatched.
-                                    // Keep on_click for keyboard/accessibility activation.
-                                    .when(action == 0, |button| {
-                                        button.window_control_area(WindowControlArea::Min)
-                                    })
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .cursor_pointer()
-                                    .hover(move |s| {
-                                        if action == 2 {
-                                            s.bg(gpui::rgb(0xc42b1c))
-                                                .text_color(gpui::rgb(0xffffff))
-                                        } else {
-                                            s.bg(tint(t.foreground(), 0.1))
-                                        }
-                                    })
-                                    .child(icon(glyph, 14.0))
-                                    .on_click(cx.listener(
-                                        move |v, _: &gpui::ClickEvent, window, cx| {
-                                            cx.stop_propagation();
-                                            match action {
-                                                0 => window.minimize_window(),
-                                                1 => window.zoom_window(),
-                                                _ => {
-                                                    v.request_close(cx);
-                                                }
-                                            }
-                                        },
-                                    ))
-                            }),
-                        ),
-                )
-            })
+            .when(
+                cfg!(target_os = "windows") || client_decorated(window),
+                |el| {
+                    el.child(
+                        self.window_controls(window, cx, |v, cx| v.request_close(cx))
+                            .ml_1()
+                            .mr(px(-16.0)),
+                    )
+                },
+            )
+    }
+
+    /// Minimize, maximize and close buttons for windows without a native title bar.
+    pub(super) fn window_controls(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+        on_close: impl Fn(&mut Self, &mut Context<Self>) + Clone + 'static,
+    ) -> Div {
+        let t = &self.theme;
+        div().flex().h_full().occlude().children(
+            [
+                ("minus", 0),
+                (
+                    if window.is_maximized() {
+                        "panels-top-left"
+                    } else {
+                        "square"
+                    },
+                    1,
+                ),
+                ("x", 2),
+            ]
+            .into_iter()
+            .map(|(glyph, action)| {
+                let on_close = on_close.clone();
+                crate::ui::button_base(t, "")
+                    .id(("toolbar-window-control", action as usize))
+                    .aria_label(match action {
+                        0 => "Minimize window",
+                        1 if window.is_maximized() => "Restore window",
+                        1 => "Maximize window",
+                        _ => "Close window",
+                    })
+                    .debug_selector(move || {
+                        match action {
+                            0 => "toolbar-minimize",
+                            1 => "toolbar-maximize",
+                            _ => "toolbar-close",
+                        }
+                        .into()
+                    })
+                    .w(px(46.0))
+                    .h_full()
+                    .p_0()
+                    .rounded_none()
+                    // Let Windows retain the native caption-button
+                    // fallback when a framework click is not dispatched.
+                    // Keep on_click for keyboard/accessibility activation.
+                    .when(action == 0, |button| {
+                        button.window_control_area(WindowControlArea::Min)
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        if action == 2 {
+                            s.bg(gpui::rgb(0xc42b1c)).text_color(gpui::rgb(0xffffff))
+                        } else {
+                            s.bg(tint(t.foreground(), 0.1))
+                        }
+                    })
+                    .child(icon(glyph, 14.0))
+                    .on_click(cx.listener(move |v, _: &gpui::ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        match action {
+                            0 => window.minimize_window(),
+                            1 => window.zoom_window(),
+                            _ => {
+                                on_close(v, cx);
+                            }
+                        }
+                    }))
+            }),
+        )
     }
 
     /// Dropdown for the toolbar Add button: install a new pack or import from
@@ -518,6 +594,24 @@ impl LauncherRoot {
             footer = footer.child(div().flex_1());
         }
         footer.children(update)
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    #[test]
+    fn pinned_edges_and_their_corners_are_not_resizable() {
+        assert_eq!(resize_edges(Tiling::default()).len(), 8);
+        assert!(resize_edges(Tiling::tiled()).is_empty());
+        let snapped_left = Tiling {
+            top: true,
+            left: true,
+            bottom: true,
+            right: false,
+        };
+        assert_eq!(resize_edges(snapped_left), [ResizeEdge::Right]);
     }
 }
 

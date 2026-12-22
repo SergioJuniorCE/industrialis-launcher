@@ -1,8 +1,11 @@
 //! An instance editor window shares the root draft instead of copying buffers.
-use super::LauncherRoot;
+use super::{
+    shell::{client_decorated, resize_handles},
+    LauncherRoot,
+};
 use gpui::{
-    div, prelude::*, px, size, Bounds, Context, Render, TitlebarOptions, WeakEntity, Window,
-    WindowBounds, WindowOptions,
+    div, prelude::*, px, size, Bounds, Context, MouseButton, Render, TitlebarOptions, WeakEntity,
+    Window, WindowBounds, WindowOptions,
 };
 pub(super) struct EditorWindow {
     root: WeakEntity<LauncherRoot>,
@@ -22,6 +25,27 @@ impl Render for EditorWindow {
             let keyboard_root = root.downgrade();
             root.update(cx, |v, cx| {
                 let t = v.theme.clone();
+                let title_bar = client_decorated(window).then(|| {
+                    let id = self.id.clone();
+                    div()
+                        .h(px(36.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .pl_4()
+                        .bg(t.chrome_background())
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(self.id.replace('\0', " - ")),
+                        )
+                        .child(v.window_controls(window, cx, move |v, cx| {
+                            v.close_editor_window(id.clone(), cx)
+                        }))
+                });
                 div()
                     .capture_key_down(move |event, window, cx| {
                         let code_focus = keyboard_root.upgrade().is_some_and(|root| {
@@ -54,7 +78,9 @@ impl Render for EditorWindow {
                     .text_color(t.foreground())
                     .flex()
                     .flex_col()
+                    .children(title_bar)
                     .child(v.files_view(&self.id, f32::from(window.viewport_size().width), cx))
+                    .children(resize_handles(window))
             })
         } else {
             div().child("The launcher has closed")
