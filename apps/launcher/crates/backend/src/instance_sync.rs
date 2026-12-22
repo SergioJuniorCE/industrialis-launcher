@@ -148,9 +148,30 @@ pub async fn enable_only_instance(paths: &LauncherPaths) -> anyhow::Result<bool>
     if settings.sync_options.is_some() || crate::launch::is_already_running(paths, &id).await? {
         return Ok(false);
     }
-    let patch = serde_json::Map::from_iter([("sync_options".to_owned(), true.into())]);
-    crate::settings::patch_instance_settings(paths, &id, &patch).await?;
+    turn_on(paths, &id).await?;
     Ok(true)
+}
+
+/// Let a freshly installed instance join the instances that already sync. It has
+/// no binds of its own to lose, unlike an import, which is left to the player.
+/// Returns whether sync was turned on for any instance.
+pub async fn enable_new_instance(paths: &LauncherPaths, id: &str) -> anyhow::Result<bool> {
+    let id = crate::paths::validate_instance_id(id)?;
+    let settings = crate::settings::load_instance_settings(paths, &id).await?;
+    if settings.sync_options.is_some()
+        || !supports_sync(&settings)
+        || synced_peers(paths, &id).await?.is_empty()
+    {
+        return enable_only_instance(paths).await;
+    }
+    turn_on(paths, &id).await?;
+    Ok(true)
+}
+
+async fn turn_on(paths: &LauncherPaths, id: &str) -> anyhow::Result<()> {
+    let patch = serde_json::Map::from_iter([("sync_options".to_owned(), true.into())]);
+    crate::settings::patch_instance_settings(paths, id, &patch).await?;
+    Ok(())
 }
 
 /// Join an instance to the sync. The first one supplies the starting values;

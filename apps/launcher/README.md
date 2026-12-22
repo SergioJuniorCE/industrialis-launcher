@@ -44,9 +44,9 @@ stored in the original persistent overlay. Enable resource packs in Minecraft;
 see [third-party content and provider work](THIRD_PARTY_CONTENT.md).
 
 GTNH instances can share keybinds and resource packs. This is turned on by itself
-for your first or only GTNH instance, which supplies the starting keybinds. Turn on
-**Settings > General > Sync with other GTNH instances** in each other instance
-that should take part. A change made in one game reaches the others the next time they launch.
+for your first or only GTNH instance, which supplies the starting keybinds, and for
+instances you install after that. For imported or older instances, turn on
+**Settings > General > Sync with other GTNH instances**. A change made in one game reaches the others the next time they launch.
 See [instance sync](PERSISTENCE.md#instance-sync).
 
 Appearance can browse and import public Open VSX color themes. Install a package,

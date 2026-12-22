@@ -434,3 +434,30 @@ async fn sync_is_not_turned_on_against_a_choice_or_among_several() {
         .await
         .unwrap());
 }
+
+#[tokio::test]
+async fn new_installs_join_only_when_something_already_syncs() {
+    let p = Profile::new(&["a", "b"]);
+    // Nobody chose to sync here, so another install changes nothing.
+    assert!(!enable_new_instance(&p.paths, "b").await.unwrap());
+    p.play("a", "key_jump:57\n");
+    p.enable("a").await;
+    assert!(enable_new_instance(&p.paths, "b").await.unwrap());
+    p.launch("b").await;
+    assert_eq!(p.options("b"), "key_jump:57\n");
+
+    // A copy of an instance that opted out stays out.
+    p.patch("b", false).await;
+    assert!(!enable_new_instance(&p.paths, "b").await.unwrap());
+    // With the only synced instance turned off there is nothing to join.
+    let p = Profile::new(&["a", "b"]);
+    p.enable("a").await;
+    p.patch("a", false).await;
+    assert!(!enable_new_instance(&p.paths, "b").await.unwrap());
+}
+
+#[tokio::test]
+async fn the_first_install_starts_the_sync() {
+    let p = Profile::new(&["a"]);
+    assert!(enable_new_instance(&p.paths, "a").await.unwrap());
+}

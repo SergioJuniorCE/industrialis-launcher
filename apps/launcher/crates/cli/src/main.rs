@@ -338,6 +338,11 @@ async fn run_command(command: Command, paths: LauncherPaths) -> Result<(), anyho
             )
             .await?;
             println!("installed {id} @ {pack_version}");
+            if let Err(error) =
+                industrialis_backend::instance_sync::enable_new_instance(&paths, &id).await
+            {
+                eprintln!("could not turn on instance sync: {error:#}");
+            }
         }
         Command::PreviewUpdate {
             id,

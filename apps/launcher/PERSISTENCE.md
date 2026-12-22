@@ -62,8 +62,10 @@ ignored for instances that are not GTNH.
 
 Without a saved choice it is off, except for the only GTNH instance in the
 library: the launcher turns it on there at startup and after an install or a
-Prism import. Turning it off is a saved choice and is never undone. With several
-instances and no choice, the player picks the source.
+Prism import. A new install also joins when another instance already syncs; an
+import does not, because it brings keybinds of its own. Turning it off is a saved
+choice and is never undone. With several instances and no choice, the player picks
+the source.
 
 - Shared values live in `<data dir>/instance-sync.json`. Each instance records
   what it last agreed on in

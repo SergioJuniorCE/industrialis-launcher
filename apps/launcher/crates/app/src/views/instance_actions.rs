@@ -1213,9 +1213,12 @@ impl LauncherRoot {
                         } else {
                             None
                         };
-                        // The install succeeded either way; startup tries again.
+                        // The install succeeded either way, and the toggle still works.
                         if let Err(error) =
-                            industrialis_backend::instance_sync::enable_only_instance(&paths).await
+                            industrialis_backend::instance_sync::enable_new_instance(
+                                &paths, &target,
+                            )
+                            .await
                         {
                             eprintln!("could not turn on instance sync: {error:#}");
                         }
