@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { GtnhServer, ServerConfigFile, ServerVersionDetail } from "@industrialis/server-contracts";
-import useSWR from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { CircleAlert, FilePenLine, LoaderCircle, RotateCw, Save, Server, Settings, X } from "lucide-react";
 import { dashboardApi } from "../lib/dashboard-api.js";
 import Modal from "./Modal.js";
@@ -38,7 +38,9 @@ export default function ServerManagementDialog({
   const { data: files = [], isLoading: filesLoading, error: filesError } = useSWR<string[]>(filesKey, dashboardApi);
   const fileQuery = selectedFile ? new URLSearchParams({ path: selectedFile }).toString() : "";
   const fileKey = section === "files" && selectedFile && server.status === "stopped" ? `/servers/${encodeURIComponent(server.id)}/file?${fileQuery}` : null;
-  const { data: file, isLoading: fileLoading, error: fileError, mutate: refreshFile } = useSWR<ServerConfigFile>(fileKey, dashboardApi);
+  const { data: file, isLoading: fileLoading, error: fileError } = useSWR<ServerConfigFile>(fileKey, dashboardApi);
+
+  const { mutate: mutateKey } = useSWRConfig();
 
   const draft = selectedFile && file?.path === selectedFile ? (fileDrafts[selectedFile] ?? file.content) : "";
 
@@ -89,7 +91,8 @@ export default function ServerManagementDialog({
         method: "PUT",
         body: JSON.stringify({ path: selectedFile, content: draft }),
       });
-      await refreshFile({ path: selectedFile, content: draft }, false);
+      // The key of the saved file, because another one may be selected by now.
+      await mutateKey(fileKey, { path: selectedFile, content: draft }, false);
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : String(requestError));
     } finally {

@@ -24,7 +24,7 @@ const rcDetail: ServerVersionDetail = {
 };
 let swrVersions: ServerVersionDetail[] = [stableDetail, rcDetail];
 let swrVersionsLoading = false;
-vi.mock("swr", () => ({ default: useSWRMock }));
+vi.mock("swr", () => ({ default: useSWRMock, useSWRConfig: () => ({ mutate: vi.fn() }) }));
 
 import FleetConsole from "./FleetConsole.js";
 

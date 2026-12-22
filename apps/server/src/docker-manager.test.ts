@@ -49,6 +49,7 @@ class FakeContainer {
 
   async inspect(): Promise<unknown> {
     return {
+      Name: `/${this.currentName}`,
       State: {
         Running: this.running,
         Restarting: false,
@@ -113,6 +114,7 @@ function fakeDocker() {
       containers.set(id, container);
       return container as unknown as Docker.Container;
     }),
+    listContainers: vi.fn(async () => []),
     getContainer: vi.fn((id: string) => {
       const container = containers.get(id);
       if (!container) throw new Error(`Unknown fake container ${id}`);

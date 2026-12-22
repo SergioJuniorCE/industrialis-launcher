@@ -1,8 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { openSync } from "node:fs";
-import { readFile, unlink, writeFile, mkdir } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { uptime } from "node:os";
 import { join } from "node:path";
+import { createExclusively } from "./exclusive-file.js";
 import type { RuntimePaths } from "./paths.js";
+import { processIdentity } from "./process-identity.js";
 
 export type ManagedService = "daemon" | "dashboard";
 
@@ -26,15 +29,38 @@ export async function ensureRunDir(runDir: string): Promise<void> {
   await mkdir(runDir, { recursive: true });
 }
 
-export async function readPid(runDir: string, name: ManagedService): Promise<number | null> {
+interface ProcessRecord {
+  pid: number;
+  /** Null in files written by older versions, or where the platform cannot tell. */
+  identity: string | null;
+}
+
+/** A record is the PID on the first line and the process identity on the second. */
+async function readRecord(path: string): Promise<ProcessRecord | null> {
   try {
-    const raw = (await readFile(pidPath(runDir, name), "utf8")).trim();
-    const pid = Number(raw);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
+    const [pidLine = "", identity = ""] = (await readFile(path, "utf8")).split("\n");
+    const pid = Number(pidLine);
+    return Number.isInteger(pid) && pid > 0 ? { pid, identity: identity.trim() || null } : null;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;
   }
+}
+
+async function formatRecord(pid: number): Promise<string> {
+  return `${pid}\n${(await processIdentity(pid)) ?? ""}\n`;
+}
+
+/** A live PID is not enough: it may belong to another program since a crash or reboot. */
+async function isRecordAlive(path: string, record: ProcessRecord): Promise<boolean> {
+  if (!isPidAlive(record.pid)) return false;
+  if (record.identity) return record.identity === (await processIdentity(record.pid));
+  const writtenAt = (await stat(path).catch(() => null))?.mtimeMs ?? 0;
+  return writtenAt >= Date.now() - uptime() * 1000;
+}
+
+export async function readPid(runDir: string, name: ManagedService): Promise<number | null> {
+  return (await readRecord(pidPath(runDir, name)))?.pid ?? null;
 }
 
 export function isPidAlive(pid: number): boolean {
@@ -47,14 +73,12 @@ export function isPidAlive(pid: number): boolean {
 }
 
 export async function getServiceState(runDir: string, name: ManagedService): Promise<ServiceState> {
-  const pid = await readPid(runDir, name);
-  const running = pid !== null && isPidAlive(pid);
-  if (pid !== null && !running) {
-    await clearPid(runDir, name).catch(() => undefined);
-  }
+  // Read only: removing a stale file here could remove one that another command has just written.
+  const record = await readRecord(pidPath(runDir, name));
+  const running = record !== null && (await isRecordAlive(pidPath(runDir, name), record));
   return {
     name,
-    pid: running ? pid : null,
+    pid: running ? record.pid : null,
     running,
     logPath: logPath(runDir, name),
     pidPath: pidPath(runDir, name),
@@ -62,7 +86,7 @@ export async function getServiceState(runDir: string, name: ManagedService): Pro
 }
 
 async function writePid(runDir: string, name: ManagedService, pid: number): Promise<void> {
-  await writeFile(pidPath(runDir, name), `${pid}\n`, { encoding: "utf8", mode: 0o600 });
+  await writeFile(pidPath(runDir, name), await formatRecord(pid), { encoding: "utf8", mode: 0o600 });
 }
 
 async function clearPid(runDir: string, name: ManagedService): Promise<void> {
@@ -95,6 +119,34 @@ export async function probeUrl(url: string): Promise<boolean> {
   }
 }
 
+const RUN_LOCK_TIMEOUT_MS = 90_000;
+
+/** Lets one command at a time start or stop services, so the PID files always name the live processes. */
+async function withRunLock<T>(runDir: string, operation: () => Promise<T>): Promise<T> {
+  await ensureRunDir(runDir);
+  const lockPath = join(runDir, "services.lock");
+  const own = await formatRecord(process.pid);
+  const deadline = Date.now() + RUN_LOCK_TIMEOUT_MS;
+  while (!(await createExclusively(lockPath, own))) {
+    const holder = await readRecord(lockPath);
+    if (holder && !(await isRecordAlive(lockPath, holder))) {
+      // Renaming lets only one waiter clear the lock of a command that died.
+      const abandoned = `${lockPath}.${process.pid}.stale`;
+      await rename(lockPath, abandoned)
+        .then(() => unlink(abandoned))
+        .catch(() => undefined);
+      continue;
+    }
+    if (Date.now() >= deadline) throw new Error(`Another industrialis command (pid ${holder?.pid ?? "unknown"}) is still starting or stopping services`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  try {
+    return await operation();
+  } finally {
+    await unlink(lockPath);
+  }
+}
+
 async function startDetached(
   name: ManagedService,
   runDir: string,
@@ -117,7 +169,11 @@ async function startDetached(
   return child;
 }
 
-export async function startDaemon(paths: RuntimePaths): Promise<ServiceState> {
+export function startDaemon(paths: RuntimePaths): Promise<ServiceState> {
+  return withRunLock(paths.runDir, () => startDaemonLocked(paths));
+}
+
+async function startDaemonLocked(paths: RuntimePaths): Promise<ServiceState> {
   const existing = await getServiceState(paths.runDir, "daemon");
   if (existing.running && (await probeUrl(`${paths.apiUrl}/health`))) return existing;
 
@@ -141,7 +197,11 @@ export async function startDaemon(paths: RuntimePaths): Promise<ServiceState> {
   return getServiceState(paths.runDir, "daemon");
 }
 
-export async function startDashboard(paths: RuntimePaths): Promise<ServiceState> {
+export function startDashboard(paths: RuntimePaths): Promise<ServiceState> {
+  return withRunLock(paths.runDir, () => startDashboardLocked(paths));
+}
+
+async function startDashboardLocked(paths: RuntimePaths): Promise<ServiceState> {
   const existing = await getServiceState(paths.runDir, "dashboard");
   if (existing.running && (await probeUrl(paths.dashboardUrl))) return existing;
 
@@ -172,7 +232,7 @@ export async function startDashboard(paths: RuntimePaths): Promise<ServiceState>
   return getServiceState(paths.runDir, "dashboard");
 }
 
-export async function stopService(runDir: string, name: ManagedService): Promise<ServiceState> {
+async function stopService(runDir: string, name: ManagedService): Promise<ServiceState> {
   const state = await getServiceState(runDir, name);
   if (!state.running || state.pid == null) {
     await clearPid(runDir, name);
@@ -187,7 +247,7 @@ export async function stopService(runDir: string, name: ManagedService): Promise
     return { ...state, running: false, pid: null };
   }
 
-  const stopped = await waitFor(async () => !isPidAlive(pid), 10_000);
+  const stopped = await waitFor(async () => !(await getServiceState(runDir, name)).running, 10_000);
   if (!stopped) {
     try {
       process.kill(pid, "SIGKILL");
@@ -200,7 +260,9 @@ export async function stopService(runDir: string, name: ManagedService): Promise
 }
 
 export async function stopAll(runDir: string): Promise<ServiceState[]> {
-  const dashboard = await stopService(runDir, "dashboard");
-  const daemon = await stopService(runDir, "daemon");
-  return [dashboard, daemon];
+  return withRunLock(runDir, async () => {
+    const dashboard = await stopService(runDir, "dashboard");
+    const daemon = await stopService(runDir, "daemon");
+    return [dashboard, daemon];
+  });
 }
