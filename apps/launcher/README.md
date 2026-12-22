@@ -43,6 +43,11 @@ optional UI/texture add-ons and MyCTMLib mods. Downloads are checksum-verified a
 stored in the original persistent overlay. Enable resource packs in Minecraft;
 see [third-party content and provider work](THIRD_PARTY_CONTENT.md).
 
+GTNH instances can share keybinds and resource packs. Turn on **Settings >
+General > Sync with other GTNH instances** in each instance that should take
+part. A change made in one game reaches the others the next time they launch.
+See [instance sync](PERSISTENCE.md#instance-sync).
+
 Appearance can browse and import public Open VSX color themes. Install a package,
 then apply one of its variants to the launcher and highlighted file editor.
 Variants are saved in the existing settings and work offline. See

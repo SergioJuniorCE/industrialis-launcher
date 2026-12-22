@@ -70,6 +70,10 @@ impl LauncherPaths {
         self.base.join("config-profiles.json")
     }
 
+    pub fn instance_sync_path(&self) -> PathBuf {
+        self.base.join("instance-sync.json")
+    }
+
     pub fn console_log_path(&self, id: &str) -> Result<PathBuf, anyhow::Error> {
         Ok(self.instance_dir(id)?.join("console.log"))
     }
