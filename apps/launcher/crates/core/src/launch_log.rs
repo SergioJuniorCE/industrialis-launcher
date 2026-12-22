@@ -178,6 +178,9 @@ pub fn format_launch_log(log: &[LaunchLogLine]) -> String {
 pub const CRASH_EXCERPT_MAX_LINES: usize = 400;
 pub const CRASH_EXCERPT_HEADER_LINES: usize = 15;
 
+/// Starts the launcher's own warning about a Java without window libraries.
+pub const HEADLESS_JAVA_WARNING_PREFIX: &str = "WARNING: Headless Java:";
+
 pub fn is_launch_start_line(line: &str) -> bool {
     patterns().launch_separator.is_match(line)
 }
@@ -194,7 +197,34 @@ pub fn slice_latest_launch(log: &[LaunchLogLine]) -> Vec<LaunchLogLine> {
     }
 }
 
-/// Copy-paste friendly excerpt of the latest launch for AI debugging.
+/// The headless Java warning after a batch of new lines. A launch marker drops
+/// the warning of the launch before it.
+pub fn update_headless_java_warning<'a>(
+    current: Option<String>,
+    lines: impl IntoIterator<Item = (LogStream, &'a str)>,
+) -> Option<String> {
+    lines.into_iter().fold(current, |warning, (stream, line)| {
+        if stream != LogStream::System {
+            return warning;
+        }
+        if is_launch_start_line(line) {
+            return None;
+        }
+        match line.strip_prefix(HEADLESS_JAVA_WARNING_PREFIX) {
+            Some(text) => Some(text.trim().to_string()),
+            None => warning,
+        }
+    })
+}
+
+fn system_line(line: String) -> LaunchLogLine {
+    LaunchLogLine { stream: LogStream::System, line }
+}
+
+/// Copy-paste friendly excerpt of the latest launch for AI debugging. Keeps the
+/// launch header, the log tail and, when the tail alone would miss it, the start
+/// of the last Minecraft crash report. Large packs print a mod table long enough
+/// to push the report's exception out of the tail.
 pub fn extract_latest_crash_lines(log: &[LaunchLogLine], max_lines: usize) -> Vec<LaunchLogLine> {
     if log.is_empty() {
         return Vec::new();
@@ -210,6 +240,32 @@ pub fn extract_latest_crash_lines(log: &[LaunchLogLine], max_lines: usize) -> Ve
     let header_count = CRASH_EXCERPT_HEADER_LINES.min((limit / 4).max(2)).min(limit - 2);
     let header = latest[..header_count.max(0)].to_vec();
     let tail_count = limit - header.len() - 1;
+    let report_start = latest
+        .iter()
+        .rposition(|entry| patterns().error_crash_report.is_match(&entry.line))
+        .map(|start| start.max(header.len()))
+        // Splitting needs room for a second marker, a report line and a tail line.
+        .filter(|start| *start < latest.len() - tail_count && tail_count > 2);
+    if let Some(start) = report_start {
+        // Two markers now share the budget, so the report and tail never meet.
+        let available = limit - header.len() - 2;
+        let report = &latest[start..start + available / 2];
+        let tail = &latest[latest.len() - (available - report.len())..];
+        let skipped = start - header.len();
+        let truncated = latest.len() - start - report.len() - tail.len();
+        let mut excerpt = header;
+        excerpt.push(system_line(format!(
+            "... [truncated {skipped} lines — showing first {} lines of the crash report] ...",
+            report.len()
+        )));
+        excerpt.extend_from_slice(report);
+        excerpt.push(system_line(format!(
+            "... [truncated {truncated} lines — showing last {} lines] ...",
+            tail.len()
+        )));
+        excerpt.extend_from_slice(tail);
+        return excerpt;
+    }
     let tail = latest[latest.len() - tail_count..].to_vec();
     let truncated = latest.len() - header.len() - tail.len();
     let has_boundary = find_latest_launch_start(log).is_some();
@@ -219,7 +275,7 @@ pub fn extract_latest_crash_lines(log: &[LaunchLogLine], max_lines: usize) -> Ve
         format!("... [truncated {truncated} lines — showing first {} + last {} lines for AI debugging] ...", header.len(), tail.len())
     };
     let mut excerpt = header;
-    excerpt.push(LaunchLogLine { stream: LogStream::System, line: marker });
+    excerpt.push(system_line(marker));
     excerpt.extend(tail);
     excerpt
 }
@@ -361,5 +417,65 @@ mod tests {
         assert!(excerpt.iter().any(|e| e.line.contains("truncated")));
         assert!(excerpt.iter().any(|e| e.line.contains("latest crash")));
         assert!(!excerpt.iter().any(|e| e.line.contains("old launch output")));
+    }
+
+    #[test]
+    fn crash_excerpt_keeps_the_exception_ahead_of_a_long_mod_table() {
+        let mut log = vec![line("──────── Launch ────────", LogStream::System)];
+        log.extend((0..1000).map(|i| stdout(&format!("loading {i}"))));
+        log.push(stdout("---- Minecraft Crash Report ----"));
+        log.push(stdout("java.awt.HeadlessException: no window libraries"));
+        log.extend((0..1000).map(|i| stdout(&format!("| UCHIJ | mod{i} |"))));
+        log.push(line("Process exited with code 255", LogStream::System));
+
+        let excerpt = extract_latest_crash_lines(&log, CRASH_EXCERPT_MAX_LINES);
+        assert_eq!(excerpt.len(), CRASH_EXCERPT_MAX_LINES);
+        let position = |text: &str| excerpt.iter().position(|e| e.line.contains(text));
+        assert_eq!(position("Launch"), Some(0));
+        assert_eq!(position("---- Minecraft Crash Report ----"), Some(16));
+        assert_eq!(position("HeadlessException"), Some(17));
+        assert_eq!(excerpt.last().unwrap().line, "Process exited with code 255");
+        // Every line is either shown or counted by one of the two markers.
+        let truncated: usize = excerpt
+            .iter()
+            .filter_map(|e| e.line.strip_prefix("... [truncated ")?.split(' ').next()?.parse::<usize>().ok())
+            .sum();
+        assert_eq!(truncated + excerpt.len() - 2, log.len());
+    }
+
+    #[test]
+    fn crash_excerpt_stays_within_the_limit_wherever_the_report_starts() {
+        for total in [11, 12, 20, 60] {
+            for start in 0..total {
+                for limit in 2..=10 {
+                    let mut log: Vec<_> = (0..total).map(|i| stdout(&format!("line {i}"))).collect();
+                    log[start] = stdout("---- Minecraft Crash Report ----");
+                    let excerpt = extract_latest_crash_lines(&log, limit);
+                    assert_eq!(excerpt.len(), limit, "total {total}, start {start}, limit {limit}");
+                    assert_eq!(excerpt.last(), log.last());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn headless_java_warning_follows_the_latest_launch() {
+        let warning = format!("{HEADLESS_JAVA_WARNING_PREFIX} install the full package");
+        let start = "──────── Launch ────────";
+        let system = |line| (LogStream::System, line);
+        assert_eq!(
+            classify_launch_log_line(&line(&warning, LogStream::System)),
+            LaunchLogLevel::Warn
+        );
+        let shown = update_headless_java_warning(None, [system(start), system(warning.as_str())]);
+        assert_eq!(shown.as_deref(), Some("install the full package"));
+        let kept = update_headless_java_warning(shown, [system("Process exited with code 1")]);
+        assert_eq!(kept.as_deref(), Some("install the full package"));
+        assert_eq!(update_headless_java_warning(kept, [system(start)]), None);
+        // Game output cannot imitate the launcher's warning.
+        assert_eq!(
+            update_headless_java_warning(None, [(LogStream::Stdout, warning.as_str())]),
+            None
+        );
     }
 }

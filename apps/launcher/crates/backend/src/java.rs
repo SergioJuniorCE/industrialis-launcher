@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
+use industrialis_core::launch_log::HEADLESS_JAVA_WARNING_PREFIX;
 use industrialis_core::natural::compare_natural;
 
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(8);
@@ -401,6 +402,59 @@ pub fn java_gui_executable(java: &Path) -> PathBuf {
     }
 }
 
+/// The directory holding a Linux JVM's native libraries: `lib` since Java 9,
+/// `[jre/]lib/<arch>` before it. `None` when `java` is not inside a JVM, such as
+/// a version manager's wrapper script.
+fn native_library_dir(java: &Path) -> Option<PathBuf> {
+    let java = std::fs::canonicalize(java).ok()?;
+    let home = java.parent()?.parent()?;
+    [home.join("lib"), home.join("jre").join("lib")]
+        .iter()
+        .flat_map(|lib| {
+            ["", "amd64", "aarch64", "i386", "arm", "aarch32"].map(|arch| lib.join(arch))
+        })
+        .find(|dir| dir.join("libjava.so").is_file())
+}
+
+fn headless_warning(java: &Path) -> Option<String> {
+    let libraries = native_library_dir(java)?;
+    if libraries.join("libawt_xawt.so").is_file() {
+        return None;
+    }
+    // Every JVM directory layout keeps `release` beside `bin` and `lib` or `jre`.
+    let major = libraries
+        .ancestors()
+        .skip(1)
+        .take(3)
+        .find_map(|dir| std::fs::read_to_string(dir.join("release")).ok())
+        .and_then(|release| property_value(&release, "JAVA_VERSION"))
+        .and_then(|version| java_major_version(&version));
+    let packages = major.map_or(String::new(), |major| {
+        let fedora = if major == 8 {
+            "1.8.0".to_string()
+        } else {
+            major.to_string()
+        };
+        format!(" (Fedora: java-{fedora}-openjdk, Debian/Ubuntu: openjdk-{major}-jre)")
+    });
+    Some(format!(
+        "{HEADLESS_JAVA_WARNING_PREFIX} {} has no window libraries, so mods that open a desktop \
+         window, such as Opis, can crash the game. Install the full Java package, the one without \
+         \"-headless\" in its name{packages}, or choose another Java in settings.",
+        java.display()
+    ))
+}
+
+/// Warns when the Java at `java` cannot open desktop (AWT/Swing) windows. Only
+/// Linux distributions ship such headless builds as their ordinary Java.
+pub fn headless_java_warning(java: &Path) -> Option<String> {
+    if cfg!(target_os = "linux") {
+        headless_warning(java)
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -542,5 +596,79 @@ openjdk version \"21.0.5\" 2024-10-15 LTS
         list.sort_by(compare_java_info);
         let paths: Vec<&str> = list.iter().map(|j| j.path.as_str()).collect();
         assert_eq!(paths, vec!["c", "a", "b"]);
+    }
+
+    /// Writes `files` under a fresh `home` and returns its Java executable.
+    fn fake_jvm(home: &Path, java: &str, files: &[&str]) -> PathBuf {
+        for file in files.iter().chain([&java]) {
+            let path = home.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        }
+        home.join(java)
+    }
+
+    #[test]
+    fn warns_only_for_a_jvm_without_window_libraries() {
+        let root =
+            std::env::temp_dir().join(format!("industrialis-headless-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        // Fedora's java-25-openjdk-headless.
+        let home = root.join("java-25-openjdk");
+        let java = fake_jvm(
+            &home,
+            "bin/java",
+            &["lib/libjava.so", "lib/libawt_headless.so"],
+        );
+        std::fs::write(home.join("release"), "JAVA_VERSION=\"25.0.1\"\n").unwrap();
+        let warning = headless_warning(&java).unwrap();
+        assert!(warning.starts_with(HEADLESS_JAVA_WARNING_PREFIX));
+        assert!(warning.contains("java-25-openjdk, Debian/Ubuntu: openjdk-25-jre"));
+        assert_eq!(
+            headless_java_warning(&java),
+            cfg!(target_os = "linux").then_some(warning)
+        );
+
+        // Installing the full package adds the missing library.
+        std::fs::write(home.join("lib/libawt_xawt.so"), "").unwrap();
+        assert_eq!(headless_warning(&java), None);
+
+        // Java 8 keeps its libraries in an architecture folder, and a JDK adds `jre`.
+        for (name, java, lib) in [
+            ("jre8", "bin/java", "lib/amd64"),
+            ("jdk8", "bin/java", "jre/lib/aarch64"),
+        ] {
+            let home = root.join(name);
+            let java = fake_jvm(&home, java, &[&format!("{lib}/libjava.so")]);
+            std::fs::write(home.join("release"), "JAVA_VERSION=\"1.8.0_402\"\n").unwrap();
+            assert!(headless_warning(&java)
+                .unwrap()
+                .contains("java-1.8.0-openjdk, Debian/Ubuntu: openjdk-8-jre"));
+            std::fs::write(home.join(lib).join("libawt_xawt.so"), "").unwrap();
+            assert_eq!(headless_warning(&java), None);
+        }
+
+        // A wrapper script says nothing about the JVM it runs.
+        let wrapper = fake_jvm(&root.join("shims"), "bin/java", &[]);
+        assert_eq!(headless_warning(&wrapper), None);
+        assert_eq!(headless_warning(&root.join("missing/bin/java")), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn headless_check_follows_the_system_java_symlink() {
+        let root =
+            std::env::temp_dir().join(format!("industrialis-headless-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let java = fake_jvm(&root.join("jvm"), "bin/java", &["lib/libjava.so"]);
+        std::fs::create_dir_all(root.join("usr/bin")).unwrap();
+        let link = root.join("usr/bin/java");
+        std::os::unix::fs::symlink(&java, &link).unwrap();
+        assert!(headless_warning(&link)
+            .unwrap()
+            .contains(link.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

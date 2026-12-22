@@ -12,6 +12,9 @@ export function SiteFooter() {
           <Link href="/docs/cloud-backups" className="transition-colors hover:text-foreground">
             Cloud backup guide
           </Link>
+          <Link href="/docs/linux-java" className="transition-colors hover:text-foreground">
+            Linux Java guide
+          </Link>
           <a href={GITHUB_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
             <ExternalLink className="size-3.5" />
             View on GitHub

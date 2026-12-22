@@ -8,8 +8,9 @@ use gpui::{
 };
 use industrialis_backend::console_log::{clear_console_log, read_console_log};
 use industrialis_core::launch_log::{
-    classify_launch_log_line, extract_latest_crash_lines, format_launch_log, LaunchLogLevel,
-    LaunchLogLine, LogStream, CRASH_EXCERPT_MAX_LINES,
+    classify_launch_log_line, extract_latest_crash_lines, format_launch_log,
+    update_headless_java_warning, LaunchLogLevel, LaunchLogLine, LogStream,
+    CRASH_EXCERPT_MAX_LINES,
 };
 use std::collections::HashMap;
 
@@ -21,6 +22,7 @@ struct ConsoleState {
     clearing: bool,
     message: Option<String>,
     error: Option<String>,
+    java_warning: Option<String>,
 }
 
 #[derive(Default)]
@@ -28,15 +30,19 @@ pub(super) struct ConsoleUi {
     states: HashMap<String, ConsoleState>,
 }
 
+fn log_stream(entry: &LogLine) -> LogStream {
+    match entry.stream.as_str() {
+        "stderr" => LogStream::Stderr,
+        "system" => LogStream::System,
+        _ => LogStream::Stdout,
+    }
+}
+
 fn core_lines(lines: &[LogLine]) -> Vec<LaunchLogLine> {
     lines
         .iter()
         .map(|entry| LaunchLogLine {
-            stream: match entry.stream.as_str() {
-                "stderr" => LogStream::Stderr,
-                "system" => LogStream::System,
-                _ => LogStream::Stdout,
-            },
+            stream: log_stream(entry),
             line: entry.line.clone(),
         })
         .collect()
@@ -53,6 +59,11 @@ impl LauncherRoot {
     pub(super) fn append_console_lines(&mut self, id: &str, lines: Vec<LogLine>) {
         if !lines.is_empty() {
             self.invalidate_console(id);
+            let state = self.console_ui.states.entry(id.into()).or_default();
+            state.java_warning = update_headless_java_warning(
+                state.java_warning.take(),
+                lines.iter().map(|e| (log_stream(e), e.line.as_str())),
+            );
             self.data.push_logs(id, lines);
         }
     }
@@ -93,6 +104,12 @@ impl LauncherRoot {
                     Ok(Ok(lines)) => {
                         if !v.data.is_running(&id) || v.data.logs.get(&id).is_none_or(Vec::is_empty)
                         {
+                            // A long game log can push the launch out of the retained
+                            // lines, so keep what the live launch already showed.
+                            state.java_warning = update_headless_java_warning(
+                                state.java_warning.take(),
+                                lines.iter().map(|e| (e.stream, e.line.as_str())),
+                            );
                             v.data.logs.insert(
                                 id.clone(),
                                 lines
@@ -217,6 +234,7 @@ impl LauncherRoot {
                 match result {
                     Ok(Ok(())) => {
                         v.data.logs.remove(&id);
+                        state.java_warning = None;
                         state.message = Some("Console cleared".into());
                     }
                     failure => {
@@ -332,6 +350,19 @@ impl LauncherRoot {
                     .child(error),
             );
         }
+        if let Some(warning) = state.and_then(|s| s.java_warning.clone()) {
+            panel = panel.child(
+                div()
+                    .debug_selector(|| "headless-java-warning".into())
+                    .px_5()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(crate::ui::tint(t.border(), 0.7))
+                    .text_size(px(12.0))
+                    .child(div().font_weight(gpui::FontWeight::BOLD).child("Headless Java"))
+                    .child(div().text_color(t.muted_foreground()).child(warning)),
+            );
+        }
         if lines.len() >= industrialis_core::log_buffer::MAX_RETAINED_LOG_LINES {
             panel = panel.child(
                 div()
@@ -376,5 +407,65 @@ impl LauncherRoot {
                     .text_size(px(12.0)),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::views::{instance_settings::DetailTab, test_support::Fixture, Tab};
+    use gpui::{TestAppContext, VisualTestContext};
+    use industrialis_core::launch_log::HEADLESS_JAVA_WARNING_PREFIX;
+
+    #[gpui::test]
+    async fn headless_java_banner_lasts_until_the_next_launch(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["pack"]);
+        let (window, root) = fixture.open(cx, |v| {
+            v.tab = Tab::Instances;
+            v.selected_id = Some("pack".into());
+            v.instance_ui.detail_tab = DetailTab::Console;
+        });
+        let system = |line: &str| LogLine {
+            stream: "system".into(),
+            line: line.into(),
+        };
+        let shown = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap();
+            VisualTestContext::from_window(window.into(), cx)
+                .debug_bounds("headless-java-warning")
+                .is_some()
+        };
+        assert!(!shown(cx));
+
+        root.update(cx, |v, _| {
+            v.append_console_lines(
+                "pack",
+                vec![
+                    system("──────── Launch ────────"),
+                    system(&format!("{HEADLESS_JAVA_WARNING_PREFIX} install it")),
+                ],
+            );
+        });
+        assert!(shown(cx));
+
+        // The saved log is only the end of a long session: the launch is gone.
+        std::fs::write(
+            fixture.paths.console_log_path("pack").unwrap(),
+            "{\"stream\":\"system\",\"line\":\"Process exited with code 1\"}\n",
+        )
+        .unwrap();
+        root.update(cx, |v, cx| v.select_instance("pack".into(), cx));
+        fixture
+            .until(cx, &root, |v| !v.console_ui.states["pack"].loading)
+            .await;
+        assert_eq!(root.read_with(cx, |v, _| v.data.logs["pack"].len()), 1);
+        assert!(shown(cx));
+
+        root.update(cx, |v, _| {
+            v.append_console_lines("pack", vec![system("──────── Launch ────────")]);
+        });
+        assert!(!shown(cx));
+        fixture.cleanup();
     }
 }
