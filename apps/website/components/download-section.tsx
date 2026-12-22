@@ -1,4 +1,5 @@
 import { Download, ExternalLink } from "lucide-react";
+import Link from "next/link";
 
 const WINDOWS_DOWNLOAD_URL = "https://github.com/SergioJuniorCE/industrialis-launcher/releases/latest/download/IndustrialisLauncherSetup.exe";
 
@@ -27,7 +28,10 @@ export function DownloadSection() {
           </div>
 
           <p className="mt-10 border-t border-border pt-5 font-mono text-[11px] leading-relaxed text-muted-foreground">
-            Requires Java 17 or newer for current GTNH instances. Online play also requires a Microsoft account with Minecraft Java Edition.
+            Requires Java 17 or newer for current GTNH instances. Online play also requires a Microsoft account with Minecraft Java Edition.{" "}
+            <Link href="/docs/linux-java" className="text-accent hover:underline">
+              On Linux, use the full Java package, not the headless one.
+            </Link>
           </p>
         </div>
       </div>
