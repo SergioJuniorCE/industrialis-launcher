@@ -139,7 +139,7 @@ mod acceptance_tests {
                 && v.data
                     .instances
                     .iter()
-                    .any(|i| i.id == "pack" && i.settings.sync_options))
+                    .any(|i| i.id == "pack" && i.settings.sync_options == Some(true)))
         );
         let shared = std::fs::read_to_string(fixture.paths.instance_sync_path()).unwrap();
         assert!(shared.contains("\"jump\": \"33\""), "{shared}");
@@ -194,7 +194,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{div, prelude::*, px, Context, Div, PathPromptOptions, Window};
-use industrialis_backend::instance_sync::supports_sync;
+use industrialis_backend::instance_sync::{is_synced, supports_sync};
 use industrialis_core::instance_settings::InstanceSettings;
 use serde_json::{json, Map, Value};
 
@@ -625,7 +625,7 @@ impl LauncherRoot {
             .data
             .instances
             .iter()
-            .filter(|i| i.id != id && i.settings.sync_options && supports_sync(&i.settings))
+            .filter(|i| i.id != id && is_synced(&i.settings))
             .map(super::workspace::display_name)
             .collect();
         let shared_with = others.join(", ");
@@ -1052,7 +1052,7 @@ impl LauncherRoot {
                     self.labeled_setting(id, "name", "Display name", "GTNH instance", enabled, cx);
                 panel = panel.child(self.settings_section(id, "Instance", None, name, cx));
                 if supports_sync(&settings) {
-                    let body = self.sync_setting(id, settings.sync_options, enabled, cx);
+                    let body = self.sync_setting(id, is_synced(&settings), enabled, cx);
                     panel = panel.child(self.settings_section(
                         id,
                         "Keybinds and resource packs",

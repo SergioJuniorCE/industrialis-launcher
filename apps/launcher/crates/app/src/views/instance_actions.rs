@@ -1213,6 +1213,12 @@ impl LauncherRoot {
                         } else {
                             None
                         };
+                        // The install succeeded either way; startup tries again.
+                        if let Err(error) =
+                            industrialis_backend::instance_sync::enable_only_instance(&paths).await
+                        {
+                            eprintln!("could not turn on instance sync: {error:#}");
+                        }
                         Ok(WorkResult::Done(note))
                     }
                     Work::Delete => {

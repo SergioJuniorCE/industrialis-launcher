@@ -172,7 +172,7 @@ pub async fn patch_instance_settings(
     let (settings, joins_sync) = crate::profile_store::mutate(async move {
         let _lease = _lease;
         let before = load_instance_settings(&paths, &id).await?;
-        let was_synced = before.sync_options;
+        let was_synced = before.sync_options == Some(true);
         let mut value = serde_json::to_value(before)?;
         let object = value.as_object_mut().unwrap();
         let editable = serde_json::to_value(InstanceSettings::default())?;
@@ -210,7 +210,7 @@ pub async fn patch_instance_settings(
             anyhow::bail!("Backup retention limit must be between 1 and 1000.");
         }
         save_instance_settings_unlocked(&paths, &id, &settings).await?;
-        let joins_sync = settings.sync_options && !was_synced;
+        let joins_sync = settings.sync_options == Some(true) && !was_synced;
         Ok((settings, joins_sync))
     })
     .await?;

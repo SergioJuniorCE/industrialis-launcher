@@ -45,6 +45,9 @@ struct Shared {
     enabled_packs: Vec<String>,
     /// Every pack whose selection has been decided, selected or not.
     known_packs: BTreeSet<String>,
+    /// The instance that started the sync. A fresh install joins before it has
+    /// any binds, so the first ones it saves still win over later instances.
+    source: Option<String>,
 }
 
 /// What one instance last agreed on with the shared values.
@@ -101,8 +104,8 @@ pub fn supports_sync(settings: &InstanceSettings) -> bool {
     !settings.imported || settings.imported_gtnh
 }
 
-fn is_synced(settings: &InstanceSettings) -> bool {
-    settings.sync_options && supports_sync(settings)
+pub fn is_synced(settings: &InstanceSettings) -> bool {
+    settings.sync_options == Some(true) && supports_sync(settings)
 }
 
 async fn synced_peers(
@@ -126,6 +129,30 @@ async fn synced_peers(
     Ok(peers)
 }
 
+/// Turn sync on for the only GTNH instance in the library, so it is the one that
+/// supplies the starting values. A choice the player already made is kept, and
+/// with several instances the player picks the source. Returns whether it was
+/// turned on.
+pub async fn enable_only_instance(paths: &LauncherPaths) -> anyhow::Result<bool> {
+    let mut only = None;
+    for id in crate::instances::known_instance_ids(paths).await? {
+        let settings = crate::settings::load_instance_settings(paths, &id).await?;
+        if supports_sync(&settings) && only.replace((id, settings)).is_some() {
+            return Ok(false);
+        }
+    }
+    let Some((id, settings)) = only else {
+        return Ok(false);
+    };
+    // A running game may be half way through writing its options.
+    if settings.sync_options.is_some() || crate::launch::is_already_running(paths, &id).await? {
+        return Ok(false);
+    }
+    let patch = serde_json::Map::from_iter([("sync_options".to_owned(), true.into())]);
+    crate::settings::patch_instance_settings(paths, &id, &patch).await?;
+    Ok(true)
+}
+
 /// Join an instance to the sync. The first one supplies the starting values;
 /// later ones only contribute binds and packs nobody has decided on yet.
 pub(crate) async fn enable(paths: &LauncherPaths, id: &str) -> anyhow::Result<()> {
@@ -142,8 +169,14 @@ pub(crate) async fn enable(paths: &LauncherPaths, id: &str) -> anyhow::Result<()
                 read_json::<Shared>(&paths.instance_sync_path())?
             };
             let mut shared = before.clone().unwrap_or_default();
+            if first {
+                shared.source = Some(id.clone());
+            } else if shared.source.as_deref() == Some(&id) {
+                // It left and came back, so its binds may be out of date.
+                shared.source = None;
+            }
             let mut state = InstanceState::default();
-            collect(&read_local(&paths, &id)?, &mut state, &mut shared);
+            collect(&read_local(&paths, &id)?, &mut state, &mut shared, first);
             if before.as_ref() != Some(&shared) {
                 write_json(&paths.instance_sync_path(), &shared)?;
             }
@@ -361,7 +394,8 @@ fn merge_and_apply(
     let mut collected = Vec::new();
     for (peer, local, state) in known {
         let mut next = state.clone();
-        collect(&local, &mut next, &mut shared);
+        let source = shared.source.as_deref() == Some(peer);
+        collect(&local, &mut next, &mut shared, source);
         collected.push((peer, state, next));
     }
     if shared != before {
@@ -379,9 +413,14 @@ fn merge_and_apply(
 }
 
 /// Move an instance's own edits into the shared values.
-fn collect(local: &Local, state: &mut InstanceState, shared: &mut Shared) {
-    collect_binds(&local.keys, &mut state.keys, &mut shared.keys);
-    collect_binds(&local.nei_keys, &mut state.nei_keys, &mut shared.nei_keys);
+fn collect(local: &Local, state: &mut InstanceState, shared: &mut Shared, source: bool) {
+    collect_binds(&local.keys, &mut state.keys, &mut shared.keys, source);
+    collect_binds(
+        &local.nei_keys,
+        &mut state.nei_keys,
+        &mut shared.nei_keys,
+        source,
+    );
     let Some(available) = &local.available_packs else {
         return;
     };
@@ -426,9 +465,9 @@ fn collect(local: &Local, state: &mut InstanceState, shared: &mut Shared) {
     state.enabled_packs = Some(now);
 }
 
-fn collect_binds(local: &Binds, last: &mut Binds, shared: &mut Binds) {
+fn collect_binds(local: &Binds, last: &mut Binds, shared: &mut Binds, source: bool) {
     for (key, value) in local {
-        let edited = last.get(key).is_some_and(|previous| previous != value);
+        let edited = last.get(key).map_or(source, |previous| previous != value);
         if edited || !shared.contains_key(key) {
             shared.insert(key.clone(), value.clone());
         }

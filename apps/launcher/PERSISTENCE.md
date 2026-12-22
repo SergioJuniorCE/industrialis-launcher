@@ -57,8 +57,13 @@ opened by a newer pack cannot return to an older one.
 ## Instance sync
 
 `sync_options` in an instance's settings shares its keybinds and resource packs
-with every other GTNH instance that has it on. It is off by default, copied with
-the instance, and ignored for instances that are not GTNH.
+with every other GTNH instance that has it on. It is copied with the instance and
+ignored for instances that are not GTNH.
+
+Without a saved choice it is off, except for the only GTNH instance in the
+library: the launcher turns it on there at startup and after an install or a
+Prism import. Turning it off is a saved choice and is never undone. With several
+instances and no choice, the player picks the source.
 
 - Shared values live in `<data dir>/instance-sync.json`. Each instance records
   what it last agreed on in
@@ -81,7 +86,8 @@ the instance, and ignored for instances that are not GTNH.
   pack removed from one instance is turned off in the others and not copied back.
   Unpacked folders, packs shipped with a cached GTNH version, and Modernity
   builds for another series are not copied.
-- The first synced instance supplies the starting values. An instance that joins
+- The first synced instance supplies the starting values, including the first
+  binds it saves if it joined as a fresh install without any. An instance that joins
   later switches to them; its previous files are kept once as
   `options.txt.before-sync` and `client.cfg.before-sync`.
 - A sync problem is written to the instance log and never blocks the launch.

@@ -81,6 +81,12 @@ fn main() {
             )),
             _ => {}
         }
+        // Not worth an issue banner: the toggle still works and this runs again
+        // at the next start.
+        if let Err(error) = industrialis_backend::instance_sync::enable_only_instance(&paths).await
+        {
+            eprintln!("could not turn on instance sync: {error:#}");
+        }
         let instances =
             match industrialis_backend::instances::load_instances_with_issues(&paths).await {
                 Ok((instances, warnings)) => {

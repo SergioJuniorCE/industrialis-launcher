@@ -664,6 +664,12 @@ impl LauncherRoot {
                     result.err().map(|error| format!("{error:#}")),
                 ));
             }
+            // After the whole batch: with several imports the player picks the source.
+            if let Err(error) =
+                industrialis_backend::instance_sync::enable_only_instance(&paths).await
+            {
+                eprintln!("could not turn on instance sync: {error:#}");
+            }
             let _ = sender.send(Event::AllDone(last_ok));
         });
         let mut runs: HashMap<String, ProcessToken> = HashMap::new();

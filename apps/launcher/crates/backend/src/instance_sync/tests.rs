@@ -206,10 +206,11 @@ async fn packs_spread_with_their_selection_and_removals_stick() {
     p.play("a", "resourcePacks:[\"One.zip\"]\n");
     p.play("b", "resourcePacks:[\"Two é.zip\"]\n");
     for id in ["a", "b", "a"] {
-        if !load_instance_settings(&p.paths, id)
+        if load_instance_settings(&p.paths, id)
             .await
             .unwrap()
             .sync_options
+            .is_none()
         {
             p.enable(id).await;
         }
@@ -374,4 +375,62 @@ fn option_lines_keep_their_bytes_line_endings_and_unknown_content() {
         set_options(raw, &values),
         b"lang:en_US\r\nkey_caf\xe9:12\r\nkey_a:2:SHIFT\r\nkey_modern:key.keyboard.a\r\nlast:1\r\nkey_b:3\r\n"
     );
+}
+
+#[tokio::test]
+async fn the_only_gtnh_instance_becomes_the_source() {
+    let p = Profile::new(&["first"]);
+    // A new install has no options yet, and a vanilla import does not count.
+    let vanilla = p.paths.instance_dir("vanilla").unwrap();
+    std::fs::create_dir_all(&vanilla).unwrap();
+    std::fs::write(vanilla.join("mmc-pack.json"), "{}").unwrap();
+    std::fs::write(
+        p.paths.settings_path("vanilla").unwrap(),
+        json!({"name": "vanilla", "imported": true}).to_string(),
+    )
+    .unwrap();
+    assert!(enable_only_instance(&p.paths).await.unwrap());
+    assert!(!enable_only_instance(&p.paths).await.unwrap());
+    let on = |settings: InstanceSettings| settings.sync_options;
+    assert_eq!(
+        on(load_instance_settings(&p.paths, "first").await.unwrap()),
+        Some(true)
+    );
+    assert_eq!(
+        on(load_instance_settings(&p.paths, "vanilla").await.unwrap()),
+        None
+    );
+
+    // Binds set after that still win over an instance that joins later.
+    p.play("first", "key_jump:57\n");
+    let second = Profile::new(&["second"]);
+    std::fs::rename(
+        second.paths.instance_dir("second").unwrap(),
+        p.paths.instance_dir("second").unwrap(),
+    )
+    .unwrap();
+    p.play("second", "key_jump:30\n");
+    assert!(!enable_only_instance(&p.paths).await.unwrap());
+    p.enable("second").await;
+    p.launch("second").await;
+    assert_eq!(p.options("second"), "key_jump:57\n");
+    // Being the source is only a head start: later edits count from anywhere.
+    p.play("second", "key_jump:33\n");
+    p.launch("first").await;
+    assert_eq!(p.options("first"), "key_jump:33\n");
+}
+
+#[tokio::test]
+async fn sync_is_not_turned_on_against_a_choice_or_among_several() {
+    let p = Profile::new(&["a", "b"]);
+    assert!(!enable_only_instance(&p.paths).await.unwrap());
+    std::fs::remove_dir_all(p.paths.instance_dir("b").unwrap()).unwrap();
+    p.enable("a").await;
+    p.patch("a", false).await;
+    assert!(!enable_only_instance(&p.paths).await.unwrap());
+    let settings = load_instance_settings(&p.paths, "a").await.unwrap();
+    assert_eq!(settings.sync_options, Some(false));
+    assert!(!enable_only_instance(&Profile::new(&[]).paths)
+        .await
+        .unwrap());
 }
