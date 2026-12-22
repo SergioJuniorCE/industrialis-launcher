@@ -589,10 +589,11 @@ async fn resilient_request(
 
 async fn request_device_code(
     client: &reqwest::Client,
+    url: &str,
 ) -> Result<DeviceCodeResponse, anyhow::Error> {
     let result = resilient_request(|| {
         client
-            .post(MSA_DEVICE_CODE_URL)
+            .post(url)
             .header("Accept", "application/json")
             .form(&[("client_id", MSA_CLIENT_ID), ("scope", MSA_SCOPES)])
     })
@@ -640,18 +641,22 @@ fn device_code_info(device: &DeviceCodeResponse) -> DeviceCodeInfo {
     }
 }
 
+/// Returns `None` when Microsoft no longer accepts the code. Codes are single
+/// use, so losing the response that carried the token makes the next poll fail
+/// with `invalid_grant`, and only a new code can recover.
 async fn poll_device_code(
     client: &reqwest::Client,
+    url: &str,
     device: &DeviceCodeResponse,
-) -> Result<MsaToken, anyhow::Error> {
+) -> Result<Option<MsaToken>, anyhow::Error> {
     let device_code = device.device_code.clone().unwrap_or_default();
     let deadline = std::time::Instant::now()
         + Duration::from_secs(number_field(device.expires_in.as_ref(), 900).max(1) as u64);
-    let mut interval_secs = number_field(device.interval.as_ref(), 5).max(5) as u64;
+    let mut interval_secs = number_field(device.interval.as_ref(), 5).max(1) as u64;
     let mut network_failures = 0u32;
     while std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_secs(interval_secs)).await;
-        let result = match request_json(client.post(MSA_TOKEN_URL).form(&[
+        let result = match request_json(client.post(url).form(&[
             ("client_id", MSA_CLIENT_ID),
             ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("device_code", device_code.as_str()),
@@ -670,7 +675,7 @@ async fn poll_device_code(
         network_failures = 0;
         let body = &result.body;
         if let Some(access) = body.get("access_token").and_then(|v| v.as_str()) {
-            return Ok(MsaToken {
+            return Ok(Some(MsaToken {
                 extra_fields: Default::default(),
                 access_token: access.to_string(),
                 refresh_token: body
@@ -679,7 +684,7 @@ async fn poll_device_code(
                     .unwrap_or_default()
                     .to_string(),
                 expires_at: now_epoch() + number_field(body.get("expires_in"), 3600),
-            });
+            }));
         }
         match body.get("error").and_then(|v| v.as_str()) {
             Some("authorization_pending") => continue,
@@ -688,6 +693,7 @@ async fn poll_device_code(
                 continue;
             }
             Some("expired_token") => anyhow::bail!("device code expired — try again"),
+            Some("invalid_grant") => return Ok(None),
             Some("access_denied") => anyhow::bail!("login denied"),
             other => anyhow::bail!(
                 "device code poll failed (HTTP {}, {}): {}",
@@ -700,6 +706,28 @@ async fn poll_device_code(
         }
     }
     anyhow::bail!("device code login timed out")
+}
+
+async fn device_code_sign_in(
+    client: &reqwest::Client,
+    device_code_url: &str,
+    token_url: &str,
+    on_code: impl Fn(DeviceCodeInfo),
+) -> Result<MsaToken, anyhow::Error> {
+    for is_retry in [false, true] {
+        let device = request_device_code(client, device_code_url).await?;
+        let mut info = device_code_info(&device);
+        if is_retry {
+            info.message = "Microsoft closed the previous code before the launcher received the sign-in. Enter this new code to finish.".to_string();
+        }
+        on_code(info);
+        if let Some(token) = poll_device_code(client, token_url, &device).await? {
+            return Ok(token);
+        }
+    }
+    anyhow::bail!(
+        "Microsoft closed the sign-in code before the launcher received the sign-in. Check your internet connection, VPN or proxy, then try again."
+    )
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1071,11 +1099,12 @@ pub async fn start_microsoft_login(
     on_device_code: impl Fn(DeviceCodeInfo),
 ) -> Result<AccountInfo, anyhow::Error> {
     let client = http_client();
-    let device = request_device_code(&client).await?;
-    let info = device_code_info(&device);
-    on_device_code(info.clone());
-    let _ = open::that(&info.verification_uri);
-    let account = run_pipeline(&client, poll_device_code(&client, &device).await?).await?;
+    let msa = device_code_sign_in(&client, MSA_DEVICE_CODE_URL, MSA_TOKEN_URL, move |info| {
+        on_device_code(info.clone());
+        let _ = open::that(&info.verification_uri);
+    })
+    .await?;
+    let account = run_pipeline(&client, msa).await?;
     let result = account_to_info(&account);
     upsert_account(paths, account).await?;
     Ok(result)
@@ -1182,6 +1211,71 @@ mod tests {
             ensure_fresh_token(&paths, &account).await.unwrap(),
             "game-token"
         );
+    }
+
+    #[tokio::test]
+    async fn lost_token_response_restarts_sign_in_with_a_new_code() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            // (expected request text, response); no response drops the connection.
+            for (expected, response) in [
+                (
+                    "POST /devicecode",
+                    Some((
+                        "200 OK",
+                        r#"{"device_code":"d1","user_code":"ONE","interval":1}"#,
+                    )),
+                ),
+                ("device_code=d1", None),
+                (
+                    "device_code=d1",
+                    Some(("400 Bad Request", r#"{"error":"invalid_grant"}"#)),
+                ),
+                (
+                    "POST /devicecode",
+                    Some((
+                        "200 OK",
+                        r#"{"device_code":"d2","user_code":"TWO","interval":1}"#,
+                    )),
+                ),
+                (
+                    "device_code=d2",
+                    Some(("200 OK", r#"{"access_token":"token"}"#)),
+                ),
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = String::new();
+                while !request.contains(expected) {
+                    let mut buffer = [0; 4096];
+                    let read = stream.read(&mut buffer).await.unwrap();
+                    assert_ne!(read, 0, "expected {expected} in {request}");
+                    request.push_str(&String::from_utf8_lossy(&buffer[..read]));
+                }
+                if let Some((status, body)) = response {
+                    let response = format!(
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                }
+            }
+        });
+        let codes = std::sync::Mutex::new(Vec::new());
+        let token = device_code_sign_in(
+            &http_client(),
+            &format!("{base}/devicecode"),
+            &format!("{base}/token"),
+            |info| codes.lock().unwrap().push(info.user_code),
+        )
+        .await
+        .unwrap();
+        server.await.unwrap();
+        assert_eq!(token.access_token, "token");
+        assert_eq!(*codes.lock().unwrap(), ["ONE", "TWO"]);
     }
 
     fn temp_paths(name: &str) -> LauncherPaths {

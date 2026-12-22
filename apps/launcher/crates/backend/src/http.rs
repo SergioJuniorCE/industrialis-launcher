@@ -34,7 +34,10 @@ pub async fn request_json(request: reqwest::RequestBuilder) -> Result<JsonResult
         }
     })?;
     let status = response.status().as_u16();
-    let text = response.text().await.unwrap_or_default();
+    let text = response
+        .text()
+        .await
+        .map_err(|e| anyhow::anyhow!("reading the response from {url} failed ({e}). Check your internet connection and try again."))?;
     let body: serde_json::Value = if text.is_empty() {
         serde_json::Value::Object(Default::default())
     } else {
