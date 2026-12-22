@@ -16,7 +16,7 @@ use crate::accounts::{
 };
 use crate::console_log::{register_queue, ConsoleLogWriter, LogWrite};
 use crate::instances::load_instances;
-use crate::java::java_gui_executable;
+use crate::java::{headless_java_warning, java_gui_executable};
 use crate::launch_config::{
     build_classpath, build_launch_config, expand_minecraft_arguments, instance_command_vars,
     run_shell_command, split_command_args, substitute_command_vars, sync_assets,
@@ -416,6 +416,9 @@ async fn launch_prepared(
 
     log("system", "──────── Launch ────────");
     log("system", &format!("Java: {java_str}"));
+    if let Some(warning) = headless_java_warning(&java) {
+        log("system", &warning);
+    }
     log("system", &format!("Main class: {}", config.main_class));
     log(
         "system",
