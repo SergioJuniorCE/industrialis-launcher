@@ -228,6 +228,16 @@ Removing a server deletes its Docker container and registry entry, but does not
 delete its directory or named Docker volume. This is intentional protection
 against accidental world loss.
 
+### If the daemon stops during an operation
+
+The daemon records every container replacement before it starts, and settles
+unfinished work the next time it runs. If the server was running, an interrupted
+update or resource change is kept once the new container has been ready at any
+point, because players may have used it since. If the server was stopped, it is
+kept once the new container exists. Otherwise the previous container, and the
+pre-update backup if there is one, is restored. A server whose creation was
+interrupted is marked as failed; remove it and create it again.
+
 ## Troubleshooting
 
 ### Docker Engine is unavailable

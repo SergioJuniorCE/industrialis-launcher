@@ -97,6 +97,10 @@ export async function createApi(config: ServerConfig, options: { manager?: Docke
 }
 
 export async function startApi(config: ServerConfig): Promise<void> {
-  const app = await createApi(config);
+  const manager = new DockerServerManager(config);
+  await manager.findInterrupted();
+  const app = await createApi(config, { manager });
   await app.listen({ host: config.host, port: config.port });
+  // Only after binding the port: a second daemon must not touch the first one's work.
+  manager.resumeInterrupted();
 }

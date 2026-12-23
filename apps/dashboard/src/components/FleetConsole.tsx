@@ -47,7 +47,7 @@ function IconButton({
 }
 
 export default function FleetConsole() {
-  const [pending, setPending] = useState<string | null>(null);
+  const [busyServers, setBusyServers] = useState<ReadonlySet<string>>(new Set());
   const [actionError, setActionError] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [manageServer, setManageServer] = useState<GtnhServer | null>(null);
@@ -64,8 +64,17 @@ export default function FleetConsole() {
   const versions = versionDetails ?? (legacyVersions ? toVersionDetails(legacyVersions) : []);
   const error = actionError ?? (loadError instanceof Error ? loadError.message : null);
 
+  function setBusy(id: string, busy: boolean) {
+    setBusyServers((current) => {
+      const next = new Set(current);
+      if (busy) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   async function run(id: string, action: "start" | "stop" | "restart" | "remove") {
-    setPending(`${id}:${action}`);
+    setBusy(id, true);
     setActionError(null);
     try {
       await dashboardApi(`/servers/${encodeURIComponent(id)}${action === "remove" ? "" : `/${action}`}`, {
@@ -75,19 +84,19 @@ export default function FleetConsole() {
     } catch (requestError) {
       setActionError(requestError instanceof Error ? requestError.message : String(requestError));
     } finally {
-      setPending(null);
+      setBusy(id, false);
     }
   }
 
   async function showLogs(server: GtnhServer) {
-    setPending(`${server.id}:logs`);
+    setBusy(server.id, true);
     try {
       const result = await dashboardApi<ServerLog>(`/servers/${encodeURIComponent(server.id)}/logs?tail=300`);
       setLogs({ server, value: result.lines || "No log output yet." });
     } catch (requestError) {
       setActionError(requestError instanceof Error ? requestError.message : String(requestError));
     } finally {
-      setPending(null);
+      setBusy(server.id, false);
     }
   }
 
@@ -170,7 +179,7 @@ export default function FleetConsole() {
           ) : (
             <div className="border-t border-line">
               {servers.map((server) => {
-                const busy = pending?.startsWith(`${server.id}:`) ?? false;
+                const busy = busyServers.has(server.id);
                 return (
                   <article key={server.id} className="grid gap-4 border-b border-line py-4 sm:grid-cols-[minmax(180px,1.5fr)_1fr_1fr_auto] sm:items-center">
                     <div className="flex min-w-0 items-center gap-3">
@@ -183,6 +192,11 @@ export default function FleetConsole() {
                     <div>
                       <Status status={server.status} />
                       <p className="mt-1 font-mono text-[10px] text-dim">localhost:{server.port}</p>
+                      {server.error && (
+                        <p role="alert" className="mt-1 break-words text-[10px] text-danger">
+                          {server.error}
+                        </p>
+                      )}
                     </div>
                     <div className="font-mono text-[10px] text-dim">
                       <p>{server.version}</p>
