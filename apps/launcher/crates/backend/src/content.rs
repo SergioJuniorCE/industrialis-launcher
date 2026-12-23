@@ -66,7 +66,7 @@ fn filename(kind: ContentKind, name: &str) -> anyhow::Result<()> {
     );
     Ok(())
 }
-fn receipt_rel(kind: ContentKind, name: &str) -> String {
+pub(crate) fn receipt_rel(kind: ContentKind, name: &str) -> String {
     format!(".industrialis-content/{}/{}.json", kind.directory(), name)
 }
 
@@ -327,7 +327,7 @@ pub async fn install_batch(
     .await
 }
 
-fn install_prepared(
+pub(crate) fn install_prepared(
     paths: &LauncherPaths,
     id: &str,
     kind: ContentKind,

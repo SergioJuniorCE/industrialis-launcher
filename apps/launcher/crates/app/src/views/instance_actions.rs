@@ -1213,6 +1213,15 @@ impl LauncherRoot {
                         } else {
                             None
                         };
+                        // The install succeeded either way, and the toggle still works.
+                        if let Err(error) =
+                            industrialis_backend::instance_sync::enable_new_instance(
+                                &paths, &target,
+                            )
+                            .await
+                        {
+                            eprintln!("could not turn on instance sync: {error:#}");
+                        }
                         Ok(WorkResult::Done(note))
                     }
                     Work::Delete => {

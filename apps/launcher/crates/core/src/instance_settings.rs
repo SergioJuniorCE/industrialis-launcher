@@ -80,6 +80,10 @@ pub struct InstanceSettings {
     /// Last config profile applied to this instance, for the settings view.
     #[serde(default)]
     pub config_profile: Option<String>,
+    /// Share keybinds and resource packs with every other instance that has this on.
+    /// `None` until the player or the launcher decides, so an explicit off sticks.
+    #[serde(default)]
+    pub sync_options: Option<bool>,
     /// Maintained by the backend (`refreshSizes`); absent from the TS frontend
     /// shape but present in backend `types.ts` and on-disk documents.
     #[serde(default)]
@@ -136,6 +140,7 @@ impl Default for InstanceSettings {
             disabled_mods: Vec::new(),
             custom_icon: None,
             config_profile: None,
+            sync_options: None,
             cached_size_bytes: 0,
         }
     }
@@ -196,6 +201,7 @@ pub fn merge_instance_settings(disk: Option<InstanceSettings>) -> InstanceSettin
     merged.disabled_mods = disk.disabled_mods;
     merged.custom_icon = disk.custom_icon;
     merged.config_profile = disk.config_profile;
+    merged.sync_options = disk.sync_options;
     merged.cached_size_bytes = disk.cached_size_bytes;
     merged
 }
@@ -363,6 +369,9 @@ impl PartialInstanceSettings {
         }
         if let Some(v) = get_str("config_profile") {
             full.config_profile = Some(v);
+        }
+        if let Some(v) = get_bool("sync_options") {
+            full.sync_options = Some(v);
         }
         if let Some(v) = get_u64("cached_size_bytes") {
             full.cached_size_bytes = v;

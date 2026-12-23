@@ -19,6 +19,7 @@ pub mod backgrounds;
 pub mod install;
 pub mod instance_guard;
 pub mod instance_ops;
+pub mod instance_sync;
 pub mod instances;
 pub mod java;
 pub mod launch;

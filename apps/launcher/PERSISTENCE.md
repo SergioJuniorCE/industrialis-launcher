@@ -54,6 +54,46 @@ is a different pack series than the installed version, skips a series, or
 downgrades: GTNH recommends updating one release series at a time, and worlds
 opened by a newer pack cannot return to an older one.
 
+## Instance sync
+
+`sync_options` in an instance's settings shares its keybinds and resource packs
+with every other GTNH instance that has it on. It is copied with the instance and
+ignored for instances that are not GTNH.
+
+Without a saved choice it is off, except for the only GTNH instance in the
+library: the launcher turns it on there at startup and after an install or a
+Prism import. A new install also joins when another instance already syncs; an
+import does not, because it brings keybinds of its own. Turning it off is a saved
+choice and is never undone. With several instances and no choice, the player picks
+the source.
+
+- Shared values live in `<data dir>/instance-sync.json`. Each instance records
+  what it last agreed on in
+  `persistent-minecraft/.industrialis-content/sync.json`, which survives pack
+  updates and copies.
+- `instance_sync.rs` runs before each launch, not when a game closes, so a crash
+  cannot lose an edit. It compares every idle synced instance with its own
+  record, moves what the player changed into the shared values, then updates the
+  launching instance. Running or busy instances are read next time. If two
+  instances changed the same bind, the most recently saved `options.txt` wins.
+- Keybinds are the `key_*` lines of `options.txt`, including Controlling's combo
+  modifiers, and the `keys.*` entries of `config/NEI/client.cfg` used by older
+  NEI versions. Binds are not translated between those two places, so NEI binds
+  do not carry over between a pack that uses one and a pack that uses the other.
+  Other mods' private config files are not synced. All other options, line
+  endings and unrecognized lines are kept.
+- Resource pack ZIPs are copied to instances that never had them, with their
+  source receipt. Selection and order in `resourcePacks` are shared; a pack an
+  instance does not have is skipped there. Sync never deletes a pack file, and a
+  pack removed from one instance is turned off in the others and not copied back.
+  Unpacked folders, packs shipped with a cached GTNH version, and Modernity
+  builds for another series are not copied.
+- The first synced instance supplies the starting values, including the first
+  binds it saves if it joined as a fresh install without any. An instance that joins
+  later switches to them; its previous files are kept once as
+  `options.txt.before-sync` and `client.cfg.before-sync`.
+- A sync problem is written to the instance log and never blocks the launch.
+
 Launcher opens its existing `industrialis-launcher` directory and files in place.
 Users must not copy their data, import a profile, or sign in again.
 Windows uses `%APPDATA%/industrialis-launcher`, macOS uses

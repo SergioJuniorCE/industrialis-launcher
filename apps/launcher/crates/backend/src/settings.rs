@@ -1,5 +1,6 @@
 //! Port of `apps/launcher/electron/backend/settings.ts`.
 
+use anyhow::Context;
 use industrialis_core::instance_settings::{parse_instance_settings_json, InstanceSettings};
 use industrialis_core::launcher_settings::{parse_launcher_settings_json, LauncherSettingsData};
 use industrialis_core::launcher_window::is_valid_launcher_window_settings;
@@ -167,9 +168,12 @@ pub async fn patch_instance_settings(
     let paths = paths.clone();
     let id = id.to_string();
     let patch = patch.clone();
-    crate::profile_store::mutate(async move {
+    let (sync_paths, sync_id) = (paths.clone(), id.clone());
+    let (settings, joins_sync) = crate::profile_store::mutate(async move {
         let _lease = _lease;
-        let mut value = serde_json::to_value(load_instance_settings(&paths, &id).await?)?;
+        let before = load_instance_settings(&paths, &id).await?;
+        let was_synced = before.sync_options == Some(true);
+        let mut value = serde_json::to_value(before)?;
         let object = value.as_object_mut().unwrap();
         let editable = serde_json::to_value(InstanceSettings::default())?;
         for (key, value) in &patch {
@@ -206,9 +210,16 @@ pub async fn patch_instance_settings(
             anyhow::bail!("Backup retention limit must be between 1 and 1000.");
         }
         save_instance_settings_unlocked(&paths, &id, &settings).await?;
-        Ok(settings)
+        let joins_sync = settings.sync_options == Some(true) && !was_synced;
+        Ok((settings, joins_sync))
     })
-    .await
+    .await?;
+    if joins_sync {
+        crate::instance_sync::enable(&sync_paths, &sync_id)
+            .await
+            .context("Sync is on, but the shared keybinds could not be read")?;
+    }
+    Ok(settings)
 }
 
 pub async fn load_launcher_settings(

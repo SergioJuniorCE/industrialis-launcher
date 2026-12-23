@@ -279,10 +279,21 @@ pub async fn launch_instance_with_started(
     flatten_nested_pack(&instance).await?;
     prepare_instance_configs(&instance, false).await?;
     apply_persistent_custom_mods_excluding(&instance, &disabled).await?;
+    // Sync updates the overlay too, so replaying it below keeps the result.
+    // Shared options are a convenience: a failure is logged, never fatal.
+    let synced = crate::instance_sync::before_launch(paths, &id, &settings).await;
     apply_persistent_minecraft(&instance).await?;
     apply_disabled_mods(&instance, &settings.disabled_mods).await?;
 
     let sink = LogSink::new(paths, &id, emit)?;
+    match synced {
+        Ok(report) => {
+            for line in report.log_lines() {
+                sink.log("system", &line);
+            }
+        }
+        Err(error) => sink.log("system", &format!("Sync skipped: {error:#}")),
+    }
     let result = launch_prepared(paths, id.clone(), instance, &sink, on_started).await;
     if let Err(error) = &result {
         sink.log("system", &format!("Launch failed: {error:#}"));

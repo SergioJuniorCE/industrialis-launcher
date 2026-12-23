@@ -105,6 +105,60 @@ mod acceptance_tests {
     }
 
     #[gpui::test]
+    async fn sync_toggle_shares_keybinds_and_is_hidden_for_other_packs(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(&["pack", "vanilla"]);
+        std::fs::write(
+            fixture
+                .paths
+                .instance_dir("pack")
+                .unwrap()
+                .join(".minecraft/options.txt"),
+            "key_jump:33\n",
+        )
+        .unwrap();
+        std::fs::write(
+            fixture.paths.settings_path("vanilla").unwrap(),
+            json!({"name":"vanilla","imported":true}).to_string(),
+        )
+        .unwrap();
+        let (window, root) = fixture.open(cx, |v| {
+            v.selected_id = Some("pack".into());
+            v.instance_ui.detail_tab = DetailTab::Settings;
+            v.preferences_ui.installations = Some(Vec::new());
+        });
+        Fixture::click(cx, window, "instance-toggle:pack:sync_options");
+        root.update(cx, |v, cx| v.flush_instance_settings("pack", cx));
+        fixture
+            .until(cx, &root, |v| {
+                let editor = &v.instance_ui.editors["pack"];
+                !editor.saving && editor.pending.is_empty()
+            })
+            .await;
+        assert!(
+            root.read_with(cx, |v, _| v.instance_ui.editors["pack"].error.is_none()
+                && v.data
+                    .instances
+                    .iter()
+                    .any(|i| i.id == "pack" && i.settings.sync_options == Some(true)))
+        );
+        let shared = std::fs::read_to_string(fixture.paths.instance_sync_path()).unwrap();
+        assert!(shared.contains("\"jump\": \"33\""), "{shared}");
+
+        root.update(cx, |v, cx| {
+            v.selected_id = Some("vanilla".into());
+            cx.notify();
+        });
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))
+            .unwrap();
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        assert!(visual.debug_bounds("instance:vanilla:name").is_some());
+        assert!(visual
+            .debug_bounds("instance-toggle:vanilla:sync_options")
+            .is_none());
+        fixture.cleanup();
+    }
+
+    #[gpui::test]
     async fn memory_slider_steps_write_whole_gigabytes_and_typed_values_move_it(cx: &mut TestAppContext) {
         let fixture = Fixture::new(&["pack"]);
         let (window, root) = fixture.open(cx, |v| {
@@ -140,6 +194,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{div, prelude::*, px, Context, Div, PathPromptOptions, Window};
+use industrialis_backend::instance_sync::{is_synced, supports_sync};
 use industrialis_core::instance_settings::InstanceSettings;
 use serde_json::{json, Map, Value};
 
@@ -565,6 +620,41 @@ impl LauncherRoot {
             )
     }
 
+    fn sync_setting(&self, id: &str, on: bool, enabled: bool, cx: &mut Context<Self>) -> Div {
+        let others: Vec<String> = self
+            .data
+            .instances
+            .iter()
+            .filter(|i| i.id != id && is_synced(&i.settings))
+            .map(super::workspace::display_name)
+            .collect();
+        let shared_with = others.join(", ");
+        let hint = match (on, others.is_empty()) {
+            (false, true) => "Turn this on in every instance that should share them. The first one supplies the starting keybinds.".to_string(),
+            (false, false) => format!("Already synced: {shared_with}. This instance switches to their keybinds at its next launch, and its current ones are saved as options.txt.before-sync."),
+            (true, true) => "No other instance is synced yet. Turn this on in another one to share these keybinds and packs.".to_string(),
+            (true, false) => format!("Synced with {shared_with}. Changes made in one game reach the others at their next launch. Packs are added, never deleted."),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(self.setting_toggle(
+                id,
+                "sync_options",
+                "Sync with other GTNH instances",
+                on,
+                enabled,
+                cx,
+            ))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .text_color(self.theme.muted_foreground())
+                    .child(hint),
+            )
+    }
+
     pub(super) fn settings_section(
         &self,
         id: &str,
@@ -961,6 +1051,16 @@ impl LauncherRoot {
                 let name =
                     self.labeled_setting(id, "name", "Display name", "GTNH instance", enabled, cx);
                 panel = panel.child(self.settings_section(id, "Instance", None, name, cx));
+                if supports_sync(&settings) {
+                    let body = self.sync_setting(id, is_synced(&settings), enabled, cx);
+                    panel = panel.child(self.settings_section(
+                        id,
+                        "Keybinds and resource packs",
+                        None,
+                        body,
+                        cx,
+                    ));
+                }
                 let active = enabled && settings.override_window;
                 let mut body = div().flex().flex_col().gap_2().child(self.setting_toggle(
                     id,
