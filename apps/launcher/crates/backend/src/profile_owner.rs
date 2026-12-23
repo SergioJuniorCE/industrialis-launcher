@@ -18,6 +18,7 @@ use std::{
 
 const PREFIX: &str = "industrialis-profile-v1";
 const TIMEOUT: Duration = Duration::from_millis(500);
+const ATTEMPTS: u32 = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OwnerKind {
@@ -106,26 +107,35 @@ fn read_line(stream: &mut TcpStream) -> std::io::Result<String> {
 
 pub fn acquire(paths: &LauncherPaths, kind: OwnerKind) -> anyhow::Result<Acquisition> {
     let (key, address) = identity(paths)?;
-    let listener = match TcpListener::bind(address) {
-        Ok(listener) => listener,
-        Err(error)
-            if matches!(
-                error.kind(),
-                std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
-            ) =>
-        {
-            let (owner, pid) = request_owner(address, &key, "probe")?;
-            if kind == OwnerKind::Launcher && owner == OwnerKind::Launcher {
-                allow_foreground(pid);
-                // Permission handoff precedes the activation request.
-                return Ok(Acquisition::Existing(
-                    request_owner(address, &key, "focus")?.0,
-                ));
+    // Two simultaneous starts can both be refused: Unix lets both sockets bind,
+    // then `listen` may reject each because of the other. Nobody owns the profile
+    // then, so asking the owner is not enough and the claim has to be repeated.
+    // That is always safe, because binding fails while any owner is alive.
+    // Contending Windows launches can also reset a connection to a live owner.
+    // An endpoint that answers with another identity is never retried.
+    for attempt in 1.. {
+        match TcpListener::bind(address) {
+            Ok(listener) => return serve(listener, key, kind).map(Acquisition::Primary),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::AddrInUse | std::io::ErrorKind::PermissionDenied
+                ) => {}
+            Err(error) => {
+                return Err(error).context("Could not acquire launcher profile ownership")
             }
-            return Ok(Acquisition::Existing(owner));
         }
-        Err(error) => return Err(error).context("Could not acquire launcher profile ownership"),
-    };
+        match existing_owner(address, &key, kind) {
+            Err(error) if attempt < ATTEMPTS && is_transport_failure(&error) => {
+                thread::sleep(Duration::from_millis(20))
+            }
+            result => return result.map(Acquisition::Existing),
+        }
+    }
+    unreachable!("The final ownership attempt returns its result")
+}
+
+fn serve(listener: TcpListener, key: String, kind: OwnerKind) -> anyhow::Result<ProfileOwner> {
     listener.set_nonblocking(true)?;
     let activation = Arc::new(AtomicBool::new(false));
     let stopped = Arc::new(AtomicBool::new(false));
@@ -165,47 +175,40 @@ pub fn acquire(paths: &LauncherPaths, kind: OwnerKind) -> anyhow::Result<Acquisi
                 }
             }
         })?;
-    Ok(Acquisition::Primary(ProfileOwner {
+    Ok(ProfileOwner {
         activation,
         stopped,
         worker: Some(worker),
-    }))
+    })
+}
+
+/// Identifies the live owner and, between launchers, asks it to come forward.
+fn existing_owner(address: SocketAddr, key: &str, kind: OwnerKind) -> anyhow::Result<OwnerKind> {
+    let (owner, pid) = request_owner(address, key, "probe")?;
+    if kind == OwnerKind::Launcher && owner == OwnerKind::Launcher {
+        allow_foreground(pid);
+        // Permission handoff precedes the activation request.
+        return Ok(request_owner(address, key, "focus")?.0);
+    }
+    Ok(owner)
+}
+
+fn is_transport_failure(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<std::io::Error>().is_some_and(|io| {
+        matches!(
+            io.kind(),
+            std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionRefused
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::Interrupted
+                | std::io::ErrorKind::TimedOut
+                | std::io::ErrorKind::WouldBlock
+        )
+    })
 }
 
 fn request_owner(address: SocketAddr, key: &str, action: &str) -> anyhow::Result<(OwnerKind, u32)> {
-    // Contending Windows launches can abort/reset a loopback connection while
-    // the listener remains alive. Retry transport failures on the same endpoint;
-    // never retry an invalid identity or rebind/claim a profile after a failure.
-    for attempt in 0..3 {
-        match request_owner_once(address, key, action) {
-            Err(error)
-                if attempt < 2
-                    && error.downcast_ref::<std::io::Error>().is_some_and(|io| {
-                        matches!(
-                            io.kind(),
-                            std::io::ErrorKind::ConnectionAborted
-                                | std::io::ErrorKind::ConnectionReset
-                                | std::io::ErrorKind::ConnectionRefused
-                                | std::io::ErrorKind::BrokenPipe
-                                | std::io::ErrorKind::Interrupted
-                                | std::io::ErrorKind::TimedOut
-                                | std::io::ErrorKind::WouldBlock
-                        )
-                    }) =>
-            {
-                thread::sleep(Duration::from_millis(20))
-            }
-            result => return result,
-        }
-    }
-    unreachable!("The final ownership attempt returns its result")
-}
-
-fn request_owner_once(
-    address: SocketAddr,
-    key: &str,
-    action: &str,
-) -> anyhow::Result<(OwnerKind, u32)> {
     let mut stream = TcpStream::connect_timeout(&address, TIMEOUT).context(
         "The profile ownership endpoint is occupied or unavailable; no profile data was opened",
     )?;
@@ -254,10 +257,19 @@ mod tests {
     struct Profile(LauncherPaths);
     impl Profile {
         fn new() -> Self {
-            Self(LauncherPaths::new(std::env::temp_dir().join(format!(
-                "industrialis-owner-{}",
-                uuid::Uuid::new_v4()
-            ))))
+            loop {
+                let profile = Self(LauncherPaths::new(
+                    std::env::temp_dir()
+                        .join(format!("industrialis-owner-{}", uuid::Uuid::new_v4())),
+                ));
+                // Skip ports another program holds, such as a Minecraft server,
+                // or could take during the test: Linux gives ports from 32768
+                // up to outgoing connections.
+                let (_, address) = identity(&profile.0).unwrap();
+                if address.port() < 32768 && TcpListener::bind(address).is_ok() {
+                    return profile;
+                }
+            }
         }
     }
     impl Drop for Profile {
@@ -363,6 +375,27 @@ mod tests {
                 .is_none(),
             "Ownership creates no profile documents"
         );
+    }
+
+    #[test]
+    fn an_endpoint_left_without_an_owner_is_claimed_again() {
+        let profile = Profile::new();
+        let (key, address) = identity(&profile.0).unwrap();
+        let listener = TcpListener::bind(address).unwrap();
+        // The owner answers the probe and exits before the focus request.
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            assert_eq!(
+                read_line(&mut stream).unwrap(),
+                format!("{PREFIX} {key} probe\n")
+            );
+            drop(listener);
+            stream
+                .write_all(format!("{PREFIX} {key} launcher {}\n", std::process::id()).as_bytes())
+                .unwrap();
+        });
+        let _owner = primary(&profile.0, OwnerKind::Launcher);
+        peer.join().unwrap();
     }
 
     #[test]

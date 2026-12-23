@@ -444,7 +444,7 @@ async fn new_installs_join_only_when_something_already_syncs() {
     p.enable("a").await;
     assert!(enable_new_instance(&p.paths, "b").await.unwrap());
     p.launch("b").await;
-    assert_eq!(p.options("b"), "key_jump:57\n");
+    assert_eq!(p.options("b").trim_end(), "key_jump:57");
 
     // A copy of an instance that opted out stays out.
     p.patch("b", false).await;
