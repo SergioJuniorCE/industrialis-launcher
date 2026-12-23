@@ -249,6 +249,17 @@ pub async fn install_batch(
     kind: ContentKind,
     items: Vec<PendingContent>,
 ) -> anyhow::Result<usize> {
+    let items = items.into_iter().map(|item| (kind, item)).collect();
+    install_mixed_batch(paths, id, items).await
+}
+
+/// [`install_batch`] for a set that spans kinds, such as resource packs and the
+/// mod they need. The whole set is still one transaction.
+pub(crate) async fn install_mixed_batch(
+    paths: &LauncherPaths,
+    id: &str,
+    items: Vec<(ContentKind, PendingContent)>,
+) -> anyhow::Result<usize> {
     ensure!(!items.is_empty(), "No content to install");
     ensure!(
         items.len() <= MAX_INSTALL_ITEMS,
@@ -256,7 +267,9 @@ pub async fn install_batch(
     );
     let total = items
         .iter()
-        .try_fold(0u64, |sum, item| sum.checked_add(item.raw.len() as u64))
+        .try_fold(0u64, |sum, (_, item)| {
+            sum.checked_add(item.raw.len() as u64)
+        })
         .context("Content install is too large")?;
     ensure!(
         total <= MAX_INSTALL_BYTES,
@@ -264,14 +277,14 @@ pub async fn install_batch(
     );
     let mut names = std::collections::HashSet::new();
     let mut identities = std::collections::HashSet::new();
-    for item in &items {
-        filename(kind, &item.name)?;
+    for (kind, item) in &items {
+        filename(*kind, &item.name)?;
         ensure!(
-            names.insert(item.name.to_ascii_lowercase()),
+            names.insert((kind.directory(), item.name.to_ascii_lowercase())),
             "{} is selected more than once",
             item.name
         );
-        if kind == ContentKind::Mod {
+        if *kind == ContentKind::Mod {
             ensure!(
                 identities.insert(crate::pack_files::mod_identity_from_filename(&item.name)),
                 "{} conflicts with another selected mod",
@@ -280,7 +293,7 @@ pub async fn install_batch(
         }
     }
     let mut projects = std::collections::HashSet::new();
-    for item in &items {
+    for (_, item) in &items {
         if let Some(project) = &item.source.project_id {
             ensure!(
                 projects.insert(project.clone()),
@@ -293,10 +306,13 @@ pub async fn install_batch(
         !crate::launch::is_already_running(paths, id).await?,
         "Stop the game before changing add-ons"
     );
-    if items.iter().any(|item| item.source.pack_series.is_some()) {
+    if items
+        .iter()
+        .any(|(_, item)| item.source.pack_series.is_some())
+    {
         let settings = crate::settings::load_instance_settings(paths, id).await?;
         let series = crate::modernity::pack_series(&settings.pack_version)?;
-        for item in &items {
+        for (_, item) in &items {
             if let Some(expected) = &item.source.pack_series {
                 ensure!(
                     series == *expected,
@@ -310,9 +326,9 @@ pub async fn install_batch(
     let prepared = tokio::task::spawn_blocking(move || {
         items
             .into_iter()
-            .map(|item| {
+            .map(|(kind, item)| {
                 let raw = content_archive::prepare(item.raw, kind == ContentKind::ResourcePack)?;
-                Ok((item.name, raw, item.source))
+                Ok((kind, item.name, raw, item.source))
             })
             .collect::<anyhow::Result<Vec<_>>>()
     })
@@ -320,7 +336,7 @@ pub async fn install_batch(
     crate::profile_store::mutate(async move {
         tokio::task::spawn_blocking(move || {
             let _lease = lease;
-            install_prepared(&paths, &id, kind, prepared)
+            install_prepared(&paths, &id, prepared)
         })
         .await?
     })
@@ -330,11 +346,10 @@ pub async fn install_batch(
 pub(crate) fn install_prepared(
     paths: &LauncherPaths,
     id: &str,
-    kind: ContentKind,
-    prepared: Vec<(String, Vec<u8>, SourceRecord)>,
+    prepared: Vec<(ContentKind, String, Vec<u8>, SourceRecord)>,
 ) -> anyhow::Result<usize> {
     let mut targets = Vec::with_capacity(prepared.len());
-    for (name, _, _) in &prepared {
+    for (kind, name, _, _) in &prepared {
         let rel = format!("{}/{name}", kind.directory());
         targets.push((
             crate::minecraft_files::scoped(paths, id, "persistent-minecraft", &rel, true)?,
@@ -343,25 +358,25 @@ pub(crate) fn install_prepared(
                 paths,
                 id,
                 "persistent-minecraft",
-                &receipt_rel(kind, name),
+                &receipt_rel(*kind, name),
                 true,
             )?,
         ));
     }
     let mut directories = std::collections::HashSet::new();
-    for (persistent, active, _) in &targets {
-        if let Some(parent) = persistent.parent() {
-            directories.insert(parent.to_path_buf());
-        }
-        if let Some(parent) = active.parent() {
-            directories.insert(parent.to_path_buf());
+    for ((kind, _, _, _), (persistent, active, _)) in prepared.iter().zip(&targets) {
+        for parent in [persistent.parent(), active.parent()].into_iter().flatten() {
+            directories.insert((kind.directory(), parent.to_path_buf()));
         }
     }
-    for directory in directories {
+    for (group, directory) in directories {
         for entry in std::fs::read_dir(directory)? {
             let existing = entry?.file_name().to_string_lossy().into_owned();
-            for (name, _, _) in &prepared {
-                let collision = if kind == ContentKind::Mod {
+            for (kind, name, _, _) in &prepared {
+                if kind.directory() != group {
+                    continue;
+                }
+                let collision = if *kind == ContentKind::Mod {
                     crate::pack_files::mod_identity_from_filename(&existing)
                         == crate::pack_files::mod_identity_from_filename(name)
                 } else {
@@ -385,7 +400,7 @@ pub(crate) fn install_prepared(
     }
     let mut written = Vec::new();
     let result = (|| -> anyhow::Result<()> {
-        for ((_, raw, source), (persistent, active, receipt)) in prepared.iter().zip(&targets) {
+        for ((_, _, raw, source), (persistent, active, receipt)) in prepared.iter().zip(&targets) {
             crate::fs_utils::write_atomic(persistent, raw)?;
             written.push(persistent.clone());
             crate::fs_utils::write_atomic(active, raw)?;
@@ -773,6 +788,42 @@ mod tests {
         .await
         .is_err());
         assert!(!instance.join(".minecraft/mods/Fourth-1.0.jar").exists());
+        std::fs::remove_dir_all(paths.base()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn mixed_batch_installs_packs_and_mods_together_or_not_at_all() {
+        let paths = profile();
+        let instance = paths.instance_dir("pack").unwrap();
+        let set = |pack_name: &str, jar_name: &str| {
+            let zip = PendingContent {
+                name: pack_name.into(),
+                raw: pack(),
+                source: jar(jar_name).source,
+            };
+            let mut library = jar(jar_name);
+            library.source.project_id = None;
+            vec![
+                (ContentKind::ResourcePack, zip),
+                (ContentKind::Mod, library),
+            ]
+        };
+        let count = install_mixed_batch(&paths, "pack", set("Main.zip", "Library-1.0.jar"))
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+        for root in [".minecraft", "persistent-minecraft"] {
+            assert!(instance.join(root).join("resourcepacks/Main.zip").is_file());
+            assert!(instance.join(root).join("mods/Library-1.0.jar").is_file());
+        }
+        // The mod collides, so the pack beside it is not written either.
+        let error = install_mixed_batch(&paths, "pack", set("Extra.zip", "Library-2.0.jar"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("already installed"), "{error}");
+        for root in [".minecraft", "persistent-minecraft"] {
+            assert!(!instance.join(root).join("resourcepacks/Extra.zip").exists());
+        }
         std::fs::remove_dir_all(paths.base()).unwrap();
     }
 

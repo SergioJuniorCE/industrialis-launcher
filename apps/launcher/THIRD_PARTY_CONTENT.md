@@ -54,14 +54,50 @@ its author-controlled third-party download rules need a separate policy.
 
 ## Modernity
 
-The release browser fetches the newest published weekly release matching the
-instance's GTNH **2.8** or **2.9** series. It displays the main pack, optional UI
-styles, texture add-ons and each MyCTMLib JAR offered by that release. It does not
-install optional extras automatically. Both MyCTMLib versions may be offered;
-only one mod identity can be installed. Pack-owned versions remain protected.
-Choose one UI style and one bee texture style. Extras for mods such as GTNL only
-have an effect when that mod is installed; the launcher does not add their other
-mod dependencies.
+**Resource packs** lists the instance's packs. **Browse Modernity** opens a window
+with the newest published weekly release for its GTNH **2.8** or **2.9** series.
+The release loads when the window opens. Closing the window keeps the selection,
+and a running install continues with its progress shown in the tab. Upstream tags
+are matched in both spellings, `weekly-29x-<date>` and the older
+`weekly-2.9.x-<date>`.
+
+Files are grouped by what they are for, with the pack's thumbnail, a readable name,
+a short description and the download size. Thumbnails are each pack's own
+`pack.png`. `pack_icons.rs` reads it from the end of the release archive, about 128
+to 256 KB per pack at most, so nothing has to be installed first. These images are
+only displayed and do not affect checksum verification of an install. Packs without
+one show a neutral icon, and MyCTMLib shows its initials. The installed list reads
+thumbnails from the files on disk, for imported packs too.
+
+| Group | Files | Choice |
+| --- | --- | --- |
+| Main pack | `Modernity-<build>.zip` | Preselected when no main build is installed |
+| Connected textures | `MyCTMLib-*.jar`, newest first | One version |
+| Interface style | `Modernity-GTNH-*UI.zip` | One |
+| Bee style | `Modernity-GTNHAddon-*Bees.zip` | One |
+| Texture extras | Known `Modernity-GTNHAddon-*.zip` files | Any |
+| Other files | Unrecognized `Modernity-*.zip` files, with the filename as description | Any |
+
+Only the main pack is ever preselected; optional extras are not. Round controls
+allow one choice, and picking another file in the group replaces it. Files the
+launcher cannot verify or install are named at the end of the list. Rows also say
+when:
+
+- the file is installed, or an older build with the same filename is. That one has
+  to be removed first, because installs never overwrite;
+- another file of the same pick-one group is installed. Both can be installed, but
+  only one should be turned on in Minecraft;
+- another MyCTMLib version is installed. Only one mod identity can be installed,
+  and pack-owned versions remain protected;
+- a MyCTMLib JAR names a GTNH series other than the instance's. Upstream currently
+  ships 2.9.2 JARs in its 2.8 releases;
+- the GTNL Resonatic Circuits extra has no effect because GT Not Leisure is not
+  installed. The launcher does not add mod dependencies of extras.
+
+**Install** handles the selection as one set. Every file is downloaded and verified
+first, then all packs, the mod and their receipts are written in one content
+transaction. Any failure leaves nothing from that set behind and keeps the
+selection. Progress is shown on each row and in the bar below the list.
 
 The repository README's download notice is older than the current release feed.
 Use [the release page](https://github.com/ModernityGTNH/Modernity-GTNH/releases)
@@ -111,10 +147,12 @@ No third-party content is silently updated by the hourly GTNH pack-status poll.
 validated byte installation, safe local resource-pack imports, batch
 installation and removal. `content_archive.rs` owns archive validation/
 normalization. `modernity.rs` resolves upstream releases into typed
-`ReleaseAsset` values and verifies downloads before calling the content service.
+`ReleaseAsset` values, names and groups them (`describe`), and verifies downloads
+before calling the content service.
 `modrinth.rs` owns Modrinth search, version selection, required-dependency
 resolution, checksum verification and the reviewed install plan. UI state and
-asynchronous dispatch live in `views/content.rs` and `views/mod_browser.rs`;
+asynchronous dispatch live in `views/content.rs`, `views/modernity_browser.rs` and
+`views/mod_browser.rs`;
 existing local mod behavior stays in `custom_mods.rs`.
 
 To add a provider, implement a separate catalog/resolver using the shared kind,
@@ -140,10 +178,12 @@ Automated Launcher tests exercise ZIP picker cancellation, valid imports, invali
 archives, real paired files, confirmed removal and maintenance guards. Backend
 checks cover wrapper normalization, invalid archives, identity collisions,
 source receipts, restoration, safe removal, compatibility changes, Modrinth
-catalog/URL/checksum validation and all-or-nothing batch rollback. The Modrinth
-browser test adds and removes install-list entries without network access. The
-existing staged GTNH update test now preserves a real imported resource pack
-and its receipt through the actual maintenance pipeline.
+catalog/URL/checksum validation and all-or-nothing batch rollback. Modernity
+checks cover both tag spellings, file grouping and unknown names, pick-one
+selection, installed and older builds, and a set that spans packs and mods. The
+Modrinth browser test adds and removes install-list entries without network
+access. The existing staged GTNH update test now preserves a real imported
+resource pack and its receipt through the actual maintenance pipeline.
 
 The opt-in headless online acceptance uses a newly generated temporary profile:
 

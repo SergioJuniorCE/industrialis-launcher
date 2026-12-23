@@ -1,7 +1,7 @@
 //! Explicit opt-in online acceptance using a new disposable profile only.
 use industrialis_backend::{
     content::{self, ContentKind},
-    modernity,
+    modernity::{self, AssetGroup},
     paths::LauncherPaths,
 };
 #[tokio::main]
@@ -18,27 +18,40 @@ async fn main() -> anyhow::Result<()> {
     )?;
     let catalog = modernity::catalog("2.9.0-RC-2").await?;
     println!("Release: {} / {} assets", catalog.tag, catalog.assets.len());
-    let names = [
+    let packs = catalog.assets.iter();
+    let packs: Vec<_> = packs
+        .filter(|asset| asset.kind == ContentKind::ResourcePack)
+        .cloned()
+        .collect();
+    let (expected, mut icons) = (packs.len(), 0);
+    let started = std::time::Instant::now();
+    modernity::icons(packs, |_, _| icons += 1).await;
+    println!(
+        "Thumbnails: {icons} of {expected} in {:?}",
+        started.elapsed()
+    );
+    anyhow::ensure!(icons == expected, "A pack has no readable thumbnail");
+    let pick = |group, title: Option<&str>| {
         catalog
             .assets
             .iter()
-            .find(|a| a.name.starts_with("Modernity-2.9.x-"))
-            .unwrap()
-            .name
-            .clone(),
-        "Modernity-GTNHAddon-OutlinedOres.zip".into(),
-        "MyCTMLib-1.4.2.jar".into(),
+            .find(|asset| {
+                let info = modernity::describe(&asset.name);
+                info.group == group && title.is_none_or(|title| info.title == title)
+            })
+            .cloned()
+            .ok_or_else(|| anyhow::anyhow!("Acceptance asset not in release: {group:?}"))
+    };
+    let assets = vec![
+        pick(AssetGroup::Main, None)?,
+        pick(AssetGroup::Textures, Some("Outlined Ores"))?,
+        pick(AssetGroup::ConnectedTextures, None)?,
     ];
-    for name in names {
-        let asset = catalog
-            .assets
-            .iter()
-            .find(|a| a.name == name)
-            .ok_or_else(|| anyhow::anyhow!("Acceptance asset not in release: {name}"))?
-            .clone();
-        modernity::install(&paths, "fixture", asset).await?;
-        println!("Installed and verified: {name}");
+    for asset in &assets {
+        println!("Selected: {}", asset.name);
     }
+    let count = modernity::install(&paths, "fixture", assets, |_| {}).await?;
+    println!("Installed and verified: {count} files");
     let packs = content::list(&paths, "fixture", ContentKind::ResourcePack).await?;
     anyhow::ensure!(
         packs.len() == 2 && packs.iter().all(|p| p.managed && p.source.is_some()),

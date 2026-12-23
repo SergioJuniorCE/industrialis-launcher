@@ -46,6 +46,7 @@ pub mod mod_toggles;
 pub mod content;
 mod content_archive;
 pub mod modernity;
+pub mod pack_icons;
 pub mod modrinth;
 pub mod recommended;
 

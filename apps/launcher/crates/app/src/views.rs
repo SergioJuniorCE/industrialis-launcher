@@ -42,7 +42,9 @@ mod library_icons;
 mod lifetime;
 mod minecraft_files;
 mod mod_browser;
+mod modernity_browser;
 mod pack_catalog;
+mod pack_icons;
 mod preferences;
 mod prism_import;
 mod shell;
@@ -147,6 +149,8 @@ enum Dialog {
     Icon(library_icons::IconDialog),
     PrismImport(prism_import::PrismImportDialog),
     ImportVersion(prism_import::ImportVersionDialog),
+    /// The Modernity release picker for one instance.
+    Modernity(String),
 }
 
 pub struct LauncherRoot {
@@ -835,6 +839,9 @@ impl LauncherRoot {
         if matches!(&self.dialog, Some(Dialog::Maintenance(d)) if d.is_analyzing()) {
             return;
         }
+        if let Some(Dialog::Modernity(id)) = &self.dialog {
+            self.content_ui.state(id).remove = None;
+        }
         self.dialog = None;
         self.processes_ui.dropdown = false;
         self.add_menu = None;
@@ -1059,6 +1066,7 @@ impl LauncherRoot {
             Dialog::Icon(state) => Some(self.icon_dialog(&state, cx)),
             Dialog::PrismImport(state) => Some(self.prism_import_dialog(&state, cx)),
             Dialog::ImportVersion(state) => Some(self.import_version_dialog(&state, cx)),
+            Dialog::Modernity(id) => Some(self.modernity_dialog(&id, cx)),
         }
     }
 
