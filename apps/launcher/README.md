@@ -38,9 +38,10 @@ with a manual folder field as fallback. Imports run as cancellable Processes
 operations with per-instance failure isolation; the Prism source stays untouched.
 
 The instance Add-ons tab manages custom mods and resource packs. Import a local
-resource-pack ZIP or browse Modernity's matching weekly release, including its
-optional UI/texture add-ons and MyCTMLib mods. Downloads are checksum-verified and
-stored in the original persistent overlay. Enable resource packs in Minecraft;
+resource-pack ZIP, or pick from Modernity's matching weekly release: the main
+pack, one UI style, one bee style, texture extras and MyCTMLib, installed as one
+set. Downloads are checksum-verified and stored in the original persistent
+overlay. Enable resource packs in Minecraft;
 see [third-party content and provider work](THIRD_PARTY_CONTENT.md).
 
 GTNH instances can share keybinds and resource packs. This is turned on by itself

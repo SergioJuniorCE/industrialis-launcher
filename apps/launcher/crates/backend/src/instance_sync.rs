@@ -388,7 +388,7 @@ fn copy_pack(
         project_id: None,
         version_id: None,
     });
-    content::install_prepared(paths, to, kind, vec![(name.to_owned(), raw, source)])?;
+    content::install_prepared(paths, to, vec![(kind, name.to_owned(), raw, source)])?;
     Ok(true)
 }
 
