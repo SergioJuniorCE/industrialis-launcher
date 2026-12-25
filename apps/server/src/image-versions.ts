@@ -67,6 +67,12 @@ function nextPage(link: string | null, current: URL): URL | null {
   return next ? new URL(next, current) : null;
 }
 
+const tagOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export function newestTagFirst(left: string, right: string): number {
+  return tagOrder.compare(right, left);
+}
+
 export async function getImageVersions(imageRepository: string, fetcher: typeof fetch = fetch): Promise<string[]> {
   const { origin, repository } = registryAddress(imageRepository);
   let url: URL | null = new URL(`/v2/${repository.split("/").map(encodeURIComponent).join("/")}/tags/list`, origin);
@@ -89,6 +95,6 @@ export async function getImageVersions(imageRepository: string, fetcher: typeof 
   }
   if (url) throw new Error(`Image registry returned too many tag pages for ${imageRepository}`);
 
-  const versions = [...tags].sort((left, right) => right.localeCompare(left, undefined, { numeric: true, sensitivity: "base" }));
-  return ["stable-latest", ...versions.filter((version) => version !== "stable-latest")];
+  tags.delete("stable-latest");
+  return ["stable-latest", ...[...tags].sort(newestTagFirst)];
 }
