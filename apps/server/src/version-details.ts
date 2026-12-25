@@ -1,5 +1,6 @@
 import type { ServerVersionChannel, ServerVersionDetail } from "@industrialis/server-contracts";
 import type { PackVersionCatalog } from "./pack-versions.js";
+import { newestTagFirst } from "./image-versions.js";
 
 export function parseReleaseDate(value: string | null): number {
   if (!value) return 0;
@@ -35,16 +36,6 @@ function tagPreference(tag: string, release: string, catalog: PackVersionCatalog
   return 2;
 }
 
-function packKeyForTag(tag: string, catalog: PackVersionCatalog | null): string | null {
-  if (!catalog) return null;
-  if (catalog[tag]) return tag;
-  const withoutPrefix = tag.replace(/^(stable|beta|latest)-/i, "");
-  if (catalog[withoutPrefix]) return withoutPrefix;
-  const lower = tag.toLowerCase();
-  const match = Object.keys(catalog).find((key) => key.toLowerCase() === lower);
-  return match ?? null;
-}
-
 export function buildVersionDetails(tags: string[], catalog: PackVersionCatalog | null): ServerVersionDetail[] {
   const byRelease = new Map<string, string>();
   for (const tag of tags) {
@@ -61,6 +52,21 @@ export function buildVersionDetails(tags: string[], catalog: PackVersionCatalog 
     }
   }
 
+  let foldedKeys: Map<string, string> | undefined;
+  function packKeyForTag(tag: string): string {
+    if (!catalog || catalog[tag]) return tag;
+    const release = stripReleasePrefix(tag);
+    if (catalog[release]) return release;
+    if (!foldedKeys) {
+      foldedKeys = new Map();
+      for (const key of Object.keys(catalog)) {
+        const lower = key.toLowerCase();
+        if (!foldedKeys.has(lower)) foldedKeys.set(lower, key);
+      }
+    }
+    return foldedKeys.get(tag.toLowerCase()) ?? tag;
+  }
+
   const details = [...byRelease.values()].map((tag) => {
     if (tag === "stable-latest") {
       return {
@@ -72,7 +78,7 @@ export function buildVersionDetails(tags: string[], catalog: PackVersionCatalog 
         maxJavaVersion: null,
       } satisfies ServerVersionDetail;
     }
-    const packVersion = packKeyForTag(tag, catalog) ?? tag;
+    const packVersion = packKeyForTag(tag);
     const meta = catalog?.[packVersion];
     const channel = channelFromTitle(meta?.title ?? null, tag);
     return {
@@ -90,6 +96,6 @@ export function buildVersionDetails(tags: string[], catalog: PackVersionCatalog 
     if (right.tag === "stable-latest") return 1;
     const dateDiff = parseReleaseDate(right.releaseDate) - parseReleaseDate(left.releaseDate);
     if (dateDiff !== 0) return dateDiff;
-    return right.tag.localeCompare(left.tag, undefined, { numeric: true, sensitivity: "base" });
+    return newestTagFirst(left.tag, right.tag);
   });
 }
