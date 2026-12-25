@@ -51,7 +51,8 @@ function unrelatedProcess(): number {
   return child.pid!;
 }
 
-describe("service processes", () => {
+// Starting a daemon may take 15 seconds, and Windows needs a PowerShell for each identity.
+describe("service processes", { timeout: 30_000 }, () => {
   it.each([
     { file: "from this version", identity: "another-boot:1\n", age: 0 },
     { file: "from an older version, written before the last boot", identity: "", age: 20 * 365 * 24 * 3600 },
