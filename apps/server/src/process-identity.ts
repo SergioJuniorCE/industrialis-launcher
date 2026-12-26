@@ -4,12 +4,20 @@ import { promisify } from "node:util";
 
 const run = promisify(execFile);
 
+/** Our own never changes, and asking Windows for it starts a PowerShell. */
+let ownIdentity: string | null = null;
+
 /**
  * Identifies one run of a process, so a recycled PID is not mistaken for the
  * process that used to have it. Null when the process is gone or the platform
  * cannot tell.
  */
 export async function processIdentity(pid: number): Promise<string | null> {
+  if (pid !== process.pid) return readIdentity(pid);
+  return (ownIdentity ??= await readIdentity(pid));
+}
+
+async function readIdentity(pid: number): Promise<string | null> {
   try {
     if (process.platform === "linux") {
       const [stat, bootId] = await Promise.all([readFile(`/proc/${pid}/stat`, "utf8"), readFile("/proc/sys/kernel/random/boot_id", "utf8")]);
