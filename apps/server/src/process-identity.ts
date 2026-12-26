@@ -25,9 +25,10 @@ async function readIdentity(pid: number): Promise<string | null> {
       const startTicks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19];
       return startTicks ? `${bootId.trim()}:${startTicks}` : null;
     }
+    // Without its module named, PowerShell may look through every installed one first, for 20 seconds or more.
     const { stdout } =
       process.platform === "win32"
-        ? await run("powershell.exe", ["-NoProfile", "-Command", `(Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`], { windowsHide: true })
+        ? await run("powershell.exe", ["-NoProfile", "-Command", `(Microsoft.PowerShell.Management\\Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`], { windowsHide: true })
         : await run("ps", ["-o", "lstart=", "-p", String(pid)], { env: { ...process.env, LC_ALL: "C" } });
     return stdout.trim() || null;
   } catch {
