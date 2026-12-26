@@ -1,8 +1,9 @@
-name: Server tests
+name: Server and dashboard tests
 
 on:
   pull_request:
     paths:
+      - "apps/dashboard/**"
       - "apps/server/**"
       - "packages/server-contracts/**"
       - "package.json"
@@ -35,4 +36,4 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec turbo test --filter=@industrialis/server
+      - run: pnpm exec turbo test --filter=@industrialis/server --filter=@industrialis/dashboard
