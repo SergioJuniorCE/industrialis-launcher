@@ -10,7 +10,7 @@ use gpui::{
     div, prelude::*, px, Context, InteractiveElement, IntoElement, KeyDownEvent, Render,
     UniformListScrollHandle, Window,
 };
-use industrialis_backend::accounts::account_to_info;
+use industrialis_backend::accounts::{account_to_info, SignInExpired};
 use industrialis_backend::launch::{
     kill_instance, launch_instance_with_started, running_instances,
 };
@@ -501,6 +501,16 @@ impl LauncherRoot {
                     && v.selected_id.as_ref() == Some(&id_done)
                 {
                     v.instance_ui.detail_tab = DetailTab::Settings;
+                }
+                if matches!(&outcome, Ok((Err(e), _, _)) if e.is::<SignInExpired>()) {
+                    v.redirect_to_accounts(
+                        format!(
+                            "Microsoft sign-in expired: could not launch {}",
+                            launch_settings.name
+                        ),
+                        "Sign in with the same Microsoft account below, then launch again.",
+                        cx,
+                    );
                 }
                 if !failed
                     && launch_settings.override_window

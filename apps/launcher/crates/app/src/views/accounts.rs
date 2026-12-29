@@ -33,7 +33,8 @@ pub(super) struct AccountsState {
     device_code: Option<DeviceCodeInfo>,
     code_copied: bool,
     error: Option<String>,
-    pub redirect_instance: Option<String>,
+    /// Title and detail of the notice shown when a launch needs account action.
+    pub redirect_notice: Option<(String, String)>,
     pub(super) switcher_open: bool,
 }
 
@@ -45,7 +46,7 @@ impl Default for AccountsState {
             device_code: None,
             code_copied: false,
             error: None,
-            redirect_instance: None,
+            redirect_notice: None,
             switcher_open: false,
         }
     }
@@ -194,10 +195,27 @@ impl LauncherRoot {
         {
             return true;
         }
-        self.accounts_ui.redirect_instance = Some(instance.settings.name.clone());
+        let title = format!(
+            "Default account required to launch {}",
+            instance.settings.name
+        );
+        self.redirect_to_accounts(
+            title,
+            "Add an account below and star it, then return to Instances.",
+            cx,
+        );
+        false
+    }
+
+    pub(super) fn redirect_to_accounts(
+        &mut self,
+        title: String,
+        detail: &str,
+        cx: &mut Context<Self>,
+    ) {
+        self.accounts_ui.redirect_notice = Some((title, detail.to_string()));
         self.tab = Tab::Accounts;
         cx.notify();
-        false
     }
 
     /// Serialize UI account mutations so two read/modify/write operations
@@ -218,12 +236,22 @@ impl LauncherRoot {
         cx.notify();
         let rt = self.data.rt.clone();
         let paths = self.data.paths.clone();
+        // Signing in again to a known account must not replace a working default.
+        let known: Vec<String> = self.data.accounts.iter().map(|a| a.id.clone()).collect();
+        let has_default = self
+            .data
+            .default_account_id
+            .as_ref()
+            .is_some_and(|id| known.contains(id));
         cx.spawn(async move |view, cx| {
             let result = rt
                 .spawn(async move {
                     let outcome = async {
                         let added = work.await?;
-                        if let Some(account) = added.as_ref() {
+                        if let Some(account) = added
+                            .as_ref()
+                            .filter(|a| !has_default || !known.contains(&a.id))
+                        {
                             accounts::set_default_account(&paths, Some(&account.id)).await?;
                         }
                         Ok::<_, anyhow::Error>(added)
@@ -262,7 +290,7 @@ impl LauncherRoot {
                             Ok(Some(account)) => {
                                 v.data.status =
                                     format!("Added account {}", account_label(&account));
-                                v.accounts_ui.redirect_instance = None;
+                                v.accounts_ui.redirect_notice = None;
                                 if operation == AccountOperation::CreateOffline {
                                     v.accounts_ui.offline_username = FieldState::empty();
                                 }
@@ -393,7 +421,7 @@ impl LauncherRoot {
                     .text_color(t.muted_foreground())
                     .child("Star an account to use it as the default for launches. You can override this per instance in Instance settings."),
             );
-        if let Some(instance) = &self.accounts_ui.redirect_instance {
+        if let Some((title, detail)) = &self.accounts_ui.redirect_notice {
             content = content.child(
                 panel(&t)
                     .border_color(tint(t.primary(), 0.55))
@@ -402,17 +430,17 @@ impl LauncherRoot {
                         div()
                             .text_size(px(14.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(format!("Default account required to launch {instance}")),
+                            .child(title.clone()),
                     )
                     .child(
                         div()
                             .text_size(px(13.0))
                             .text_color(t.muted_foreground())
-                            .child("Add an account below and star it, then return to Instances."),
+                            .child(detail.clone()),
                     ),
             );
         }
-        if self.data.accounts.is_empty() && self.accounts_ui.redirect_instance.is_none() {
+        if self.data.accounts.is_empty() && self.accounts_ui.redirect_notice.is_none() {
             content = content.child(
                 div()
                     .text_size(px(13.0))
