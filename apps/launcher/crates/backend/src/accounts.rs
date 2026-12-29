@@ -392,12 +392,16 @@ pub fn account_to_info(account: &AccountData) -> AccountInfo {
     }
 }
 
-fn upsert_account_into(accounts: &mut Vec<AccountData>, mut account: AccountData) {
+fn upsert_account_into(accounts: &mut Vec<AccountData>, mut account: AccountData) -> AccountInfo {
     let profile = profile_id(&account).to_string();
     if let Some(old) = accounts
         .iter()
         .find(|a| a.id == account.id || (!profile.is_empty() && profile_id(a) == profile))
     {
+        // Signing in again keeps the stored id: defaults and instances refer to it.
+        if !accounts.iter().any(|a| a.id == account.id) {
+            account.id = old.id.clone();
+        }
         let mut extras = old.extra_fields.clone();
         extras.extend(account.extra_fields);
         account.extra_fields = extras;
@@ -436,18 +440,21 @@ fn upsert_account_into(accounts: &mut Vec<AccountData>, mut account: AccountData
     accounts.retain(|entry| {
         entry.id != account.id && (profile.is_empty() || profile_id(entry) != profile)
     });
+    let info = account_to_info(&account);
     accounts.push(account);
+    info
 }
 
 pub async fn upsert_account(
     paths: &LauncherPaths,
     account: AccountData,
-) -> Result<(), anyhow::Error> {
+) -> Result<AccountInfo, anyhow::Error> {
     let paths = paths.clone();
     crate::profile_store::mutate(async move {
         let mut accounts = load_accounts(&paths).await?;
-        upsert_account_into(&mut accounts, account);
-        save_accounts_unlocked(&paths, &accounts).await
+        let info = upsert_account_into(&mut accounts, account);
+        save_accounts_unlocked(&paths, &accounts).await?;
+        Ok(info)
     })
     .await
 }
@@ -537,8 +544,7 @@ pub async fn create_offline_account(
             minecraft_entitlement: None,
             skin_png_base64: None,
         };
-        let info = account_to_info(&account);
-        upsert_account_into(&mut accounts, account);
+        let info = upsert_account_into(&mut accounts, account);
         save_accounts_unlocked(&paths, &accounts).await?;
         Ok(info)
     })
@@ -1105,9 +1111,26 @@ pub async fn start_microsoft_login(
     })
     .await?;
     let account = run_pipeline(&client, msa).await?;
-    let result = account_to_info(&account);
-    upsert_account(paths, account).await?;
-    Ok(result)
+    upsert_account(paths, account).await
+}
+
+/// Microsoft rejected the saved sign-in for good; only a new sign-in recovers.
+#[derive(Debug)]
+pub struct SignInExpired;
+
+impl std::fmt::Display for SignInExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Your Microsoft sign-in has expired. Sign in with Microsoft again in Accounts.")
+    }
+}
+
+impl std::error::Error for SignInExpired {}
+
+fn refresh_error(result: &crate::http::JsonResult) -> anyhow::Error {
+    if result.body.get("error").and_then(|v| v.as_str()) == Some("invalid_grant") {
+        return SignInExpired.into();
+    }
+    anyhow::anyhow!("MSA refresh failed: {}", format_http_result(result))
 }
 
 /// Mirrors `ensureFreshToken`: returns a usable game access token, refreshing
@@ -1144,7 +1167,7 @@ pub async fn ensure_fresh_token(
         .body
         .get("access_token")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("MSA refresh failed: {}", format_http_result(&result)))?;
+        .ok_or_else(|| refresh_error(&result))?;
     let mut refreshed = run_pipeline(
         &client,
         MsaToken {
@@ -1178,6 +1201,28 @@ mod tests {
         remove_account(&paths, &info.id).await.unwrap();
         assert!(persist_refreshed_account(&paths, snapshot).await.is_err());
         assert!(load_accounts(&paths).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn only_a_rejected_grant_asks_for_a_new_sign_in() {
+        let result = |status, error: &str| crate::http::JsonResult {
+            status,
+            body: serde_json::json!({ "error": error }),
+        };
+        assert!(refresh_error(&result(400, "invalid_grant")).is::<SignInExpired>());
+        assert!(!refresh_error(&result(503, "temporarily_unavailable")).is::<SignInExpired>());
+    }
+
+    #[tokio::test]
+    async fn signing_in_again_keeps_the_account_id() {
+        let paths = temp_paths("sign-in-again");
+        let info = create_offline_account(&paths, "Alex").await.unwrap();
+        let mut again = load_accounts(&paths).await.unwrap().remove(0);
+        again.id = "new-id".to_string();
+        assert_eq!(upsert_account(&paths, again).await.unwrap().id, info.id);
+        let accounts = load_accounts(&paths).await.unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].id, info.id);
     }
 
     #[tokio::test]
