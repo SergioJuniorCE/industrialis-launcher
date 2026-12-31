@@ -1,7 +1,7 @@
 //! Port of `apps/launcher/electron/backend/settings.ts`.
 
 use anyhow::Context;
-use industrialis_core::instance_settings::{parse_instance_settings_json, InstanceSettings};
+use industrialis_core::instance_settings::InstanceSettings;
 use industrialis_core::launcher_settings::{parse_launcher_settings_json, LauncherSettingsData};
 use industrialis_core::launcher_window::is_valid_launcher_window_settings;
 
@@ -15,7 +15,7 @@ pub async fn load_instance_settings(
     let path = paths.settings_path(id)?;
     let document = crate::profile_store::read_object(&path).await?;
     Ok(document
-        .map(|v| parse_instance_settings_json(&v.to_string()))
+        .map(|v| crate::mod_toggles::parse_settings(&v.to_string()))
         .unwrap_or_default())
 }
 
@@ -43,7 +43,7 @@ pub(crate) async fn save_instance_settings_unlocked(
     let mut saved = settings.clone();
     let latest = original
         .as_ref()
-        .map(|v| parse_instance_settings_json(&v.to_string()))
+        .map(|v| crate::mod_toggles::parse_settings(&v.to_string()))
         .unwrap_or_default();
     let mut extras = latest.extra_fields.clone();
     extras.extend(saved.extra_fields);
