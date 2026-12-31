@@ -8,11 +8,13 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use industrialis_core::instance_settings::DisabledMod;
+use industrialis_core::instance_settings::{
+    parse_instance_settings_json, DisabledMod, InstanceSettings,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::fs_utils::exists;
-use crate::pack_files::mod_identity_from_filename;
+use crate::pack_files::{mod_identity_from_filename, without_versions};
 use crate::paths::LauncherPaths;
 use crate::settings::{load_instance_settings, save_instance_settings_unlocked};
 
@@ -31,6 +33,18 @@ pub struct InstalledMod {
 
 pub fn disabled_identities(disabled: &[DisabledMod]) -> HashSet<String> {
     disabled.iter().map(|entry| entry.identity.clone()).collect()
+}
+
+/// Reads `instance.json`. Older launchers saved mod names such as
+/// `ae2stuff-0.9.9-gtnh` and `opis-1.4.6-mapless`, maybe one for each version.
+pub(crate) fn parse_settings(raw: &str) -> InstanceSettings {
+    let mut settings = parse_instance_settings_json(raw);
+    let mut seen = HashSet::new();
+    settings.disabled_mods.retain_mut(|entry| {
+        entry.identity = without_versions(&entry.identity);
+        seen.insert(entry.identity.clone())
+    });
+    settings
 }
 
 /// The enabled filename behind a `.disabled` file.
@@ -450,6 +464,24 @@ mod tests {
         assert!(instance.join(".minecraft/mods/keep-me.jar").exists());
         assert_eq!(apply_disabled_mods(&instance, &[]).await.unwrap(), 0);
         std::fs::remove_dir_all(paths.base()).unwrap();
+    }
+
+    #[test]
+    fn names_saved_with_a_version_are_renewed_once() {
+        let settings = parse_settings(
+            r#"{"disabled_mods":[
+                {"identity":"ae2stuff-0.9.8-gtnh","filename":"ae2stuff-0.9.8-GTNH.jar"},
+                {"identity":"ae2stuff-0.9.9-gtnh","filename":"ae2stuff-0.9.9-GTNH.jar"},
+                {"identity":"opis-1.4.6-mapless","filename":"Opis-1.4.6-mapless.jar"},
+                {"identity":"mymod-client","filename":"mymod-client-1.0.jar"},
+                {"identity":"some-gtnh","filename":"some-gtnh.jar"}]}"#,
+        );
+        let names: Vec<_> = settings
+            .disabled_mods
+            .iter()
+            .map(|entry| entry.identity.as_str())
+            .collect();
+        assert_eq!(names, ["ae2stuff", "opis-mapless", "mymod-client", "some-gtnh"]);
     }
 
     #[tokio::test]

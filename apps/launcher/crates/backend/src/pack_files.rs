@@ -116,7 +116,7 @@ fn mod_patterns() -> &'static (Regex, Regex, Regex, Regex) {
 
 /// Mirrors `modIdentityFromFilename`.
 pub fn mod_identity_from_filename(filename: &str) -> String {
-    let (ext, v_prefix, rv_prefix, prerelease) = mod_patterns();
+    let (ext, ..) = mod_patterns();
     let mut name = ext
         .replace(filename.to_lowercase().as_str(), "")
         .into_owned();
@@ -125,6 +125,13 @@ pub fn mod_identity_from_filename(filename: &str) -> String {
             name = stripped.to_string();
         }
     }
+    without_versions(&name)
+}
+
+/// `opis-1.4.6-mapless` is `opis-mapless`.
+pub(crate) fn without_versions(name: &str) -> String {
+    let (_, v_prefix, rv_prefix, prerelease) = mod_patterns();
+    let is_digit = |c: char| c.is_ascii_digit();
     let looks_like_version = |segment: &str| {
         if segment.is_empty() {
             return false;
@@ -135,12 +142,35 @@ pub fn mod_identity_from_filename(filename: &str) -> String {
         if prerelease.is_match(segment) {
             return true;
         }
-        segment.starts_with(|c: char| c.is_ascii_digit())
+        segment.starts_with(is_digit)
+    };
+    let is_number = |segment: &str| {
+        segment.starts_with(is_digit)
+            || v_prefix.is_match(segment)
+            || segment
+                .strip_prefix("rv")
+                .is_some_and(|rest| rest.starts_with(is_digit))
     };
     let mut parts: Vec<&str> = name.split(['-', '_']).collect();
+    // GTNH's own builds end in it: `ae2stuff-0.9.9-GTNH.jar`.
+    if parts.len() > 2
+        && parts[parts.len() - 1] == "gtnh"
+        && looks_like_version(parts[parts.len() - 2])
+    {
+        parts.pop();
+    }
     while parts.len() > 1 && looks_like_version(parts[parts.len() - 1]) {
         parts.pop();
     }
+    // A word such as `express` only looks like a prerelease, so in the middle
+    // those count only right after a number.
+    let mut after_version = false;
+    let mut first = true;
+    parts.retain(|segment| {
+        after_version = !std::mem::take(&mut first)
+            && (is_number(segment) || (after_version && looks_like_version(segment)));
+        !after_version
+    });
     parts.join("-")
 }
 
@@ -840,8 +870,7 @@ pub async fn build_update_preview(
     let settings_raw = tokio::fs::read_to_string(instance.join("instance.json"))
         .await
         .map_err(|_| anyhow::anyhow!("instance settings are invalid"))?;
-    let settings =
-        industrialis_core::instance_settings::parse_instance_settings_json(&settings_raw);
+    let settings = crate::mod_toggles::parse_settings(&settings_raw);
     let current_version = settings.pack_version.clone();
     let disabled = crate::mod_toggles::disabled_identities(&settings.disabled_mods);
     let old_mods = list_mods(&resolve_mods_dir(instance).await).await?;
@@ -901,6 +930,20 @@ mod tests {
             "journeymap"
         );
         assert_eq!(mod_identity_from_filename("GTNH-2.8.0"), "gtnh");
+        for (name, identity) in [
+            ("ae2stuff-0.9.9-GTNH.jar", "ae2stuff"),
+            (
+                "appliedenergistics2-rv3-beta-695-GTNH.jar",
+                "appliedenergistics2",
+            ),
+            ("some-gtnh.jar", "some-gtnh"),
+            ("Opis-1.4.6-mapless.jar", "opis-mapless"),
+            ("CraftPresence-2.7.1+1.7.10-Forge.jar", "craftpresence-forge"),
+            ("Foo-1.0-beta-2-lite.jar", "foo-lite"),
+            ("Rail-Express-Core-1.0.jar", "rail-express-core"),
+        ] {
+            assert_eq!(mod_identity_from_filename(name), identity);
+        }
     }
 
     #[test]
