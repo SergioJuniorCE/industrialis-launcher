@@ -1,0 +1,76 @@
+namespace industrialis.backend
+
+const OWN_GROUPS: str = r#"{"formatVersion":1,"future":2,"groups":{"Main":{"instances":["b","gone","a"],"color":"red"},"Empty":{"hidden":true,"instances":[]}},"ungrouped":{"instances":["c"]}}"#
+
+priv fn three_instances() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for id in ["a", "b", "c"] { put("/p/instances/$id/mmc-pack.json", "{}")? }
+    put("/p/instances/a/instance.json", r#"{"name":"Mine","future":1}"#)?
+    put("/p/instances/a/.minecraft/saves/world/level.dat", "world")?
+    put("/p/instances/instgroups.json", OWN_GROUPS)?
+}
+
+priv fn grouped(paths: LauncherPaths) -> str needs { std.sys.Fs } fails { BackendError } {
+    let library = load_library(paths)?
+    let shown: Vec<str> = []
+    for group in library.groups { shown.push("$group:${std.text.join([info.id.clone() for info in library.instances if info.group == group], ",")}") }
+    std.text.join(shown, " ")
+}
+
+test "a copy is complete and joins the group, and deleting takes everything of one instance only" {
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent } {
+            three_instances()?
+            assert copy_instance(profile(), "a", " My: copy. ")? == "My__copy"
+            assert copy_instance(profile(), "a", "My: copy")? == "My__copy-2"
+            let copy = load_instance(profile(), "My__copy")?.settings
+            assert copy.name == "My: copy." && copy.pack_version == "a" && copy.cached_size_bytes > 0
+            assert text_of("/p/instances/My__copy/instance.json").contains("\"future\": 1") && text_of("/p/instances/My__copy/.minecraft/saves/world/level.dat") == "world"
+            assert load_instance(profile(), "a")?.settings.name == "Mine" && grouped(profile())? == "Empty: Main:b,a,My__copy,My__copy-2 :c"
+
+            put("/p/update-backups/a/1/manifest.json", "{}")?
+            put("/p/update-backups/b/1/manifest.json", "{}")?
+            delete_instance(profile(), "a")?
+            assert kind_of("/p/instances/a") is .None && kind_of("/p/update-backups/a") is .None && is_file("/p/update-backups/b/1/manifest.json")
+            assert grouped(profile())? == "Empty: Main:b,My__copy,My__copy-2 :c" && kind_of("/p/pack-cache/.tmp") is .None
+            // A new one with the old id doesn't land in the old group.
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            assert grouped(profile())? == "Empty: Main:b,My__copy,My__copy-2 :c,a"
+        }
+    }
+}
+
+test "copying and deleting refuse what they can't do safely" {
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent } {
+            three_instances()?
+            for (id, name) in [("..", "x"), ("gone", "x"), ("a", " "), ("a", ".."), ("a", ".hidden")] { assert (try copy_instance(profile(), id, name)) is .Err(_) }
+            for id in ["..", "", "gone", "instgroups.json"] { assert (try delete_instance(profile(), id)) is .Err(_) }
+            put("/elsewhere/mine.txt", "mine")?
+            std.sys.Fs.symlink("/elsewhere", "/p/instances/a/.minecraft/schematics")?
+            assert (try copy_instance(profile(), "a", "x")) is .Err(copied) && copied.message.contains("is a link")
+            assert (try delete_instance(profile(), "a")) is .Err(e) && e.message.contains("is a link")
+            assert text_of("/elsewhere/mine.txt") == "mine" && text_of("/p/instances/a/.minecraft/saves/world/level.dat") == "world" && known_instance_ids(profile())? == ["a", "b", "c"]
+        }
+    }
+}
+
+test "groups are changed without losing what this version doesn't know" {
+    provide { std.sys.MemFs } {
+        three_instances()?
+        let changes: Vec<(GroupChange, str)> = [
+            (.Move { id: "a", up: true }, "Empty: Main:a,b :c"), (.Move { id: "a", up: true }, "Empty: Main:a,b :c"), (.Move { id: "a", up: false }, "Empty: Main:b,a :c"),
+            (.Assign { id: "c", group: " main " }, "Empty: Main:b,a,c :"), (.Assign { id: "b", group: "New" }, "Empty: Main:a,c New:b :"),
+            (.Assign { id: "c", group: "ungrouped" }, "Empty: Main:a New:b :c"), (.Rename { old: "New", name: "Alpha" }, "Alpha:b Empty: Main:a :c"),
+            (.Rename { old: "Alpha", name: "ALPHA" }, "ALPHA:b Empty: Main:a :c"), (.Delete { group: "ALPHA" }, "Empty: Main:a :c,b"),
+        ]
+        for (change, wanted) in changes { change_groups(profile(), change)?; assert grouped(profile())? == wanted }
+        for (old, name) in [("Main", "empty"), ("Main", "Ungrouped"), ("Main", " "), ("", "main")] { assert (try change_groups(profile(), .Rename { old: old.clone(), name: name.clone() })) is .Err(_) }
+        change_groups(profile(), .Rename { old: "", name: "Rest" })?
+        change_groups(profile(), .Fold { group: "Main", folded: true })?
+        change_groups(profile(), .Fold { group: "Empty", folded: false })?
+        let library = load_library(profile())?
+        assert library.ungrouped_name == "Rest" && library.folded == ["Main"]
+        let saved = text_of("/p/instances/instgroups.json")
+        assert saved.contains("\"future\": 2") && saved.contains("\"color\": \"red\"") && saved.contains("\"formatVersion\": 1")
+    }
+}

@@ -1,0 +1,559 @@
+namespace industrialis.app
+
+@derive(Copy, Eq)
+pub enum Tab { Home, Instances, Install, Prism, Accounts, Preferences, Settings, Mods, FindMods, Packs, Files, Profiles, Backups, Log, Tasks, FindThemes, EditTheme }
+
+@derive(Copy, Eq)
+pub enum GameStatus { Starting, Running, Stopping, Updating }
+
+@derive(Eq)
+pub enum Action { Play { id: str }, Stop { id: str }, ListVersions, Install { version: str, name: str, group: str }, Change { id: str, version: str, reinstall: bool, beside: bool, dropped: Vec<str> }, Compare { id: str, version: str }, AddAccount { name: str }, DefaultAccount { id: str }, RemoveAccount { id: str },
+    ListMods { id: str }, SetMod { id: str, identity: str, enabled: bool }, AddMod { id: str, path: str }, RemoveMod { id: str, filename: str }, OpenMods { id: str }, SearchMods { id: str, query: str }, GetMod { id: str, project: str }, GetAddon { id: str, name: str },
+    ListPacks { id: str }, AddPack { id: str, path: str }, RemovePack { id: str, name: str }, OpenPacks { id: str }, ListFiles { id: str, dir: str }, OpenGameFolder { id: str, dir: str }, OpenGameFile { id: str, path: str }, SaveFile { id: str, path: str },
+    ListProfiles, SaveProfiles { profiles: Vec<industrialis.backend.ConfigProfile> }, ApplyProfile { id: str, name: str }, SetIcon { id: str, path: str }, FindModernity { id: str }, GetModernity { id: str, name: str },
+    ListBackups { id: str }, OpenBackups { id: str }, CopyLog { id: str, crash: bool }, ClearLog { id: str },
+    CheckVersions, CopyInstance { id: str, name: str }, DeleteInstance { id: str }, Group { change: industrialis.backend.GroupChange },
+    ListPrism { dir: str }, ImportPrism { dir: str, folder: str }, UseTheme { id: str }, UseJava { path: str }, FindJava, UseSlots { slots: Vec<Option<str>> },
+    SearchThemes { query: str }, GetThemes { extension: industrialis.backend.ThemeExtension }, SaveThemes { themes: Vec<std.json.Value> }, SaveTheme { id: str, name: str, colors: industrialis.core.ThemeTokens }, DeleteTheme { id: str }, SaveWindow { window: industrialis.core.LauncherWindowSettings }, SaveHex { hex: industrialis.core.HexSettings }, OpenLauncherFolder }
+
+/// What the player is doing to a group in the library.
+@derive(Eq)
+pub enum GroupStep { None, Rename { group: str }, Delete { group: str } }
+
+/// The id under which installing, updating, copying and deleting report. No instance has an empty one.
+pub const INSTALL: str = ""
+/// What [[LauncherState.doing]] says meanwhile.
+const COMPARING: str = "Comparing"
+/// The same for looking for Java. No folder can have this name.
+pub const JAVA_SEARCH: str = "?java"
+
+/// And for searching Modrinth.
+pub const MODS_SEARCH: str = "?mods"
+pub const PACKS_SEARCH: str = "?packs"
+/// And for Open VSX.
+pub const THEMES_SEARCH: str = "?themes"
+/// And for the check for new pack versions, which nobody asked for.
+pub const VERSIONS_CHECK: str = "?versions"
+
+pub enum News { Line { text: str }, Started, Versions { found: Vec<industrialis.backend.PackVersion> }, Javas { found: Vec<industrialis.backend.JavaInfo> }, Mods { id: str, query: str, found: industrialis.backend.ModCatalog }, Modernity { id: str, found: industrialis.backend.Modernity }, Themes { query: str, found: Vec<industrialis.backend.ThemeExtension> }, GotThemes { themes: Vec<std.json.Value> }, Compared { preview: industrialis.backend.UpdatePreview }, Ended { problem: Option<str> } }
+
+/// Something installed, changed, copied or deleted since the launcher was started.
+pub struct Task {
+    pub title: str
+    pub started_ns: u64
+    pub ended_ns: Option<u64> = .None
+    /// What it said, one line per step.
+    pub lines: Vec<str> = []
+    pub problem: Option<str> = .None
+}
+
+pub struct TaskEvent {
+    pub id: str
+    pub news: News
+}
+
+pub struct LauncherState {
+    pub library: industrialis.backend.Library
+    pub settings: industrialis.core.LauncherSettings
+    pub tab: Tab = .Home
+    pub selected: u64 = 0
+    /// Click handlers can't touch files, so the main loop saves this and clears it.
+    pub save_theme: Option<bool> = .None
+    /// The same for the Play button.
+    pub action: Option<Action> = .None
+    /// Instances without an entry aren't running.
+    pub games: Map<str, GameStatus> = Map.new()
+    /// The last thing to say about an instance's game: a step on the way to starting, or what went wrong.
+    pub notes: Map<str, str> = Map.new()
+    /// The instance the versions screen is for, or empty for a new one.
+    pub target: str = ""
+    /// The `target` is to stay as it is, with the new version as another instance.
+    pub beside: bool = false
+    /// The identities of the player's own mods the new version does without.
+    pub dropped: Vec<str> = []
+    /// What moving the `target` to a version does to its mods, for the versions the player asked about.
+    pub compared: Map<str, str> = Map.new()
+    /// Every pack version, once asked for.
+    pub versions: Vec<industrialis.backend.PackVersion> = []
+    /// Fetching the list, comparing, installing, updating, copying or deleting. One at a time.
+    pub install_busy: bool = false
+    /// The oldest first.
+    pub tasks: Vec<Task> = []
+    /// The one on the Activity screen with all its lines.
+    pub task_open: Option<u64> = .None
+    /// What is being done to the `target`, for the button that otherwise says Play.
+    pub doing: str = ""
+    pub group_step: GroupStep = .None
+    pub group_note: str = ""
+    pub accounts: Vec<industrialis.backend.Account> = []
+    /// What to say on the Accounts screen: why the player was sent there, or what went wrong.
+    pub account_note: str = ""
+    /// What's typed in the [[LOOSE_FIELDS]].
+    pub texts: Map<str, str> = Map.new()
+    /// As last read from the folders of the instance the Mods screen is for.
+    pub mods: Vec<industrialis.backend.InstalledMod> = []
+    pub mods_note: str = ""
+    /// The player's own mod or resource pack, the id of the instance, or the file with changes, that is deleted or dropped if they click once more, or empty.
+    pub removing: str = ""
+    /// What the last search on Modrinth found.
+    pub catalog: industrialis.backend.ModCatalog = industrialis.backend.ModCatalog {}
+    pub catalog_query: str = ""
+    pub packs: Vec<industrialis.backend.ResourcePack> = []
+    pub packs_note: str = ""
+    /// Once asked for.
+    pub modernity: industrialis.backend.Modernity = industrialis.backend.Modernity {}
+    /// The files of the folder `files_dir` of the game.
+    pub files: Vec<industrialis.backend.GameFile> = []
+    pub files_dir: str = ""
+    /// The one being edited. Without it, the Files screen shows the folder.
+    pub file: Option<OpenFile> = .None
+    pub file_note: str = ""
+    pub profiles: Vec<industrialis.backend.ConfigProfile> = []
+    /// The name of the one that's shown with its changes, or empty.
+    pub profile: str = ""
+    pub profiles_note: str = ""
+    /// As last drawn.
+    pub window_height: f32 = 800.0
+    /// The same: where each field or line of text begins, and how wide it is.
+    pub text_places: Map<str, (f32, f32)> = Map.new()
+    pub prism: Vec<industrialis.backend.PrismInstance> = []
+    /// The folder the list was read from, or empty for the usual one.
+    pub prism_dir: str = ""
+    pub prism_note: str = ""
+    /// What the last search on Open VSX found.
+    pub extensions: Vec<industrialis.backend.ThemeExtension> = []
+    pub extensions_query: str = ""
+    /// One extension is fetched at a time.
+    pub extension_busy: bool = false
+    /// Waiting to be saved by the main loop.
+    pub new_themes: Vec<std.json.Value> = []
+    /// The theme on the EditTheme screen, or empty for a new one.
+    pub own_theme: str = ""
+    /// The launch key the next key combination is for.
+    pub slot_waiting: Option<u64> = .None
+    pub preferences_note: str = ""
+    pub javas: Vec<industrialis.backend.JavaInfo> = []
+    pub java_note: str = ""
+    pub backups: Vec<industrialis.backend.WorldBackup> = []
+    pub backups_note: str = ""
+    /// The end of the log of the instance the Log screen is for.
+    pub log: industrialis.backend.GameLog = industrialis.backend.GameLog {}
+    pub log_note: str = ""
+    /// The log's newest line stays in sight until the player scrolls up.
+    pub at_end: bool = true
+    /// For the clipboard, which only the main loop can reach.
+    pub to_copy: Option<str> = .None
+    /// Pictures the window has tried to load, by path, and whether it could.
+    pub icons: Map<str, bool> = Map.new()
+    /// The launcher was asked to close with the game.
+    pub quit: bool = false
+    /// The instance whose settings, mods, backups or log are shown.
+    pub editing: str = ""
+    pub settings_note: str = ""
+    /// Shown in the library already, waiting to be saved by the main loop.
+    pub edits: Vec<Edit> = []
+    /// Saving the edits failed, so they wait for another change.
+    pub edits_refused: bool = false
+    /// The name of the field being typed in, or empty.
+    pub focus: str = ""
+    pub field: ui.TextField = ui.TextField {}
+    /// A field Tab went to, which may have to be scrolled to.
+    pub reveal: str = ""
+    pub bad_number: bool = false
+    pub caret: CaretPlace = CaretPlace {}
+    /// The element the mouse button went down on, or empty.
+    pub pressed: str = ""
+    /// How far the screen is scrolled down, in pixels.
+    pub scroll: f32 = 0.0
+    /// The system is set to show no animations.
+    pub still: bool = false
+}
+
+/// Every screen starts at its top.
+fn LauncherState.go(mut state: LauncherState, tab: Tab) { state.tab = tab; state.scroll = 0.0; state.slot_waiting = .None }
+
+priv fn LauncherState.open_for_selected(mut state: LauncherState, tab: Tab) -> bool {
+    if state.selected >= state.library.instances.len() { return false }
+    state.editing = state.library.instances[state.selected].id.clone()
+    state.go(tab)
+    true
+}
+
+fn LauncherState.open_log(mut state: LauncherState, id: str) {
+    state.editing = id.clone()
+    state.log = industrialis.backend.GameLog {}
+    state.log_note = ""
+    state.at_end = true
+    state.go(.Log)
+}
+
+/// Whether the click changed anything.
+pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
+    if !state.focus.is_empty() && id != "field.${state.focus}" { state.leave_field() }
+    state.slot_waiting = .None
+    let count = state.library.instances.len()
+    match id {
+        "nav.home" => state.go(.Home)
+        "nav.instances" => { state.go(.Instances); state.group_step = .None; state.group_note = "" }
+        "nav.accounts" => { state.go(.Accounts); state.account_note = "" }
+        "nav.tasks" => state.go(.Tasks)
+        "nav.preferences" => {
+            state.go(.Preferences)
+            state.preferences_note = ""
+            state.texts.insert(LAUNCHER_JAVA.clone(), state.settings.default_java_path.clone() ?? "")
+            state.texts.insert(WINDOW_W.clone(), "${state.settings.window.window_width}")
+            state.texts.insert(WINDOW_H.clone(), "${state.settings.window.window_height}")
+            for (name, line) in [(HEX_EYEBROW, state.settings.hex_field.eyebrow.clone()), (HEX_TITLE, state.settings.hex_field.title.clone()), (HEX_SUBTITLE, state.settings.hex_field.subtitle.clone())] { state.texts.insert(name.clone(), line.clone()) }
+        }
+        "prism.open" => {
+            state.go(.Prism)
+            if !state.install_busy { let _ = state.notes.remove(INSTALL) }
+            state.action = .Some(.ListPrism { dir: state.field_text(PRISM_DIR) })
+        }
+        "home.settings" => {
+            if !state.open_for_selected(.Settings) { return false }
+            state.settings_note = ""
+            state.group_note = ""
+            state.removing = ""
+            state.texts.insert(COPY_NAME.clone(), "${state.library.instances[state.selected].display_name()} (copy)")
+        }
+        "home.mods" => {
+            if !state.open_for_selected(.Mods) { return false }
+            state.mods = []
+            let _ = state.texts.remove(MOD_SEARCH)
+            state.mods_note = ""
+            state.removing = ""
+            state.action = .Some(.ListMods { id: state.editing.clone() })
+        }
+        "mod.find" => {
+            if state.edited() is .None { return false }
+            state.go(.FindMods)
+            if !state.install_busy { let _ = state.notes.remove(INSTALL) }
+            state.catalog = industrialis.backend.ModCatalog {}
+            let _ = state.texts.remove(FIND_MODS)
+            state.search_mods()
+        }
+        "mod.packs" => {
+            if state.edited() is .None { return false }
+            state.go(.Packs)
+            if !state.install_busy { let _ = state.notes.remove(INSTALL) }
+            let _ = state.notes.remove(PACKS_SEARCH)
+            state.packs = []
+            state.packs_note = ""
+            state.removing = ""
+            state.modernity = industrialis.backend.Modernity {}
+            state.action = .Some(.ListPacks { id: state.editing.clone() })
+        }
+        "home.files" => {
+            if !state.open_for_selected(.Files) { return false }
+            state.removing = ""
+            state.open_files()
+        }
+        "home.backups" => {
+            if !state.open_for_selected(.Backups) { return false }
+            state.backups = []
+            state.backups_note = ""
+            state.action = .Some(.ListBackups { id: state.editing.clone() })
+        }
+        "home.log" => {
+            if !state.open_for_selected(.Log) { return false }
+            state.open_log(state.editing.clone())
+        }
+        "install.open" => state.open_versions("")
+        "home.update" => {
+            if state.selected >= count || !state.can_update(state.library.instances[state.selected]) { return false }
+            state.open_versions(state.library.instances[state.selected].id.clone())
+        }
+        "theme" => state.save_theme = .Some(!state.settings.light)
+        "home.previous" => { if count == 0 { return false }; state.selected = (state.selected + count - 1) % count }
+        "home.next" => { if count == 0 { return false }; state.selected = (state.selected + 1) % count }
+        "home.play" => {
+            if state.selected >= count { return false }
+            let game = state.library.instances[state.selected].id.clone()
+            match state.games.lookup(game) {
+                .Some(.Starting) => return false
+                .Some(.Updating) => return false
+                .Some(.Stopping) => return false
+                .Some(.Running) => { state.games.insert(game.clone(), .Stopping); state.action = .Some(.Stop { id: game }) }
+                .None => {
+                    let info = state.library.instances[state.selected]
+                    if (try industrialis.backend.choose_account(info.settings, state.settings, state.accounts)) is .Err(e) {
+                        state.account_note = "Can't start ${info.display_name()}: ${e.message}"
+                        state.go(.Accounts)
+                        return true
+                    }
+                    state.games.insert(game.clone(), .Starting)
+                    let _ = state.notes.remove(game)
+                    state.action = .Some(.Play { id: game })
+                }
+            }
+        }
+        _ => {
+            for i in 0..count { if id == "instance.$i" { state.selected = i; return true } }
+            if state.click_form(id) { return true }
+            if state.install_busy || state.tab != .Install { return false }
+            if id == "install.beside" && !state.target.is_empty() { state.beside = !state.beside; return true }
+            for found in state.droppable() {
+                if id != "install.keep.${found.identity}" { continue }
+                if state.dropped.contains(found.identity) { state.dropped = [other.clone() for other in state.dropped if other != found.identity] } else { state.dropped.push(found.identity.clone()) }
+                return true
+            }
+            for i in 0..state.versions.len() {
+                if id == "version.compare.$i" && state.can_compare(i) && state.games.lookup(state.target) is .None {
+                    state.occupy(state.target.clone(), COMPARING, .Compare { id: state.target.clone(), version: state.versions[i].version.clone() })
+                    return true
+                }
+                if id != "version.$i" || !state.offers(i) || (state.beside && state.change_name(i) == "Reinstall") { continue }
+                let version = state.versions[i].version.clone()
+                if state.target.is_empty() { state.begin_install(.Install { version, name: state.field_text(INSTALL_NAME), group: state.field_text(INSTALL_GROUP) }); return true }
+                // The game may have been started since this screen was opened.
+                if state.games.lookup(state.target).is_some() { return false }
+                state.occupy(state.target.clone(), "Updating", .Change { id: state.target.clone(), version: version.clone(), reinstall: state.change_name(i) == "Reinstall", beside: state.beside, dropped: state.dropped.clone() })
+                return true
+            }
+            return false
+        }
+    }
+    true
+}
+
+/// While something is being installed, the screen stays with that.
+priv fn LauncherState.open_versions(mut state: LauncherState, target: str) {
+    state.go(.Install)
+    if state.install_busy { return }
+    if state.target != target { state.target = target.clone(); state.beside = false; let _ = state.notes.remove(INSTALL) }
+    state.dropped = []
+    state.compared = Map.new()
+    state.mods = []
+    for field in [INSTALL_NAME, INSTALL_GROUP] { let _ = state.texts.remove(field) }
+    if state.versions.is_empty() { state.begin_install(.ListVersions) } else { state.list_droppable() }
+}
+
+priv fn LauncherState.list_droppable(mut state: LauncherState) { if !state.target.is_empty() { state.action = .Some(.ListMods { id: state.target.clone() }) } }
+
+/// The player's own mods that an update can leave behind. Ones that are off stay off, so they don't matter.
+fn LauncherState.droppable(state: LauncherState) -> Vec<industrialis.backend.InstalledMod> {
+    if state.target.is_empty() || state.install_busy { return [] }
+    [found.clone() for found in state.mods if found.own && found.enabled]
+}
+
+pub fn LauncherState.can_update(state: LauncherState, info: industrialis.backend.InstanceInfo) -> bool { !info.imported_frozen() && state.games.lookup(info.id) is .None }
+
+fn LauncherState.missing_icons(state: LauncherState) -> Vec<str> {
+    let missing: Vec<str> = []
+    for info in state.library.instances { if info.icon_path is .Some(path) { if state.icons.lookup(path) is .None { missing.push(path.clone()) } } }
+    missing
+}
+
+/// The newest finished version, when the instance is on an older one.
+pub fn LauncherState.newer_for(state: LauncherState, info: industrialis.backend.InstanceInfo) -> Option<str> {
+    if info.imported_frozen() { return .None }
+    let newest: Option<str> = .None
+    for entry in state.versions {
+        if entry.version == info.settings.pack_version { return newest }
+        if entry.stable && newest is .None { newest = .Some(entry.version.clone()) }
+    }
+    .None
+}
+
+/// The pack version the instance being updated is on.
+pub fn LauncherState.target_version(state: LauncherState) -> str {
+    for info in state.library.instances { if info.id == state.target { return info.settings.pack_version.clone() } }
+    ""
+}
+
+/// Betas are left out, apart from one the instance is already on.
+pub fn LauncherState.offers(state: LauncherState, i: u64) -> bool { state.versions[i].stable || state.versions[i].version == state.target_version() }
+
+/// Not for one that has been, nor for a new instance.
+pub fn LauncherState.can_compare(state: LauncherState, i: u64) -> bool { !state.target.is_empty() && state.offers(i) && state.compared.lookup(state.versions[i].version) is .None }
+
+/// What picking a version does. They are listed newest first.
+pub fn LauncherState.change_name(state: LauncherState, i: u64) -> str {
+    if state.target.is_empty() { return "Install" }
+    let current = state.target_version()
+    if state.versions[i].version == current { return "Reinstall" }
+    for newer in 0..i { if state.versions[newer].version == current { return "Downgrade" } }
+    "Update"
+}
+
+/// Keeps an instance from being played or changed while something is done to it.
+fn LauncherState.occupy(mut state: LauncherState, id: str, doing: str, action: Action) {
+    state.target = id.clone()
+    state.doing = doing.clone()
+    state.games.insert(id.clone(), .Updating)
+    let _ = state.notes.remove(id)
+    state.begin_install(action)
+}
+
+fn LauncherState.begin_install(mut state: LauncherState, action: Action) {
+    state.install_busy = true
+    let _ = state.notes.remove(INSTALL)
+    state.action = .Some(action.clone())
+    if state.task_title(action) is .Some(title) { state.tasks.push(Task { title, started_ns: std.perf.now_ns() }) }
+}
+
+priv fn LauncherState.task_title(state: LauncherState, action: Action) -> Option<str> {
+    let name = state.target.clone()
+    for info in state.library.instances { if info.id == state.target { name = info.display_name() } }
+    match action {
+        .Install { version, .. } => .Some("Installing GT New Horizons $version")
+        .Change { version, reinstall, beside, .. } => .Some(if beside { "Installing $version beside $name" } else if reinstall { "Reinstalling $name" } else { "Changing $name to $version" })
+        .Compare { version, .. } => .Some("Comparing $name with $version")
+        .ImportPrism { folder, .. } => .Some("Importing $folder from Prism")
+        .CopyInstance { name: made, .. } => .Some("Copying $name to $made")
+        .DeleteInstance { .. } => .Some("Deleting $name")
+        .GetMod { .. } | .GetAddon { .. } => .Some("Adding a mod to $name")
+        .GetModernity { name: pack, .. } => .Some("Adding $pack to $name")
+        _ => .None
+    }
+}
+
+/// Progress of the same step replaces the line before.
+priv fn LauncherState.log_task(mut state: LauncherState, text: str) {
+    if state.tasks.is_empty() { return }
+    let i = state.tasks.len() - 1
+    if state.tasks[i].ended_ns.is_some() { return }
+    let count = state.tasks[i].lines.len()
+    if count > 0 && step_name(state.tasks[i].lines[count - 1]) == step_name(text) { state.tasks[i].lines[count - 1] = text.clone() } else { state.tasks[i].lines.push(text.clone()) }
+}
+
+priv fn LauncherState.end_task(mut state: LauncherState, problem: Option<str>) {
+    if state.tasks.is_empty() { return }
+    let i = state.tasks.len() - 1
+    if state.tasks[i].ended_ns.is_some() { return }
+    state.tasks[i].ended_ns = .Some(std.perf.now_ns())
+    state.tasks[i].problem = problem.clone()
+}
+
+/// The text up to its first number.
+priv fn step_name(text: str) -> str {
+    for i in 0..text.len() { if std.text.is_ascii_digit(text.byte(i)) { return text[0..i].clone() } }
+    text.clone()
+}
+
+/// Shows the library as it is on disk now, with the same instance selected if it's still there.
+pub fn LauncherState.show_library(mut state: LauncherState, library: industrialis.backend.Library) {
+    let selected = if state.selected < state.library.instances.len() { state.library.instances[state.selected].id.clone() } else { "" }
+    state.library = library.clone()
+    // What isn't saved yet stays on the screen.
+    for edit in state.edits { for i in 0..state.library.instances.len() { if state.library.instances[i].id == edit.id { state.library.instances[i].settings = state.library.instances[i].settings.with_value(edit.key, edit.value) } } }
+    state.selected = 0
+    for i in 0..library.instances.len() { if library.instances[i].id == selected { state.selected = i } }
+}
+
+/// Takes in what a task reported.
+pub fn LauncherState.hear(mut state: LauncherState, event: TaskEvent) {
+    match event.news {
+        .Line { text } => {
+            state.notes.insert(event.id.clone(), text.clone())
+            if event.id == INSTALL { state.log_task(text) }
+            if event.id == INSTALL && state.games.lookup(state.target) == .Some(.Updating) { state.notes.insert(state.target.clone(), text.clone()) }
+        }
+        .Javas { found } => { state.javas = found.clone(); state.java_note = if found.is_empty() { "No Java was found." } else { "" } }
+        // An answer to an earlier question comes too late.
+        .Mods { id, query, found } => { if id == state.editing && query == state.catalog_query { state.catalog = found.clone() } }
+        .Themes { query, found } => { if query == state.extensions_query { state.extensions = found.clone() } }
+        .GotThemes { themes } => state.new_themes = themes.clone()
+        .Compared { preview } => state.compared.insert(preview.version.clone(), mod_counts(preview))
+        .Modernity { id, found } => { if id == state.editing { state.modernity = found.clone() } }
+        .Versions { found } => { let _ = state.notes.remove(event.id); state.versions = found.clone() }
+        .Started => { state.games.insert(event.id.clone(), .Running); let _ = state.notes.remove(event.id) }
+        .Ended { problem } => {
+            if event.id == INSTALL {
+                state.install_busy = false
+                state.end_task(problem)
+                if state.games.lookup(state.target) == .Some(.Updating) {
+                    let _ = state.games.remove(state.target)
+                    if problem is .Some(text) { state.notes.insert(state.target.clone(), text.clone()) } else { let _ = state.notes.remove(state.target) }
+                }
+            }
+            if event.id == THEMES_SEARCH { state.extension_busy = false }
+            if event.id == VERSIONS_CHECK { let _ = state.notes.remove(event.id); return }
+            // A game that was told to stop hasn't failed.
+            let stopped = state.games.lookup(event.id) == .Some(.Stopping)
+            let _ = state.games.remove(event.id)
+            if problem is .Some(_) && !stopped { state.show_failure(event.id) } else { state.hide_finished(event.id); state.quit_after(event.id) }
+            if problem is .Some(text) && !stopped { state.notes.insert(event.id.clone(), text.clone()) } else if event.id != INSTALL { let _ = state.notes.remove(event.id) }
+            if state.tab == .FindMods && event.id == INSTALL && problem is .None { state.search_mods() }
+            if state.tab == .FindMods && event.id == MODS_SEARCH && state.action is .None { state.action = .Some(.ListMods { id: state.editing.clone() }) }
+            if state.tab == .Install && event.id == INSTALL && state.action is .None {
+                if state.doing != COMPARING { state.dropped = []; state.compared = Map.new(); state.list_droppable() } else if problem is .None { let _ = state.notes.remove(INSTALL) }
+            }
+            if state.tab == .Packs && event.id == INSTALL { state.action = .Some(.ListPacks { id: state.editing.clone() }) }
+            // An update brings other mods, and a launch turns some off.
+            if state.tab == .Mods && state.action is .None { state.action = .Some(.ListMods { id: state.editing.clone() }) }
+        }
+    }
+}
+
+priv fn mod_counts(preview: industrialis.backend.UpdatePreview) -> str {
+    if preview.added + preview.changed + preview.removed + preview.disabled == 0 { return "The pack's mods stay the same" }
+    "Mods: ${preview.added} new, ${preview.changed} changed, ${preview.removed} removed, ${preview.disabled} kept off"
+}
+
+/// Why the game failed is in its log. Someone who is typing isn't interrupted.
+priv fn LauncherState.show_failure(mut state: LauncherState, id: str) {
+    if !state.focus.is_empty() { return }
+    for info in state.library.instances {
+        if info.id != id || (info.settings.override_console && !info.settings.show_console_on_error) { continue }
+        state.open_log(id)
+        return
+    }
+}
+
+/// Only once nothing else is going on.
+priv fn LauncherState.quit_after(mut state: LauncherState, id: str) {
+    if state.games.len() > 0 || state.install_busy { return }
+    for info in state.library.instances { if info.id == id && info.settings.override_window && info.settings.quit_after_game_stop { state.quit = true } }
+}
+
+priv fn LauncherState.hide_finished(mut state: LauncherState, id: str) {
+    if state.tab != .Log || state.editing != id { return }
+    for info in state.library.instances { if info.id == id && info.settings.override_console && info.settings.auto_close_console { state.go(.Home); return } }
+}
+
+/// The cards the strip shows: `count` of them around the selected one.
+pub fn strip_start(selected: u64, total: u64, count: u64) -> u64 {
+    if total <= count { return 0 }
+    let start = if selected > count / 2 { selected - count / 2 } else { 0 }
+    std.num.min(start, total - count)
+}
+
+/// Rounds to `decimals` (1 or 2) places.
+priv fn scaled(bytes: u64, unit: u64, decimals: u64) -> str {
+    let tens: u64 = if decimals == 2 { 100 } else { 10 }
+    // Split first: a huge size times 100 would overflow.
+    let part = (bytes % unit * tens + unit / 2) / unit
+    let whole = bytes / unit + part / tens
+    let rest = part % tens
+    if decimals == 2 && rest < 10 { "$whole.0$rest" } else { "$whole.$rest" }
+}
+
+pub fn format_bytes(bytes: u64) -> str {
+    let kb: u64 = 1024
+    if bytes >= kb * kb * kb { return "${scaled(bytes, kb * kb * kb, 2)} GB" }
+    if bytes >= kb * kb { return "${scaled(bytes, kb * kb, 1)} MB" }
+    if bytes >= kb { return "${scaled(bytes, kb, 1)} KB" }
+    "$bytes B"
+}
+
+/// `#rgb`, `#rrggbb` or `#rrggbbaa`; black for anything else.
+pub fn hex_color(value: str) -> bloodui.Rgba {
+    if !industrialis.core.validate_hex_color(value) { return bloodui.rgb(0) }
+    let n: u32 = 0
+    for i in 1..value.len() {
+        let c = value.byte(i)
+        let digit: u8 = if c <= 57 { c - 48 } else if c <= 70 { c - 55 } else { c - 87 }
+        n = n * 16 + digit.to_u32()
+        if value.len() == 4 { n = n * 16 + digit.to_u32() }
+    }
+    if value.len() == 9 { bloodui.rgba(n) } else { bloodui.rgb(n) }
+}
+
+pub fn LauncherState.tokens(state: LauncherState) -> industrialis.core.ThemeTokens {
+    let tokens = state.settings.tokens()
+    // The whole launcher shows what's being made.
+    if state.tab == .EditTheme { for (key, value) in state.theme_colors().pairs() { if industrialis.core.validate_hex_color(value) { let _ = tokens.set(key, value) } } }
+    tokens
+}

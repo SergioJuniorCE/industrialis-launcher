@@ -1,0 +1,157 @@
+/// Named sets of changes to config files, which can be put into any instance. Only the values change, so comments, order
+/// and everything else in the files stay. The Rust launcher shares the list.
+namespace industrialis.backend
+
+@derive(Eq)
+pub struct ConfigEdit {
+    /// Inside `.minecraft`.
+    pub file: str
+    /// As it's written in the file, without `B:` and the like or quotes.
+    pub key: str
+    pub value: str
+}
+
+@derive(Eq)
+pub struct ConfigProfile {
+    pub name: str
+    pub edits: Vec<ConfigEdit>
+}
+
+priv struct EditedFile { path: str, old: str, new: str }
+
+/// What the list starts with.
+priv fn starting_profiles() -> Vec<ConfigProfile> {
+    let edits = [ConfigEdit { file: file.clone(), key: key.clone(), value: value.clone() } for (file, key, value) in [
+        ("config/GregTech/Pollution.cfg", "Activate Pollution", "false"), ("config/GregTech/WorldGeneration.cfg", "generateUndergroundDirtGen", "false"),
+        ("config/GregTech/WorldGeneration.cfg", "generateUndergroundGravelGen", "false"), ("config/rwg2.cfg", "Generate Caves", "false"), ("config/RWG.cfg", "Generate Caves", "false"),
+        ("serverutilities/server/ranks.txt", "serverutilities.claims.max_chunks", "1000"), ("serverutilities/serverutilities.cfg", "chunk_claiming", "true"),
+    ]]
+    [ConfigProfile { name: "GTNH quiet defaults", edits }]
+}
+
+pub fn load_profiles(paths: LauncherPaths) -> Vec<ConfigProfile> needs { std.sys.Fs } fails { BackendError } {
+    let .Some(doc) = read_object(paths.config_profiles_path())? else { return starting_profiles() }
+    if (number_at(doc, "version") ?? 1) > 1 { fail BackendError { message: "The config profiles are from a newer launcher." } }
+    let found: Vec<ConfigProfile> = []
+    for item in list_at(doc, "profiles") {
+        let edits = [ConfigEdit { file: text_at(edit, ["file"]) ?? "", key: text_at(edit, ["key"]) ?? "", value: text_at(edit, ["value"]) ?? "" } for edit in list_at(item, "overrides")]
+        found.push(ConfigProfile { name: text_at(item, ["name"]) ?? "", edits })
+    }
+    check_profiles(found)?
+    found
+}
+
+pub fn save_profiles(paths: LauncherPaths, profiles: Vec<ConfigProfile>) needs { std.sys.Fs } fails { BackendError } {
+    check_profiles(profiles)?
+    // One that can't be read isn't written over.
+    let _ = load_profiles(paths)?
+    let rows: Vec<std.json.Value> = []
+    for profile in profiles {
+        let edits: Vec<std.json.Value> = []
+        for edit in profile.edits {
+            let o = std.json.object()
+            o.push("file", text(edit.file))
+            o.push("key", text(edit.key))
+            o.push("value", text(edit.value))
+            edits.push(o.finish())
+        }
+        let o = std.json.object()
+        o.push("name", text(profile.name))
+        o.push("overrides", .List { items: edits.items })
+        rows.push(o.finish())
+    }
+    let doc = std.json.object()
+    doc.push("version", std.json.Value.from_u64(1))
+    doc.push("profiles", .List { items: rows.items })
+    write_document(paths.config_profiles_path(), doc.finish())?
+}
+
+priv fn check_profiles(profiles: Vec<ConfigProfile>) fails { BackendError } {
+    let names: Vec<str> = []
+    for profile in profiles {
+        let name = profile.name.trim().lower()
+        if name.is_empty() { fail BackendError { message: "A config profile needs a name." } }
+        if names.contains(name) { fail BackendError { message: "There are two config profiles named ${profile.name}." } }
+        names.push(name)
+        for edit in profile.edits {
+            if edit.key.trim().is_empty() || edit.value.contains("\n") || edit.value.contains("\r") { fail BackendError { message: "A change needs the name of a setting, and a value on one line." } }
+            if edit.file.trim().is_empty() || edit.file.contains("\\") || escapes(edit.file) { fail BackendError { message: "Write the file as a path inside .minecraft with forward slashes, such as config/GregTech/Pollution.cfg." } }
+        }
+    }
+}
+
+/// Changes all the files or none. What the pack doesn't have any more is left out. Returns what to tell the player.
+pub fn apply_profile(paths: LauncherPaths, id: str, name: str) -> str needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    refuse_running(paths, id)?
+    let instance = paths.instance_dir(id)
+    let files: Vec<EditedFile> = []
+    let missing: Vec<str> = []
+    let done: u64 = 0
+    let known = false
+    for profile in load_profiles(paths)? {
+        if profile.name != name { continue }
+        known = true
+        for edit in profile.edits {
+            if edit_file(unlinked(instance, ".minecraft/${edit.file}")?, edit, mut files)? { done += 1 } else { missing.push("${edit.key} in ${edit.file}") }
+            // The kept copy is put back over the game's at every start.
+            let _ = edit_file(unlinked(instance, "persistent-minecraft/${edit.file}")?, edit, mut files)?
+        }
+    }
+    if !known { fail BackendError { message: "There is no config profile named $name." } }
+    for i in 0..files.len() {
+        if (try write_if_changed(files[i].path, std.bytes.of_str(files[i].new))) is .Err(e) {
+            let stuck: Vec<str> = []
+            for k in 0..i { if (try write_if_changed(files[k].path, std.bytes.of_str(files[k].old))) is .Err(_) { stuck.push(files[k].path.clone()) } }
+            fail BackendError { message: if stuck.is_empty() { "${e.message} Nothing was changed." } else { "${e.message} These files stay changed: ${std.text.join(stuck, ", ")}" } }
+        }
+    }
+    update_instance_settings(paths, id) { mut settings => settings.config_profile = .Some(name.clone()) }?
+    let rest = if missing.is_empty() { "" } else { " Not found in this pack: ${std.text.join(missing, ", ")}" }
+    "$name: $done of ${done + missing.len()} settings are set.$rest"
+}
+
+/// Whether the file has the setting. The change goes on top of the ones made to the same file before.
+priv fn edit_file(path: str, edit: ConfigEdit, mut files: Vec<EditedFile>) -> bool needs { std.sys.Fs } fails { BackendError } {
+    if !is_file(path) { return false }
+    let at = files.len()
+    for i in 0..files.len() { if files[i].path == path { at = i } }
+    if at == files.len() {
+        let raw = read_bytes(path)?
+        let old = std.bytes.to_str(raw.view_of()) catch { std.Malformed => fail BackendError { message: "$path isn't text in UTF-8." } }
+        files.push(EditedFile { path: path.clone(), old: old.clone(), new: old.clone() })
+    }
+    let (changed, count) = with_value(files[at].new, edit.key, edit.value)
+    files[at].new = changed
+    count > 0
+}
+
+/// Gives the setting its value on every line that has it, and leaves the rest of the line alone.
+priv fn with_value(content: str, key: str, value: str) -> (str, u64) {
+    let count: u64 = 0
+    let lines: Vec<str> = []
+    for line in content.split("\n") {
+        let start = value_start(line, key)
+        if start is .Some(from) {
+            count += 1
+            let end = line.len()
+            while end > from && (line.byte(end - 1) == 32 || line.byte(end - 1) == 9 || line.byte(end - 1) == 13) { end -= 1 }
+            lines.push("${line[0..from]}$value${line[end..line.len()]}")
+        } else { lines.push(line.clone()) }
+    }
+    (std.text.join(lines, "\n"), count)
+}
+
+/// Where the value begins on a line for that setting: `B:key=value`, `"key"=value` or `key: value`.
+priv fn value_start(line: str, key: str) -> Option<u64> {
+    let start = line.trim()
+    if start.starts_with("#") || start.starts_with("//") { return .None }
+    let at = line.find("=") catch { std.NotFound => line.find(":") catch { std.NotFound => return .None } }
+    let name = line[0..at].clone().trim()
+    if name.len() > 2 && name.byte(1) == 58 { name = name[2..name.len()].clone().trim() }
+    if name.len() > 1 && name.starts_with("\"") && name.ends_with("\"") { name = name[1..name.len() - 1].clone() }
+    if name.is_empty() || name != key { return .None }
+    let from = at + 1
+    while from < line.len() && (line.byte(from) == 32 || line.byte(from) == 9) { from += 1 }
+    .Some(from)
+}

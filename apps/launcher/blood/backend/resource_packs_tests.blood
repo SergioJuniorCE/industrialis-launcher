@@ -1,0 +1,54 @@
+namespace industrialis.backend
+
+const META: str = r#"{"pack":{"pack_format":1,"description":""}}"#
+
+priv fn asset(name: str, content: Vec<u8>, tag: str) -> str {
+    "{\"name\":\"$name\",\"browser_download_url\":\"$MODERNITY/releases/download/$tag/$name\",\"size\":${content.len()},\"digest\":\"sha256:${std.enc.hex_32(std.crypto.sha256(content.view_of()))}\"}"
+}
+
+test "a resource pack is added without the folder around it, and removed unless the game's copy was changed" {
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs } {
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            put("/p/instances/a/.minecraft/resourcepacks/Shipped.zip", "x")?
+            for (name, raw) in [("Good.zip", zipped([("x/pack.mcmeta", META), ("x/assets/a.png", "a")])?), ("Flat.zip", zipped([("pack.mcmeta", META)])?), ("New.zip", zipped([("pack.mcmeta", "{\"pack\":{\"pack_format\":15}}")])?), ("Mod.zip", zipped([("a.class", "")])?), ("shipped.ZIP", zipped([("pack.mcmeta", META)])?)] {
+                std.sys.Fs.write("/$name", raw)?
+            }
+            put("/Broken.zip", "no")?
+            for name in ["New.zip", "Mod.zip", "shipped.ZIP", "Broken.zip", "Gone.zip"] { assert (try add_resource_pack(profile(), "a", "/$name")) is .Err(_) }
+            assert add_resource_pack(profile(), "a", " \"/Good.zip\" ")? == "Good.zip" && add_resource_pack(profile(), "a", "/Flat.zip")? == "Flat.zip"
+            let inside = zip.Archive.from_bytes(std.sys.Fs.read("/p/instances/a/.minecraft/resourcepacks/Good.zip")?.view_of())?
+            assert [entry.path.clone() for entry in inside.entries()] == ["pack.mcmeta", "assets/a.png"]
+            assert [(pack.name.clone(), pack.own) for pack in list_resource_packs(profile(), "a")?] == [("Flat.zip", true), ("Good.zip", true), ("Shipped.zip", false)]
+            put("/p/instances/a/.minecraft/resourcepacks/Flat.zip", "mine")?
+            for name in ["Flat.zip", "Shipped.zip", "../../instance.json"] { assert (try remove_resource_pack(profile(), "a", name)) is .Err(_) }
+            remove_resource_pack(profile(), "a", "Good.zip")?
+            assert [pack.name.clone() for pack in list_resource_packs(profile(), "a")?] == ["Flat.zip", "Shipped.zip"] && !is_file("/p/instances/a/persistent-minecraft/.industrialis-content/resourcepacks/Good.zip.json")
+        }
+    }
+}
+
+test "Modernity files come from the newest release for the pack's version" {
+    let pack = zipped([("pack.mcmeta", META)])?
+    let mod: Vec<u8> = [1, 2, 3]
+    let tag = "weekly-29x-2026-12-28"
+    let list = "[{\"tag_name\":\"weekly-2.9.x-2026-10-01\",\"published_at\":\"2026-10-01\",\"assets\":[]},{\"tag_name\":\"weekly-28x-2027-01-01\",\"published_at\":\"2027-01-01\",\"assets\":[]},{\"tag_name\":\"$tag\",\"published_at\":\"2026-12-28\",\"assets\":[${asset("Modernity-29x-65a.zip", pack, tag)},${asset("myctmlib-1.6.3-292.jar", mod, tag)},${asset("Modernity-Bad.zip", mod, "other")},${asset("Tool.jar", mod, tag)},${asset("Modernity-GTNH-UI.zip", mod, tag)}]}]"
+    let pages = web(Map.new()).with_route(http.StubRoute.text(.Get, .Url { url: MODERNITY_RELEASES }, 200u16, list))
+    // The UI pack is not what the release says it is.
+    for (name, body) in [("Modernity-29x-65a.zip", pack.clone()), ("myctmlib-1.6.3-292.jar", mod), ("Modernity-GTNH-UI.zip", pack)] { pages = pages.with_route(http.StubRoute.ok(.Get, .Url { url: "$MODERNITY/releases/download/$tag/$name" }, 200u16, http.ClientHeaders.new(), body.clone())) }
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, LaunchLog.Silent, http.Client.Stub(pages) } {
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            put("/p/instances/a/instance.json", r#"{"pack_version":"2.9.0-beta-1"}"#)?
+            let found = find_modernity(profile(), "a")?
+            assert found.tag == tag && [file.title.clone() for file in found.files] == ["Modernity", "MyCTMLib", "Modernity UI"] && found.left_out == ["Modernity-Bad.zip", "Tool.jar"]
+            for file in ["Modernity-GTNH-UI.zip", "Tool.jar"] { assert (try add_modernity(profile(), "a", file)) is .Err(_) }
+            assert list_resource_packs(profile(), "a")?.is_empty()
+            for file in ["Modernity-29x-65a.zip", "myctmlib-1.6.3-292.jar"] { add_modernity(profile(), "a", file)?; assert (try add_modernity(profile(), "a", file)) is .Err(e) && e.message.contains("already there") }
+            assert list_resource_packs(profile(), "a")?.len() == 1 && list_mods(profile(), "a")?.len() == 1
+            assert text_of("/p/instances/a/persistent-minecraft/.industrialis-content/resourcepacks/Modernity-29x-65a.zip.json").contains("\"pack_series\": \"2.9\"")
+            put("/p/instances/b/mmc-pack.json", "{}")?
+            assert (try find_modernity(profile(), "b")) is .Err(_)
+        }
+    }
+}

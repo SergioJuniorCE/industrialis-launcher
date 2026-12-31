@@ -1,0 +1,131 @@
+namespace industrialis.backend
+
+priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
+priv fn merged(raw: Vec<u8>) -> str { std.text.from_utf8_lossy(raw.view_of()) }
+
+test "the pack's version replaces the saved one and nothing else" {
+    let pack = bytes("# Pack\ngeneral {\n    S:ModPackVersion=2.9.1\n    S:ModPackVersion=2.9.2\n}\n")
+    let user = bytes("general {\r\n    B:Custom=true\r\n  S:\"ModPackVersion\" = 2.9.0  \r\n    S:Multiline <\r\n        S:ModPackVersion=inside\r\n     > # end\r\n    S:Template=a {\r\n}\r\nother {\r\n    S:ModPackVersion=other\r\n}\r\n")
+    let raw = bytes("# Caf")
+    raw.push(0xE9)
+    raw.push(10)
+    for b in user { raw.push(b) }
+    let out = merge_pack_version_config(raw, pack)
+    assert out[5] == 0xE9
+    assert merged(out[7..out.len()].to_vec()) == merged(user).replace("= 2.9.0  ", "=2.9.2")
+    assert merged(merge_pack_version_config(bytes("general {\r    # S:ModPackVersion=1\r    B:T=true\r}\r"), pack)) == "general {\r    # S:ModPackVersion=1\r    B:T=true\r    S:ModPackVersion=2.9.2\r}\r"
+    assert merged(merge_pack_version_config(bytes("other {\n}"), pack)) == "other {\n}\ngeneral {\n    S:ModPackVersion=2.9.2\n}\n"
+    assert merged(merge_pack_version_config(bytes(" \n"), pack)) == merged(pack)
+    assert merged(merge_pack_version_config(user, bytes("none"))) == merged(user)
+}
+
+test "the core mod's version is replaced or added" {
+    let pack = bytes("displayedModpackVersion=2.9.2\nother=false\n")
+    assert merged(merge_coremod_version(bytes("# a\r\ndisplayedModpackVersion = 2.9.0\r\nflag=true\r\n"), pack)) == "# a\r\ndisplayedModpackVersion = 2.9.2\r\nflag=true\r\n"
+    assert merged(merge_coremod_version(bytes("flag=true"), pack)) == "flag=true\ndisplayedModpackVersion=2.9.2\n"
+}
+
+test "microblocks the player added are kept, and ones the pack dropped are not" {
+    let pack = bytes("\"minecraft:stone\":0\n\"et:black\"\n")
+    let user = bytes("# x\n\"minecraft:stone\":0\n\"old:gone\":0\n\"my:range\":0-5\n\"my:marble\":0-3,7\nodd line\n")
+    assert merged(merge_microblocks(user, pack, bytes("\"old:gone\":0\n\"my:range\":0-3\n"))) == "\"minecraft:stone\":0\n\"et:black\"\n\"my:range\":4-5\n\"my:marble\":0-3,7\nodd line\n"
+    assert merged(merge_microblocks(bytes("\"minecraft:stone\":0\n"), pack, [])) == merged(pack)
+}
+
+test "mod names lose their version" {
+    for (name, identity) in [("AppleCore-1.12.2-3.4.0.jar", "applecore"), ("ThaumicTinkerer-2.3-1.7.10-164347588.jar", "thaumictinkerer"), ("mymod-client-1.0.jar", "mymod-client"), ("journeymap-1.12.2-5.7.1.zip", "journeymap"), ("Opis-1.4.6-mapless.jar", "opis-mapless"), ("CraftPresence-2.7.1+1.7.10-Forge.jar", "craftpresence-forge"), ("Foo-1.0-beta-2-lite.jar", "foo-lite"), ("Rail-Express-Core-1.0.jar", "rail-express-core"), ("GTNH-2.8.0", "gtnh"), ("a_mod-v2-rv3-beta.jar", "a-mod"), ("ae2stuff-0.9.9-GTNH.jar", "ae2stuff"), ("appliedenergistics2-rv3-beta-695-GTNH.jar", "appliedenergistics2"), ("some-gtnh.jar", "some-gtnh")] {
+        assert mod_identity(name) == identity
+    }
+}
+
+test "names saved with a version are renewed once" {
+    provide { std.sys.MemFs } {
+        put("/p/instances/a/instance.json", r#"{"disabled_mods":[{"identity":"ae2stuff-0.9.8-gtnh","filename":"ae2stuff-0.9.8-GTNH.jar"},{"identity":"ae2stuff-0.9.9-gtnh","filename":"ae2stuff-0.9.9-GTNH.jar"},{"identity":"opis-1.4.6-mapless","filename":"Opis-1.4.6-mapless.jar"},{"identity":"mymod-client","filename":"mymod-client-1.0.jar"},{"identity":"some-gtnh","filename":"some-gtnh.jar"}]}"#)?
+        let mods = load_instance(LauncherPaths { base: "/p" }, "a")?.settings.disabled_mods
+        assert [entry.identity.clone() for entry in mods] == ["ae2stuff", "opis-mapless", "mymod-client", "some-gtnh"]
+    }
+}
+
+test "saved files, mods and pack versions are in place before a launch" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let paths = LauncherPaths { base: "/p" }
+        let game = "/p/instances/a/GTNH/.minecraft"
+        put("/p/instances/a/instance.json", "{\"name\":\"A\",\"future\":1}")?
+        put("/p/instances/a/GTNH/mmc-pack.json", "{}")?
+        put("/p/instances/a/GTNH/config/gadomancy.cfg", "B:ancientStoneRecipes=false")?
+        put("$game/config/$VERSION_LABEL", "GTNH 2.9.2")?
+        put("$game/config/$VERSION_CONFIG", "general {\n    S:ModPackVersion=2.9.2\n}\n")?
+        put("$game/mods/Bad-2.0.jar", "new")?
+        let saved = "/p/instances/a/persistent-minecraft"
+        put("$saved/config/$VERSION_LABEL", "GTNH 2.9.0")?
+        put("$saved/config/$VERSION_CONFIG", "general {\n    B:Mine=true\n    S:ModPackVersion=2.9.0\n}\n")?
+        put("$saved/config/my.cfg", "mine")?
+        put("$saved/saves/w/level.dat", "never")?
+        put("$saved/mods/Mine-1.jar", "mod")?
+        put("$saved/mods/Bad-1.0.jar.disabled", "old")?
+        recover_disabled_mods(paths, "a")?
+        let settings = load_instance(paths, "a")?.settings
+        assert settings.disabled_mods.len() == 1 && settings.disabled_mods[0].identity == "bad"
+        assert std.sys.Fs.read_text("/p/instances/a/instance.json")?.contains("\"future\": 1")
+        for _ in 0..2 {
+            flatten_nested_pack("/p/instances/a")?
+            prepare_configs("/p/instances/a", false)?
+            restore_custom_mods("/p/instances/a", settings.disabled_mods)?
+            restore_saved_files("/p/instances/a", [])?
+            apply_disabled_mods("/p/instances/a", settings.disabled_mods)?
+        }
+        let active = "/p/instances/a/.minecraft"
+        assert !std.sys.Fs.exists("/p/instances/a/GTNH")?
+        assert std.sys.Fs.read_text("$active/config/gadomancy.cfg")? == "B:ancientStoneRecipes=true"
+        assert std.sys.Fs.read_text("$active/config/$VERSION_LABEL")? == "GTNH 2.9.2"
+        assert std.sys.Fs.read_text("$active/config/$VERSION_CONFIG")? == "general {\n    B:Mine=true\n    S:ModPackVersion=2.9.2\n}\n"
+        assert std.sys.Fs.read_text("$active/config/my.cfg")? == "mine"
+        assert !std.sys.Fs.exists("$active/saves")?
+        assert std.sys.Fs.exists("$active/mods/Mine-1.jar")? && std.sys.Fs.exists("$active/mods/Bad-2.0.jar.disabled")?
+        assert !std.sys.Fs.exists("$active/mods/Bad-2.0.jar")? && !std.sys.Fs.exists("$active/mods/Bad-1.0.jar.disabled")?
+    }
+}
+
+test "running games are saved beside rows this version can't read" {
+    provide { std.sys.MemFs } {
+        let paths = LauncherPaths { base: "/p" }
+        put("/p/running-game-pids.json", "{\"x\":{\"pid\":\"no\",\"keep\":true},\"old\":{\"pid\":7,\"creation_id\":\" c \"}}")?
+        let session = GameSession { capture_id: "c", started_at_ms: 1000, record_time: true, stdout_offset: 5 }
+        save_running_game(paths, "a", .Some(RunningGame { id: "a", pid: 9u32, creation_id: "t", session: .Some(session.clone()) }))?
+        let games = load_running_games(paths)?
+        assert games.len() == 2 && games[0].creation_id == "c" && games[1].pid == 9u32
+        assert (games[1].session.clone() ?? session).stdout_offset == 5
+        save_running_game(paths, "a", .None)?
+        assert std.sys.Fs.read_text("/p/running-game-pids.json")?.contains("\"keep\": true") && load_running_games(paths)?.len() == 1
+        put("/p/running-game-pids.json", "broken")?
+        assert (try save_running_game(paths, "a", .None)) is .Err(_)
+        assert std.sys.Fs.read_text("/p/running-game-pids.json")? == "broken"
+    }
+}
+
+test "play time already counted isn't counted again" {
+    provide { std.sys.MemFs } {
+        let paths = LauncherPaths { base: "/p" }
+        put("/p/instances/a/instance.json", "{\"total_play_seconds\":100}")?
+        let session = GameSession { capture_id: "c", started_at_ms: 1000, record_time: true }
+        for ended in [6000u64, 11000, 11000] { record_play_time(paths, "a", session, ended)? }
+        assert load_instance(paths, "a")?.settings.total_play_seconds == 110
+    }
+}
+
+test "output is read by whole lines, and an old log is cut at a line" {
+    provide { std.sys.MemFs } {
+        put("/o/out", "one\r\ntw")?
+        let tail = Tail { path: "/o/out", stream: "stdout", offset: 0, pending: std.bytes.Bytes.with_capacity(0) }
+        assert tail.read_lines(false)? == ["one"]
+        put("/o/out", "one\r\ntwo\n\nthree")?
+        assert tail.read_lines(false)? == ["two"]
+        assert tail.read_lines(true)? == ["three"] && tail.offset == 15
+        put("/o/log", "")?
+        let line = log_line("stdout", "x".repeat(1000))
+        let big = line.repeat(LOG_LIMIT / line.len() + 1)
+        append_log("/o/log", big)?
+        let kept = std.sys.Fs.read_text("/o/log")?
+        assert kept.len() <= LOG_KEPT && kept.len() > LOG_KEPT - line.len() - 1 && kept.starts_with("{\"stream\"")
+    }
+}

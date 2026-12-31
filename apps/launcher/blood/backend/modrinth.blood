@@ -1,0 +1,233 @@
+/// Finds mods on Modrinth for an instance's own Minecraft version and mod loader, and adds them to the player's mods.
+namespace industrialis.backend
+
+const MODRINTH: str = "https://api.modrinth.com/v2"
+const MODRINTH_FILES: str = "https://cdn.modrinth.com/data"
+const MOD_DOWNLOAD_LIMIT: u64 = 128 * MB
+const MODS_AT_ONCE: u64 = 64
+
+pub struct ModProject {
+    pub id: str
+    pub name: str
+    pub author: str
+    pub description: str
+    pub downloads: u64
+}
+
+pub struct ModCatalog {
+    /// The 20 that match best. shortcut: no further pages; add them if searching by name isn't enough
+    pub projects: Vec<ModProject> = []
+    /// Ids of the projects this instance already has a mod from.
+    pub installed: Vec<str> = []
+}
+
+priv struct GameTarget { version: str, loaders: Vec<str> }
+
+priv struct ModNeed { project: str, version: str }
+
+priv struct ModFile {
+    project: str
+    id: str
+    name: str
+    number: str
+    release: bool
+    published: str
+    filename: str
+    url: str
+    size: u64
+    sha512: str
+    sha1: str
+    needs: Vec<ModNeed> = []
+    conflicts: Vec<str> = []
+}
+
+/// An empty query lists the most downloaded.
+pub fn search_mods(paths: LauncherPaths, id: str, query: str) -> ModCatalog needs { http.Client, std.sys.Fs } fails { BackendError } {
+    let target = game_target(paths, id)?
+    let loaders = std.text.join(["\"categories:$loader\"" for loader in target.loaders], ",")
+    let facets = "[[\"project_type:mod\"],[\"versions:${target.version}\"],[$loaders]]"
+    let words = query.trim()
+    let doc = ask_modrinth("search?limit=20&index=${if words.is_empty() { "downloads" } else { "relevance" }}&query=${escaped(words)}&facets=${escaped(facets)}")?
+    let catalog = ModCatalog { installed: installed_projects(paths, id)? }
+    for hit in list_at(doc, "hits") {
+        let project = ModProject { id: text_at(hit, ["project_id"]) ?? "", name: text_at(hit, ["title"]) ?? "", author: text_at(hit, ["author"]) ?? "", description: text_at(hit, ["description"]) ?? "", downloads: number_at(hit, "downloads") ?? 0 }
+        if valid_key(project.id) && !project.name.is_empty() { catalog.projects.push(project) }
+    }
+    catalog
+}
+
+/// Adds the newest fitting file of a project and of every mod it requires, all or none. Returns the files' names.
+pub fn add_modrinth_mod(paths: LauncherPaths, id: str, project: str) -> Vec<str> needs { http.Client, std.sys.Fs, std.sys.Process, Kernel, LaunchLog } fails { BackendError } {
+    let target = game_target(paths, id)?
+    refuse_running(paths, id)?
+    let files = plan_mods(paths, id, target, project)?
+    let downloaded: Vec<Vec<u8>> = []
+    for file in files {
+        stop_if_closing()?
+        LaunchLog.line("Downloading ${file.filename}…")
+        let raw = fetch(file.url, file.size)?
+        if raw.len() != file.size || !matches(file, raw) { fail BackendError { message: "${file.filename} was damaged on the way. Nothing was added." } }
+        downloaded.push(raw)
+    }
+    refuse_running(paths, id)?
+    let instance = paths.instance_dir(id)
+    let writes: Vec<(str, Vec<u8>)> = []
+    for i in 0..files.len() {
+        let file = files[i]
+        let note = source_note("https://modrinth.com/mod/${file.project}", file.number, file.url, downloaded[i], .None, "modrinth", file.project, file.id)
+        writes.push(("persistent-minecraft/.industrialis-content/mods/${file.filename}.json", note))
+        writes.push(("persistent-minecraft/mods/${file.filename}", downloaded[i].clone()))
+    }
+    place_files(instance, writes)?
+    [file.filename.clone() for file in files]
+}
+
+priv fn plan_mods(paths: LauncherPaths, id: str, target: GameTarget, project: str) -> Vec<ModFile> needs { http.Client, std.sys.Fs, LaunchLog } fails { BackendError } {
+    let have = installed_projects(paths, id)?
+    let present: Map<str, str> = Map.new()
+    for entry in list_mods(paths, id)? { present.insert(entry.identity.clone(), entry.name()) }
+    let files: Vec<ModFile> = []
+    let queue: Vec<ModNeed> = [ModNeed { project: project.clone(), version: "" }]
+    let i: u64 = 0
+    while i < queue.len() {
+        stop_if_closing()?
+        let wanted = queue[i].clone()
+        i += 1
+        if [file.project.clone() for file in files].contains(wanted.project) { continue }
+        LaunchLog.line("Looking for the right file…")
+        let file = pick_file(target, wanted)?
+        if [other.project.clone() for other in files].contains(file.project) { continue }
+        let identity = mod_identity(file.filename)
+        let there: Option<str> = if have.contains(file.project) { .Some(file.name.clone()) } else { present.lookup(identity) }
+        if there is .Some(name) {
+            // What a mod needs may already be in the pack.
+            if files.is_empty() { fail BackendError { message: "$name is already there. Remove it first to add another version." } }
+            continue
+        }
+        for other in files { if mod_identity(other.filename) == identity { fail BackendError { message: "${file.filename} and ${other.filename} can't be used together." } } }
+        for need in file.needs { queue.push(need.clone()) }
+        files.push(file)
+        if files.len() > MODS_AT_ONCE { fail BackendError { message: "This needs too many other mods." } }
+    }
+    let total: u64 = 0
+    for file in files { total += file.size }
+    if total > 4 * MOD_DOWNLOAD_LIMIT { fail BackendError { message: "This needs too many other mods." } }
+    for file in files {
+        for conflict in file.conflicts {
+            if conflict == file.project { continue }
+            if have.contains(conflict) { fail BackendError { message: "${file.name} doesn't work with a mod that's already there." } }
+            for other in files { if other.project == conflict { fail BackendError { message: "${file.name} and ${other.name} don't work together." } } }
+        }
+    }
+    files
+}
+
+/// The file with that id, or the project's newest. A finished release goes before a beta.
+priv fn pick_file(target: GameTarget, wanted: ModNeed) -> ModFile needs { http.Client } fails { BackendError } {
+    if !valid_key(if wanted.version.is_empty() { wanted.project } else { wanted.version }) { fail odd_answer() }
+    if !wanted.version.is_empty() {
+        let .Some(file) = parse_mod_file(ask_modrinth("version/${wanted.version}")?, target) else { fail BackendError { message: "A mod this one needs has no file for Minecraft ${target.version}." } }
+        if file.id != wanted.version || (!wanted.project.is_empty() && file.project != wanted.project) { fail odd_answer() }
+        return file
+    }
+    let loaders = std.text.join(["\"$loader\"" for loader in target.loaders], ",")
+    let doc = ask_modrinth("project/${wanted.project}/version?loaders=${escaped("[$loaders]")}&game_versions=${escaped("[\"${target.version}\"]")}")?
+    let best: Option<ModFile> = .None
+    if doc is .List { items } {
+        for i in 0..items.len() {
+            let .Some(file) = parse_mod_file(items[i], target) else { continue }
+            if file.project != wanted.project { continue }
+            if best is .Some(chosen) { if (file.release, file.published.clone()) <= (chosen.release, chosen.published.clone()) { continue } }
+            best = .Some(file)
+        }
+    }
+    let .Some(file) = best else { fail BackendError { message: "This mod, or one it needs, has no file for Minecraft ${target.version} with ${std.text.join(target.loaders, " or ")}." } }
+    file
+}
+
+/// `.None` for a file that doesn't fit the game or that can't be trusted to be what it says.
+priv fn parse_mod_file(doc: std.json.Value, target: GameTarget) -> Option<ModFile> {
+    if !texts_at(doc, "game_versions").contains(target.version) { return .None }
+    let fits = false
+    for loader in texts_at(doc, "loaders") { if target.loaders.contains(loader) { fits = true } }
+    let files = list_at(doc, "files")
+    if !fits || files.is_empty() { return .None }
+    let chosen = files[0].clone()
+    for file in files { if file.get_view("primary") is .Some(v) { if v.as_bool() == .Some(true) { chosen = file.clone(); break } } }
+    let out = ModFile {
+        project: text_at(doc, ["project_id"]) ?? "", id: text_at(doc, ["id"]) ?? "", name: text_at(doc, ["name"]) ?? "", number: text_at(doc, ["version_number"]) ?? "",
+        release: text_at(doc, ["version_type"]) == .Some("release"), published: text_at(doc, ["date_published"]) ?? "", filename: text_at(chosen, ["filename"]) ?? "", url: text_at(chosen, ["url"]) ?? "",
+        size: number_at(chosen, "size") ?? 0, sha512: (text_at(chosen, ["hashes", "sha512"]) ?? "").lower(), sha1: (text_at(chosen, ["hashes", "sha1"]) ?? "").lower(),
+    }
+    if !valid_key(out.project) || !valid_key(out.id) || !safe_mod_name(out.filename) || out.size == 0 || out.size > MOD_DOWNLOAD_LIMIT { return .None }
+    if out.sha512.len() != 128 && (!out.sha512.is_empty() || out.sha1.len() != 40) { return .None }
+    if !out.url.starts_with("$MODRINTH_FILES/${out.project}/versions/${out.id}/") { return .None }
+    for item in list_at(doc, "dependencies") {
+        let kind = text_at(item, ["dependency_type"]) ?? ""
+        let need = ModNeed { project: text_at(item, ["project_id"]) ?? "", version: text_at(item, ["version_id"]) ?? "" }
+        if kind == "required" { out.needs.push(need) } else if kind == "incompatible" && !need.project.is_empty() { out.conflicts.push(need.project.clone()) }
+    }
+    .Some(out)
+}
+
+priv fn matches(file: ModFile, raw: Vec<u8>) -> bool {
+    if file.sha512.is_empty() { return sha1_hex(raw.view_of()) == file.sha1 }
+    let digest = std.crypto.sha512(raw.view_of())
+    std.enc.hex_str(digest[0..64]) == file.sha512
+}
+
+/// A receipt counts only while its mod is there.
+priv fn installed_projects(paths: LauncherPaths, id: str) -> Vec<str> needs { std.sys.Fs } fails { BackendError } {
+    let found: Vec<str> = []
+    for entry in list_mods(paths, id)? {
+        if !entry.own { continue }
+        let receipt: Option<std.json.Value> = try { read_object(unlinked(paths.instance_dir(id), "persistent-minecraft/.industrialis-content/mods/${entry.name()}.json")?)? ?? .Null }
+        if receipt is .Some(doc) { if text_at(doc, ["project_id"]) is .Some(project) { found.push(project) } }
+    }
+    found
+}
+
+priv fn game_target(paths: LauncherPaths, id: str) -> GameTarget needs { std.sys.Fs } fails { BackendError } {
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    let dir = paths.instance_dir(id)
+    let doc = read_object(std.path.join(pack_root(dir) ?? dir, "mmc-pack.json"))? ?? .Null
+    let target = GameTarget { version: "", loaders: [] }
+    for part in list_at(doc, "components") {
+        let uid = text_at(part, ["uid"]) ?? ""
+        if uid == "net.minecraft" { target.version = text_at(part, ["version"]) ?? (text_at(part, ["cachedVersion"]) ?? "") }
+        for (known, name) in [("net.minecraftforge", "forge"), ("net.neoforged", "neoforge"), ("net.fabricmc.fabric-loader", "fabric"), ("org.quiltmc.quilt-loader", "quilt"), ("com.mumfrey.liteloader", "liteloader")] { if uid == known { target.loaders.push(name.clone()) } }
+    }
+    if target.loaders.is_empty() || !valid_key(target.version.replace(".", "-")) { fail BackendError { message: "This instance has no mod loader that mods can be found for." } }
+    target
+}
+
+priv fn ask_modrinth(rest: str) -> std.json.Value needs { http.Client } fails { BackendError } {
+    let body = fetch("$MODRINTH/$rest", 8 * MB)?
+    std.json.Value.parse(std.text.from_utf8_lossy(body.view_of())) catch { _ => fail odd_answer() }
+}
+
+priv fn odd_answer() -> BackendError { BackendError { message: "Modrinth gave an answer that makes no sense. Try again later." } }
+
+priv fn escaped(value: str) -> str { let out = ""; std.enc.push_percent(mut out, value, .Component); out }
+
+/// Ids go into addresses.
+priv fn valid_key(value: str) -> bool {
+    if value.is_empty() || value.len() > 64 { return false }
+    for i in 0..value.len() { let c = value.byte(i); if !(is_digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95) { return false } }
+    true
+}
+
+priv fn safe_mod_name(name: str) -> bool {
+    if name.len() > 200 || name.starts_with(".") || name.starts_with(" ") || !name.lower().ends_with(".jar") { return false }
+    for i in 0..name.len() { if name.byte(i) < 32 { return false } }
+    for bad in ["/", "\\", ":", "*", "?", "\"", "<", ">", "|"] { if name.contains(bad) { return false } }
+    true
+}
+
+priv fn list_at(doc: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let found: Vec<std.json.Value> = []
+    if doc.get_view(key) is .Some(list) { if list is .List { items } { for i in 0..items.len() { found.push(items[i].clone()) } } }
+    found
+}
+
+priv fn texts_at(doc: std.json.Value, key: str) -> Vec<str> { [item.as_str() ?? "" for item in list_at(doc, key)] }

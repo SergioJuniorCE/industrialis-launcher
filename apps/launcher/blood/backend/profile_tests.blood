@@ -1,0 +1,73 @@
+namespace industrialis.backend
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent_in(.Posix, path) catch { std.NotFound => "/" })?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn profile() -> LauncherPaths { LauncherPaths { base: "/p" } }
+
+test "the library lists real instances in the saved group order" {
+    provide { std.sys.MemFs } {
+        put("/p/instances/gtnh/mmc-pack.json", "{}")?
+        put("/p/instances/nested/inner/mmc-pack.json", r#"{"components":[{"uid":"org.lwjgl3"}]}"#)?
+        put("/p/instances/legacy/mmc-pack.json", r#"{"components":[{"uid":"net.minecraft"}]}"#)?
+        put("/p/instances/legacy/instance.json", r#"{"name":"Old","imported":true}"#)?
+        put("/p/instances/legacy/instance-icon.PNG", "x")?
+        put("/p/instances/empty/readme.txt", "x")?
+        put("/p/instances/.import-1/mmc-pack.json", "{}")?
+        put("/p/instances/stray.txt", "x")?
+        put("/p/instances/instgroups.json", r#"{"groups":{"Main":{"instances":["nested","gone"]}},"ungrouped":{"name":"Rest","instances":["legacy"]}}"#)?
+        let library = load_library(profile())?
+        let ids: Vec<str> = []
+        for info in library.instances { ids.push("${info.group}/${info.id}") }
+        assert ids == ["Main/nested", "/legacy", "/gtnh"]
+        assert library.ungrouped_name == "Rest" && library.issues.is_empty()
+        let nested = library.instances[0]
+        let legacy = library.instances[1]
+        assert nested.settings.pack_java_type == "java17+" && nested.display_name() == "GTNH nested" && nested.icon_path is .None
+        assert legacy.settings.pack_java_type == "java8" && legacy.pack_version() == "Imported" && legacy.imported_frozen()
+        assert legacy.icon_path == .Some("/p/instances/legacy/instance-icon.PNG")
+    }
+}
+
+test "a damaged instance is reported and the others still load" {
+    provide { std.sys.MemFs } {
+        put("/p/instances/bad/mmc-pack.json", "{}")?
+        put("/p/instances/bad/instance.json", "{ torn")?
+        put("/p/instances/good/mmc-pack.json", "{}")?
+        put("/p/instances/instgroups.json", "[]")?
+        let library = load_library(profile())?
+        assert library.instances.len() == 1 && library.instances[0].id == "good"
+        assert library.issues.len() == 2 && library.issues[0].contains("bad") && library.issues[1].contains("groups")
+    }
+}
+
+test "a new profile is empty" {
+    provide { std.sys.MemFs } {
+        let library = load_library(profile())?
+        assert library.instances.is_empty() && library.issues.is_empty()
+        assert !load_launcher_settings(profile())?.light
+    }
+}
+
+test "saving the theme mode changes only that field" {
+    provide { std.sys.MemFs } {
+        let path = profile().launcher_settings_path()
+        put(path, r#"{"future":{"a":[1]},"theme_mode":"dark","instance_grid_columns":"wide"}"#)?
+        assert save_theme_mode(profile(), true)?.light
+        assert std.json.Value.parse(std.sys.Fs.read_text(path)?)?.encode() == r#"{"future":{"a":[1]},"theme_mode":"light","instance_grid_columns":"wide"}"#
+        let raw = std.sys.Fs.read_text(path)?
+        let _ = save_theme_mode(profile(), true)?
+        assert std.sys.Fs.read_text(path)? == raw
+    }
+}
+
+test "a damaged settings file is never overwritten" {
+    provide { std.sys.MemFs } {
+        let path = profile().launcher_settings_path()
+        put(path, "{ torn")?
+        let saved: Option<industrialis.core.LauncherSettings> = try save_theme_mode(profile(), true)
+        assert saved is .None && std.sys.Fs.read_text(path)? == "{ torn"
+    }
+}

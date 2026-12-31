@@ -1,0 +1,145 @@
+namespace industrialis.backend
+
+const LAUNCHER: LauncherPaths = LauncherPaths { base: "/p" }
+
+/// What the game does when it closes: writes its options, later than anything before.
+priv fn play(id: str, minute: i64, options: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "/p/instances/$id/.minecraft/options.txt"
+    put(path, options)?
+    std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: minute * 60000000000 } })?
+}
+
+priv fn options_of(id: str) -> str needs { std.sys.Fs } { text_of("/p/instances/$id/.minecraft/options.txt") }
+
+priv fn new_instances(ids: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for id in ids {
+        put("/p/instances/$id/mmc-pack.json", "{}")?
+        put("/p/instances/$id/instance.json", "{\"pack_version\":\"2.8.4\"}")?
+        std.sys.Fs.make_dir_all("/p/instances/$id/.minecraft/resourcepacks")?
+    }
+}
+
+priv fn add_pack(id: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, zip.Error } {
+    std.sys.Fs.write("/p/instances/$id/.minecraft/resourcepacks/$name", zipped([("pack.mcmeta", "{}")])?)?
+}
+
+/// Syncs like a launch does, with the replay of saved files that follows.
+priv fn start(id: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, Kernel, LaunchLog } fails { BackendError } {
+    sync_before_launch(LAUNCHER, id, load_instance(LAUNCHER, id)?.settings)?
+    restore_saved_files(LAUNCHER.instance_dir(id), [])?
+}
+
+test "an edit in one instance reaches the others and back" {
+    provide { std.sys.Host, Kernel } { provide { std.sys.MemFs, std.sys.Clock.Fixed, LaunchLog.Silent } {
+        new_instances(["a", "b", "off"])?
+        play("a", 1, "fov:0.5\nkey_jump:57\nkey_nei.recipe:19:CONTROL\n")?
+        play("b", 2, "fov:0.9\nkey_jump:30\nkey_only.b:44\n")?
+        play("off", 3, "key_jump:1\n")?
+        turn_on_sync(LAUNCHER, "a")?
+        turn_on_sync(LAUNCHER, "b")?
+        start("b")?
+        assert options_of("b") == "fov:0.9\nkey_jump:57\nkey_only.b:44\nkey_nei.recipe:19:CONTROL\n"
+        assert text_of("/p/instances/b/.minecraft/options.txt.before-sync") == "fov:0.9\nkey_jump:30\nkey_only.b:44\n"
+        // The game drops a bind it doesn't have. That isn't an edit.
+        play("b", 4, "fov:0.9\nkey_jump:33\nkey_only.b:44\n")?
+        start("a")?
+        assert options_of("a") == "fov:0.5\nkey_jump:33\nkey_nei.recipe:19:CONTROL\nkey_only.b:44\n"
+        // Two edits of the same bind: the latest wins.
+        play("a", 6, "key_jump:1\n")?
+        play("b", 5, "key_jump:2\n")?
+        for id in ["b", "a", "b"] { start(id)?; assert options_of(id).starts_with("key_jump:1\n") }
+        start("off")?
+        assert options_of("off") == "key_jump:1\n"
+        // Values it doesn't understand are kept, and no game file changes.
+        play("a", 7, "key_jump:9\n")?
+        for bad in ["not json", "{\"keys\":[]}"] {
+            put("/p/instance-sync.json", bad)?
+            assert (try start("a")) is .Err(_)
+            assert text_of("/p/instance-sync.json") == bad && options_of("a") == "key_jump:9\n"
+        }
+    } }
+}
+
+test "packs spread with their order, and removing one sticks" {
+    provide { std.sys.Host, Kernel } { provide { std.sys.MemFs, std.sys.Clock.Fixed, LaunchLog.Silent } {
+        new_instances(["a", "b"])?
+        add_pack("a", "One.zip")?
+        add_pack("b", "Two é.zip")?
+        put("/p/instances/a/.minecraft/resourcepacks/partial.zip", "PK")?
+        // Made for another version, and one that came with the version itself.
+        add_pack("a", "Other.zip")?
+        put("/p/instances/a/persistent-minecraft/.industrialis-content/resourcepacks/Other.zip.json", "{\"pack_series\":\"2.9\"}")?
+        add_pack("a", "Shipped.zip")?
+        put("/p/pack-cache/2.8.4__java17+/pack/resourcepacks/Shipped.zip", "")?
+        put("/p/pack-cache/2.8.4__java17+/meta.json", "{\"cached_at_secs\":${now_seconds()}}")?
+        play("a", 1, "resourcePacks:[\"One.zip\"]\n")?
+        play("b", 2, "resourcePacks:[\"Two é.zip\"]\n")?
+        turn_on_sync(LAUNCHER, "a")?
+        turn_on_sync(LAUNCHER, "b")?
+        for id in ["a", "b", "a"] { start(id)? }
+        for id in ["a", "b"] { for name in ["One.zip", "Two é.zip"] { assert is_file("/p/instances/$id/.minecraft/resourcepacks/$name") } }
+        for name in ["partial.zip", "Other.zip", "Shipped.zip"] { assert !is_file("/p/instances/b/.minecraft/resourcepacks/$name") }
+        assert options_of("a").contains("Two \\u00e9.zip") && options_of("a").contains("One.zip")
+        play("b", 3, "resourcePacks:[\"Two é.zip\",\"One.zip\"]\n")?
+        start("a")?
+        play("b", 4, "resourcePacks:[\"One.zip\",\"Two é.zip\"]\n")?
+        start("a")?
+        assert options_of("a") == "resourcePacks:[\"One.zip\",\"Two \\u00e9.zip\"]\n"
+        // Removed from B: turned off in A but still there, and it doesn't come back to B.
+        for root in [".minecraft", "persistent-minecraft"] { let _: Option<()> = try { std.sys.Fs.remove("/p/instances/b/$root/resourcepacks/One.zip")? } }
+        for id in ["b", "a", "b"] { start(id)? }
+        assert !is_file("/p/instances/b/.minecraft/resourcepacks/One.zip") && is_file("/p/instances/a/.minecraft/resourcepacks/One.zip")
+        assert options_of("a") == "resourcePacks:[\"Two \\u00e9.zip\"]\n"
+    } }
+}
+
+test "NEI's own file and the launcher's saved options are updated in place" {
+    provide { std.sys.Host, Kernel } { provide { std.sys.MemFs, std.sys.Clock.Fixed, LaunchLog.Silent } {
+        new_instances(["a", "b"])?
+        let nei = ".minecraft/config/NEI/client.cfg"
+        for id in ["a", "b"] { play(id, 1, "key_jump:57\n")? }
+        put("/p/instances/a/$nei", "#NEI\r\ncheckUpdates=false\r\nkeys.gui.recipe=20\r\n")?
+        put("/p/instances/b/$nei", "checkUpdates=true\nkeys\n{\n\t#Show recipes\n\tgui\n\t{\n\t\trecipe=19\n\t\tusage=22\n\t}\n}\nworld\n{\n\trecipe=5\n}\n")?
+        put("/p/instances/b/persistent-minecraft/options.txt", "key_jump:1\ngamma:1.0\n")?
+        turn_on_sync(LAUNCHER, "a")?
+        turn_on_sync(LAUNCHER, "b")?
+        for id in ["b", "a"] { start(id)? }
+        assert text_of("/p/instances/b/$nei") == "checkUpdates=true\nkeys\n{\n\t#Show recipes\n\tgui\n\t{\n\t\trecipe=20\n\t\tusage=22\n\t}\n}\nworld\n{\n\trecipe=5\n}\n"
+        assert options_of("b") == "key_jump:57\ngamma:1.0\n"
+        assert text_of("/p/instances/a/$nei") == "#NEI\r\ncheckUpdates=false\r\nkeys.gui.recipe=20\r\n"
+    } }
+}
+
+test "the first instance starts the sync, and new ones join it" {
+    provide { std.sys.Host, Kernel } { provide { std.sys.MemFs, std.sys.Clock.Fixed, LaunchLog.Silent } {
+        new_instances(["a"])?
+        sync_new_instance(LAUNCHER, "a")?
+        assert load_instance(LAUNCHER, "a")?.settings.sync_options == .Some(true)
+        new_instances(["b"])?
+        sync_new_instance(LAUNCHER, "b")?
+        // The first binds saved by the instance that started it win over the ones a later instance already has.
+        play("b", 1, "key_jump:1\n")?
+        play("a", 2, "key_jump:2\n")?
+        start("b")?
+        assert options_of("b") == "key_jump:2\n"
+        // A choice the player made stays, and nothing is picked among several.
+        put("/p/instances/a/instance.json", "{\"sync_options\":false}")?
+        new_instances(["b", "c"])?
+        sync_new_instance(LAUNCHER, "c")?
+        assert load_instance(LAUNCHER, "a")?.settings.sync_options == .Some(false) && load_instance(LAUNCHER, "c")?.settings.sync_options is .None
+    } }
+}
+
+test "settings are saved together, checked, and can join the sync" {
+    provide { std.sys.Host, Kernel } { provide { std.sys.MemFs } {
+        new_instances(["a", "b"])?
+        put("/p/instances/a/instance.json", r#"{"pack_version":"2.8.4","mine":[1],"max_ram_mb":null}"#)?
+        let yes = std.json.Value.Bool { value: true }
+        assert (try edit_instance_settings(LAUNCHER, "a", [("override_memory", yes.clone()), ("max_ram_mb", std.json.Value.from_u64(100))])) is .Err(_)
+        assert std.sys.Fs.read_text("/p/instances/a/instance.json")? == r#"{"pack_version":"2.8.4","mine":[1],"max_ram_mb":null}"#
+        let saved = edit_instance_settings(LAUNCHER, "a", [("override_memory", yes.clone()), ("max_ram_mb", std.json.Value.from_u64(8192)), ("sync_options", yes.clone())])?
+        assert saved.override_memory && saved.max_ram_mb == 8192 && saved.sync_options == .Some(true) && saved.pack_version == "2.8.4"
+        assert std.sys.Fs.read_text("/p/instances/a/instance.json")?.contains("\"mine\"") && is_file(LAUNCHER.instance_sync_path())
+        assert (try edit_instance_settings(LAUNCHER, "../a", [("name", .Str { value: "x" })])) is .Err(_)
+    } }
+}

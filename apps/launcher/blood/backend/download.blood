@@ -1,0 +1,68 @@
+namespace industrialis.backend
+
+const MB: u64 = 1048576
+
+priv fn sha1_hex(bytes: [u8]) -> str {
+    let hash = std.crypto.Sha1.new()
+    hash.update(bytes)
+    let digest = hash.finish()
+    std.enc.hex_str(digest[0..20])
+}
+
+/// The body of a successful answer. Plain `http` addresses are refused.
+pub fn fetch(url: str, limit: u64) -> Vec<u8> needs { http.Client } fails { BackendError } {
+    // Modrinth asks programs to say who they are.
+    let request = http.ClientRequest.get(url).with_max_response_bytes(limit).with_header("user-agent", "IndustrialisLauncher") catch { _ => fail BackendError { message: "download failed ($url)" } }
+    match (try http.execute_with_redirects(request, http.RedirectConfig {})) {
+        .Ok(response) => {
+            if response.status < 200 || response.status > 299 { fail BackendError { message: "download failed ($url): HTTP ${response.status}" } }
+            response.body.clone()
+        }
+        .Err(e) => fail BackendError { message: "download failed ($url): $e" }
+    }
+}
+
+/// Writes `path` only once the whole download is in and matches. An empty `sha1` or `size` isn't checked.
+/// `fetch` failures are retried, since one dropped connection among hundreds of files is ordinary.
+priv fn download_file(url: str, path: str, sha1: str, size: Option<u64>, limit: u64) needs { http.Client, std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    let problem = ""
+    for attempt in 1..4 {
+        match (try fetch(url, limit)) {
+            .Ok(body) => {
+                if size is .Some(expected) && body.len() != expected {
+                    problem = "expected $expected bytes, got ${body.len()} ($url)"
+                } else if !sha1.is_empty() && sha1_hex(body.view_of()) != sha1.lower() {
+                    problem = "checksum mismatch ($url)"
+                } else {
+                    let wrote: Option<()> = try {
+                        std.sys.Fs.make_dir_all(std.path.parent_in(.Posix, path)?)?
+                        std.sys.Fs.write_atomic(path, body.view_of())?
+                    }
+                    if wrote is .None { fail BackendError { message: "Could not write $path." } }
+                    return
+                }
+            }
+            .Err(e) => { problem = e.message.clone() }
+        }
+        if attempt < 3 { std.sys.Clock.sleep(std.time.Duration { ns: 400000000 * attempt.to_i64() }) }
+    }
+    fail BackendError { message: problem }
+}
+
+struct Download {
+    url: str
+    path: str
+    sha1: str = ""
+    size: Option<u64> = .None
+}
+
+/// Downloads several files at once; the first problem found is reported after the rest finish.
+priv fn download_all(files: Vec<Download>) needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { BackendError } {
+    let problems = std.tasks.par_map_dynamic(files, 1, |file| {
+        match (try download_file(file.url, file.path, file.sha1, file.size, 256 * MB)) {
+            .Ok(_) => ""
+            .Err(e) => e.message.clone()
+        }
+    })
+    for problem in problems { if !problem.is_empty() { fail BackendError { message: problem.clone() } } }
+}

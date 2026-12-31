@@ -1,0 +1,25 @@
+namespace industrialis.backend
+
+test "a game file is saved, with the player's kept copy, unless it changed meanwhile" {
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs } {
+            let game = "/p/instances/a/.minecraft"
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            put("$game/options.txt", "fov:1\r\n")?
+            put("$game/config/B.cfg", "b")?
+            put("$game/config/a.cfg", "a")?
+            put("$game/mods/m.jar", "")?
+            put("/p/instances/a/persistent-minecraft/config/a.cfg", "kept")?
+            assert [(file.name.clone(), file.folder, file.editable) for file in list_game_files(profile(), "a", "")?] == [("config", true, false), ("mods", true, false), ("options.txt", false, true)]
+            assert [file.name.clone() for file in list_game_files(profile(), "a", "config")?] == ["a.cfg", "B.cfg"] && list_game_files(profile(), "a", "nothing")?.is_empty()
+            write_game_file(profile(), "a", "config/a.cfg", "a", "new")?
+            assert text_of("$game/config/a.cfg") == "new" && text_of("/p/instances/a/persistent-minecraft/config/a.cfg") == "new"
+            write_game_file(profile(), "a", "config/B.cfg", "b", "c")?
+            assert !is_file("/p/instances/a/persistent-minecraft/config/B.cfg")
+            assert (try write_game_file(profile(), "a", "config/B.cfg", "b", "d")) is .Err(_) && text_of("$game/config/B.cfg") == "c"
+            for bad in ["../instance.json", "/etc/x", "mods/m.jar", "config/gone.cfg", "C:/x"] { assert (try read_game_file(profile(), "a", bad)) is .Err(_) }
+            std.sys.Fs.write("$game/bin.txt", [255, 254])?
+            assert (try read_game_file(profile(), "a", "bin.txt")) is .Err(_)
+        }
+    }
+}

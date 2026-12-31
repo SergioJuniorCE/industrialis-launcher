@@ -1,0 +1,36 @@
+namespace industrialis.core
+
+pub const LAUNCHER_WINDOW_MIN_WIDTH: i64 = 800
+pub const LAUNCHER_WINDOW_MIN_HEIGHT: i64 = 600
+pub const LAUNCHER_WINDOW_MAX_WIDTH: i64 = 7680
+pub const LAUNCHER_WINDOW_MAX_HEIGHT: i64 = 4320
+
+@derive(Copy, Eq)
+pub struct LauncherWindowSettings {
+    pub launch_maximized: bool = false
+    pub window_width: i64 = 1100
+    pub window_height: i64 = 750
+}
+
+/// Invalid saved dimensions fall back to the default size.
+pub fn LauncherWindowSettings.normalized(s: LauncherWindowSettings) -> LauncherWindowSettings {
+    let safe = LauncherWindowSettings { launch_maximized: s.launch_maximized }
+    if s.window_width >= LAUNCHER_WINDOW_MIN_WIDTH && s.window_width <= LAUNCHER_WINDOW_MAX_WIDTH { safe.window_width = s.window_width }
+    if s.window_height >= LAUNCHER_WINDOW_MIN_HEIGHT && s.window_height <= LAUNCHER_WINDOW_MAX_HEIGHT { safe.window_height = s.window_height }
+    safe
+}
+
+pub fn LauncherWindowSettings.is_valid(s: LauncherWindowSettings) -> bool { s == s.normalized() }
+
+/// Checks a dimension while it is being typed. The error is ready to show.
+pub fn validate_launcher_window_dimension(raw: str, label: str, minimum: i64, maximum: i64) -> Result<i64, str> {
+    let text = raw.trim()
+    for i in 0..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return .Err("$label must be a whole number.") }
+    }
+    let parsed: Option<i64> = try std.num.parse_i64(text)
+    let .Some(value) = parsed else { return .Err("$label must be a whole number.") }
+    if value < minimum { return .Err("$label must be at least $minimum pixels.") }
+    if value > maximum { return .Err("$label must be at most $maximum pixels.") }
+    .Ok(value)
+}

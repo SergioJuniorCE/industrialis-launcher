@@ -1,0 +1,220 @@
+namespace industrialis.backend
+
+@derive(Eq)
+pub struct JavaInfo {
+    pub path: str
+    pub version: str
+    pub major_version: u64
+    pub architecture: str
+    pub vendor: str
+}
+
+/// `name = value` on a line of its own.
+priv fn property_value(output: str, name: str) -> Option<str> {
+    for line in output.lines() {
+        let at = line.find("=") catch { std.NotFound => continue }
+        if line[0..at].clone().trim() == name {
+            let value = line[at + 1..line.len()].clone().trim()
+            if !value.is_empty() { return .Some(value) }
+        }
+    }
+    .None
+}
+
+/// `1.8.0` is Java 8; from Java 9 on the first number is the major version.
+pub fn java_major_version(version: str) -> Option<u64> {
+    let numbers: Vec<u64> = []
+    let n: Option<u64> = .None
+    for i in 0..version.len() {
+        let c = version.byte(i)
+        if c >= 48 && c <= 57 {
+            let digit = (c - 48).to_u64()
+            // No Java version has numbers this long, so stop before one overflows.
+            n = .Some(if n is .Some(seen) { if seen > 1000000000 { return .None }; seen * 10 + digit } else { digit })
+        } else if n is .Some(seen) { numbers.push(seen); n = .None }
+    }
+    if n is .Some(seen) { numbers.push(seen) }
+    if numbers.is_empty() { return .None }
+    let major = if numbers[0] == 1 && numbers.len() > 1 { numbers[1] } else { numbers[0] }
+    if major == 0 { .None } else { .Some(major) }
+}
+
+priv fn normalize_architecture(name: str) -> str {
+    match name.lower() {
+        "x86_64" | "x64" => "amd64"
+        "i386" | "i486" | "i586" | "i686" => "x86"
+        "aarch64" => "arm64"
+        "" => "unknown"
+        other => other.clone()
+    }
+}
+
+/// The version in `java version "1.8.0_51"`, for a Java that doesn't print properties.
+priv fn quoted_version(output: str) -> Option<str> {
+    for line in output.lines() {
+        let words = line.split("\"")
+        let before = words[0].trim().lower()
+        if words.len() >= 3 && (before.ends_with("java version") || before.ends_with("openjdk version")) { return .Some(words[1].clone()) }
+    }
+    .None
+}
+
+/// Reads what `java -XshowSettings:properties -version` prints. `.None` when it isn't a Java.
+pub fn parse_java(path: str, output: str) -> Option<JavaInfo> {
+    let version = if property_value(output, "java.version") is .Some(found) { found } else {
+        let .Some(found) = quoted_version(output) else { return .None }
+        found
+    }
+    let .Some(major_version) = java_major_version(version) else { return .None }
+    .Some(JavaInfo {
+        path: path.clone(), version, major_version,
+        architecture: normalize_architecture(property_value(output, "os.arch") ?? "")
+        vendor: property_value(output, "java.vendor") ?? "Unknown vendor"
+    })
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat(path)? }
+    if stat is .Some(found) { found.kind == .File } else { false }
+}
+
+priv fn java_exe() -> str { if std.os.windows() { "java.exe" } else { "java" } }
+
+/// `home/bin/java`, or `home/java` when `home` is already the `bin` folder.
+pub fn java_from_home(home: str) -> Option<str> needs { std.sys.Fs } {
+    let base = home.trim().replace("\\", "/")
+    if base.is_empty() { return .None }
+    let bin = if base.lower().ends_with("/bin") { base } else { std.path.join(base, "bin") }
+    let java = std.path.join(bin, java_exe())
+    if is_file(java) { .Some(java) } else { .None }
+}
+
+priv fn path_javas() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let found: Vec<str> = []
+    if env_dir("JAVA_HOME") is .Some(home) { if java_from_home(home) is .Some(java) { found.push(java) } }
+    for dir in (env_dir("PATH") ?? "").split(if std.os.windows() { ";" } else { ":" }) {
+        if dir.is_empty() { continue }
+        let java = std.path.join(dir.replace("\\", "/"), java_exe())
+        if is_file(java) { found.push(java) }
+    }
+    found
+}
+
+/// `JAVA_HOME`, then `PATH`.
+pub fn default_java() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let found = path_javas()
+    if found.is_empty() { .None } else { .Some(found[0].clone()) }
+}
+
+priv fn add_java_homes(dir: str, depth: u64, mut found: Vec<str>) needs { std.sys.Fs } {
+    if java_from_home(dir) is .Some(java) { found.push(java); return }
+    if depth == 0 { return }
+    for entry in entries(dir) { if entry.kind == .Dir { add_java_homes(std.path.join(dir, entry.name), depth - 1, mut found) } }
+}
+
+/// Every Java in the usual places, once each.
+priv fn java_candidates() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let found = path_javas()
+    if std.os.windows() {
+        for vendor in ["Java", "Eclipse Adoptium", "Microsoft", "Amazon Corretto", "BellSoft", "Zulu", "Semeru"] {
+            for key in ["ProgramFiles", "ProgramFiles(x86)"] {
+                if env_dir(key) is .Some(root) { add_java_homes(std.path.join(root.replace("\\", "/"), vendor), 2, mut found) }
+            }
+            if env_dir("LOCALAPPDATA") is .Some(root) { add_java_homes(std.path.join(root.replace("\\", "/"), "Programs/$vendor"), 2, mut found) }
+        }
+        if env_dir("APPDATA") is .Some(root) {
+            let data = root.replace("\\", "/")
+            add_java_homes(std.path.join(data, ".minecraft/runtime"), 5, mut found)
+            add_java_homes(std.path.join(data, "PrismLauncher/java"), 3, mut found)
+        }
+    } else {
+        for root in ["/usr/lib/jvm", "/Library/Java/JavaVirtualMachines"] { add_java_homes(root, 4, mut found) }
+    }
+    let seen: Vec<str> = []
+    let unique: Vec<str> = []
+    for java in found { if !seen.contains(java.lower()) { seen.push(java.lower()); unique.push(java.clone()) } }
+    unique
+}
+
+/// `.None` when `java` isn't one or doesn't answer.
+pub fn inspect_java(java: str) -> Option<JavaInfo> needs { std.sys.Process } {
+    let cmd = std.sys.command(java)
+    std.sys.arg(mut cmd, "-XshowSettings:properties")
+    std.sys.arg(mut cmd, "-version")
+    cmd.timeout_ns = 8000000000
+    let ran: Option<std.sys.Output> = try { std.sys.Process.run_status(cmd)? }
+    if ran is .Some(output) { parse_java(java, "${output.stderr}\n${output.stdout}") } else { .None }
+}
+
+/// Installed Javas, newest first.
+pub fn detect_java() -> Vec<JavaInfo> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let found: Vec<JavaInfo> = []
+    for java in java_candidates() { if inspect_java(java) is .Some(info) { found.push(info) } }
+    found.sort_by(|a, b| {
+        if a.major_version != b.major_version { return b.major_version.cmp(a.major_version) }
+        let by_version = industrialis.core.compare_natural(b.version, a.version)
+        if by_version == .Equal { a.path.cmp(b.path) } else { by_version }
+    })
+    found
+}
+
+/// The instance's own Java, then the launcher's default, then whatever the system has.
+pub fn resolve_java(settings: industrialis.core.InstanceSettings, launcher: industrialis.core.LauncherSettings) -> str needs { std.sys.Fs, std.sys.Env } fails { BackendError } {
+    let own = (settings.java_path.clone() ?? "").trim()
+    if settings.override_java_location && !own.is_empty() {
+        if !is_file(own) { fail BackendError { message: "configured Java not found: $own" } }
+        return own
+    }
+    let shared = (launcher.default_java_path.clone() ?? "").trim()
+    if !shared.is_empty() {
+        if !is_file(shared) { fail BackendError { message: "default Java not found: $shared" } }
+        return shared
+    }
+    let .Some(java) = default_java() else {
+        fail BackendError { message: "no Java configured or found — choose a default Java in launcher settings, set JAVA_HOME, or pick a Java in instance settings" }
+    }
+    java
+}
+
+/// Where a Linux Java keeps its native libraries: `lib` since Java 9, `[jre/]lib/<arch>` before it. `.None` when
+/// `java` isn't inside one, such as a version manager's script.
+priv fn native_library_dir(java: str) -> Option<str> needs { std.sys.Fs } {
+    // `/usr/bin/java` is a link.
+    let real = std.sys.Fs.resolve(java) catch { std.sys.IoError { .. } => return .None }
+    let home = folder_above(folder_above(real))
+    for lib in ["lib", "jre/lib"] {
+        for arch in ["", "/amd64", "/aarch64", "/i386", "/arm", "/aarch32"] {
+            let dir = "${std.path.join(home, lib)}$arch"
+            if is_file("$dir/libjava.so") { return .Some(dir) }
+        }
+    }
+    .None
+}
+
+priv fn headless_warning(java: str) -> Option<str> needs { std.sys.Fs } {
+    let .Some(libraries) = native_library_dir(java) else { return .None }
+    if is_file("$libraries/libawt_xawt.so") { return .None }
+    let packages = ""
+    let dir = libraries.clone()
+    // `release` lies beside `lib` or `jre`.
+    for _ in 0..3 {
+        dir = folder_above(dir)
+        let read: Option<str> = try { std.sys.Fs.read_text("$dir/release")? }
+        let .Some(release) = read else { continue }
+        if java_major_version(property_value(release, "JAVA_VERSION") ?? "") is .Some(major) {
+            packages = " (Fedora: java-${if major == 8 { "1.8.0" } else { "$major" }}-openjdk, Debian/Ubuntu: openjdk-$major-jre)"
+        }
+        break
+    }
+    .Some("${industrialis.core.HEADLESS_JAVA_WARNING_PREFIX} $java has no window libraries, so mods that open a desktop window, such as Opis, can crash the game. Install the full Java package, the one without \"-headless\" in its name$packages, or choose another Java in settings.")
+}
+
+/// Why the Java at `java` can't open desktop windows. Only Linux distributions ship such a Java as their ordinary one.
+pub fn headless_java_warning(java: str) -> Option<str> needs { std.sys.Fs } { if std.os.linux() { headless_warning(java) } else { .None } }
+
+/// `javaw.exe` beside `java.exe`, which starts the game without a console window.
+pub fn java_gui_executable(java: str) -> str needs { std.sys.Fs } {
+    if !std.os.windows() || !java.lower().ends_with("java.exe") { return java.clone() }
+    let javaw = "${java[0..java.len() - 8]}javaw.exe"
+    if is_file(javaw) { javaw } else { java.clone() }
+}

@@ -1,0 +1,292 @@
+namespace industrialis.cli
+
+const USAGE: str = "usage: industrialis-cli [--data-dir DIR] detect-java | test-java [PATH] | list-instances | verify-profile | refresh-sizes [ID] | launch ID [--dry-run] | kill ID | list-mods ID | ps | show-settings [ID] | list-accounts | create-offline-account NAME | enable-mod|disable-mod ID MOD | list-versions | install ID --pack-version VERSION [--java-type java8|java17+] [--name NAME] [--group GROUP] | update|reinstall ID --pack-version VERSION [--java-type java8|java17+] [--drop-mod MOD]... | preview-update ID --pack-version VERSION [--java-type java8|java17+]"
+/// The commands that need a pack version.
+const PACK_COMMANDS: Vec<str> = ["install", "update", "reinstall", "preview-update"]
+
+struct Request {
+    command: str = ""
+    id: str = ""
+    mod_name: str = ""
+    data_dir: Option<str> = .None
+    dry_run: bool = false
+    pack_version: str = ""
+    java_type: str = ""
+    /// For a new instance.
+    name: str = ""
+    group: str = ""
+    /// Own mods an update or reinstall leaves behind.
+    dropped: Vec<str> = []
+}
+
+/// `.None` when the arguments make no sense.
+fn parse_args(args: Vec<str>) -> Option<Request> {
+    let request = Request {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i].clone()
+        if arg == "--data-dir" || arg == "--pack-version" || arg == "--java-type" || arg == "--drop-mod" || arg == "--name" || arg == "--group" {
+            i += 1
+            if i == args.len() { return .None }
+            let value = args[i].clone()
+            if arg == "--data-dir" { request.data_dir = .Some(value) } else if arg == "--pack-version" { request.pack_version = value } else if arg == "--drop-mod" { request.dropped.push(value.lower()) } else if arg == "--name" { request.name = value } else if arg == "--group" { request.group = value } else { request.java_type = value }
+        } else if arg == "--dry-run" {
+            request.dry_run = true
+        } else if arg.starts_with("-") {
+            return .None
+        } else if request.command.is_empty() {
+            request.command = arg
+        } else if request.id.is_empty() {
+            request.id = arg
+        } else if request.mod_name.is_empty() {
+            request.mod_name = arg
+        } else { return .None }
+        i += 1
+    }
+    let packs = PACK_COMMANDS.contains(request.command)
+    if packs == request.pack_version.is_empty() || (!packs && !request.java_type.is_empty()) { return .None }
+    if !request.dropped.is_empty() && request.command != "update" && request.command != "reinstall" { return .None }
+    if request.command != "install" && (!request.name.is_empty() || !request.group.is_empty()) { return .None }
+    let switches = request.command == "enable-mod" || request.command == "disable-mod"
+    if switches == request.mod_name.is_empty() { return .None }
+    let known = request.command == "detect-java" || request.command == "test-java" || request.command == "verify-profile" || request.command == "refresh-sizes" || request.command == "list-instances" || request.command == "list-versions" || request.command == "ps" || request.command == "show-settings" || request.command == "list-accounts"
+    if known && request.id.is_empty() && !request.dry_run { return .Some(request) }
+    let named = request.command == "launch" || ((request.command == "kill" || request.command == "list-mods" || request.command == "test-java" || request.command == "refresh-sizes" || request.command == "show-settings" || request.command == "create-offline-account" || switches || packs) && !request.dry_run)
+    if named && !request.id.is_empty() { .Some(request) } else { .None }
+}
+
+layer ConsoleLog: industrialis.backend.LaunchLog needs { std.sys.Stdio } {
+    fn line(text: str) { std.sys.Stdio.eprintln("[system] $text") }
+    fn output(stream: str, text: str) { std.sys.Stdio.eprintln("[$stream] $text") }
+    fn started(pid: u32) { std.sys.Stdio.eprintln("[system] Game process $pid") }
+    fn closing() -> bool { false }
+}
+
+priv fn text(value: str) -> std.json.Value { .Str { value: value.clone() } }
+priv fn texts(values: Vec<str>) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for value in values { items.push(text(value)) }
+    .List { items: items.items }
+}
+priv fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+
+priv fn java_list() -> std.json.Value needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let items: Vec<std.json.Value> = []
+    for java in industrialis.backend.detect_java() { items.push(java_entry(java)) }
+    list(move items)
+}
+
+priv fn java_entry(java: industrialis.backend.JavaInfo) -> std.json.Value {
+    let o = std.json.object()
+    o.push("path", text(java.path))
+    o.push("version", text(java.version))
+    o.push("majorVersion", std.json.Value.from_u64(java.major_version))
+    o.push("architecture", text(java.architecture))
+    o.push("vendor", text(java.vendor))
+    o.finish()
+}
+
+priv fn instance_list(library: industrialis.backend.Library) -> std.json.Value {
+    let items: Vec<std.json.Value> = []
+    for info in library.instances {
+        let o = std.json.object()
+        o.push("id", text(info.id))
+        o.push("installed", .Bool { value: true })
+        o.push("size_bytes", std.json.Value.from_u64(info.settings.cached_size_bytes))
+        o.push("settings", info.settings.to_json())
+        o.push("group", text(info.group))
+        if info.icon_path is .Some(path) { o.push("icon_path", text(path)) }
+        items.push(o.finish())
+    }
+    list(move items)
+}
+
+/// The pack's mods; the player's own are left out, as in the Rust launcher's.
+priv fn mod_list(paths: industrialis.backend.LauncherPaths, id: str) -> std.json.Value needs { std.sys.Fs } fails { industrialis.backend.BackendError } {
+    let items: Vec<std.json.Value> = []
+    for found in industrialis.backend.list_mods(paths, id)? {
+        if found.own { continue }
+        let o = std.json.object()
+        o.push("filename", text(found.filename))
+        o.push("identity", text(found.identity))
+        o.push("size_bytes", std.json.Value.from_u64(found.size_bytes))
+        o.push("enabled", .Bool { value: found.enabled })
+        items.push(o.finish())
+    }
+    list(move items)
+}
+
+/// As the Rust launcher prints it. Its `updated` also counts the mods whose file stays the same.
+priv fn update_preview(preview: industrialis.backend.UpdatePreview) -> std.json.Value {
+    let own: Vec<std.json.Value> = []
+    for found in preview.own {
+        let o = std.json.object()
+        o.push("filename", text(found.filename))
+        o.push("identity", text(found.identity))
+        o.push("size_bytes", std.json.Value.from_u64(found.size_bytes))
+        o.push("in_persistent_overlay", .Bool { value: true })
+        own.push(o.finish())
+    }
+    let o = std.json.object()
+    o.push("current_pack_version", text(preview.current))
+    o.push("target_pack_version", text(preview.version))
+    o.push("custom_mods", list(move own))
+    o.push("new_pack_mods_count", std.json.Value.from_u64(preview.added))
+    o.push("updated_pack_mods_count", std.json.Value.from_u64(preview.shared))
+    o.push("removed_from_pack_count", std.json.Value.from_u64(preview.removed))
+    o.push("disabled_count", std.json.Value.from_u64(preview.disabled))
+    o.finish()
+}
+
+priv fn account_list(paths: industrialis.backend.LauncherPaths) -> std.json.Value needs { std.sys.Fs } fails { industrialis.backend.BackendError } {
+    let items: Vec<std.json.Value> = []
+    for account in industrialis.backend.load_accounts(paths)? {
+        let o = std.json.object()
+        o.push("id", text(account.id))
+        o.push("username", text(account.username))
+        o.push("uuid", text(account.uuid))
+        o.push("account_type", text(if account.offline { "offline" } else { "msa" }))
+        items.push(o.finish())
+    }
+    list(move items)
+}
+
+/// The same Java the game would get when no `path` is given.
+priv fn java_test(paths: industrialis.backend.LauncherPaths, path: str) -> std.json.Value needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { industrialis.backend.BackendError } {
+    let java = if path.is_empty() { industrialis.backend.resolve_java(industrialis.core.InstanceSettings {}, industrialis.backend.load_launcher_settings(paths)?)? } else { path.clone() }
+    let .Some(found) = industrialis.backend.inspect_java(java) else { fail industrialis.backend.BackendError { message: "$java doesn't work as a Java." } }
+    java_entry(found)
+}
+
+/// Reads everything and changes nothing. Whether all of it could be read.
+priv fn profile_check(paths: industrialis.backend.LauncherPaths) -> (std.json.Value, bool) needs { std.sys.Fs } fails { industrialis.backend.BackendError } {
+    let _ = industrialis.backend.load_launcher_settings(paths)?
+    let accounts = industrialis.backend.load_accounts(paths)?.len()
+    let unknown = industrialis.backend.account_rows(paths)?.len() - accounts
+    let library = industrialis.backend.load_library(paths)?
+    let o = std.json.object()
+    o.push("data_dir", text(paths.base))
+    o.push("settings_readable", .Bool { value: true })
+    o.push("accounts", std.json.Value.from_u64(accounts))
+    o.push("unrecognized_account_rows", std.json.Value.from_u64(unknown))
+    o.push("instances", std.json.Value.from_u64(library.instances.len()))
+    o.push("instance_read_errors", std.json.Value.from_u64(library.issues.len()))
+    (o.finish(), unknown == 0 && library.issues.is_empty())
+}
+
+priv fn refresh_sizes(paths: industrialis.backend.LauncherPaths, id: str) -> std.json.Value needs { std.sys.Fs } fails { industrialis.backend.BackendError } {
+    let o = std.json.object()
+    let ids = industrialis.backend.known_instance_ids(paths)?
+    if !id.is_empty() { ids = [id.clone()] }
+    for known in ids { o.push(known, std.json.Value.from_u64(industrialis.backend.refresh_size(paths, known)?)) }
+    o.finish()
+}
+
+priv fn game_list(paths: industrialis.backend.LauncherPaths) -> std.json.Value needs { std.sys.Fs, std.sys.Process, industrialis.backend.Kernel } fails { industrialis.backend.BackendError } {
+    let items: Vec<std.json.Value> = []
+    for game in industrialis.backend.load_running_games(paths)? {
+        let o = std.json.object()
+        o.push("id", text(game.id))
+        o.push("pid", std.json.Value.from_u64(game.pid.to_u64()))
+        o.push("alive", .Bool { value: industrialis.backend.is_running(game.pid, game.creation_id) })
+        items.push(o.finish())
+    }
+    list(move items)
+}
+
+/// The launcher's, or an instance's.
+priv fn settings_of(paths: industrialis.backend.LauncherPaths, id: str) -> std.json.Value needs { std.sys.Fs } fails { industrialis.backend.BackendError } {
+    if id.is_empty() { return industrialis.backend.load_launcher_settings(paths)?.to_json() }
+    for info in industrialis.backend.load_library(paths)?.instances { if info.id == id { return info.settings.to_json() } }
+    fail industrialis.backend.BackendError { message: "instance not installed" }
+}
+
+priv fn version_list() -> std.json.Value needs { http.Client } fails { industrialis.backend.BackendError } {
+    let items: Vec<std.json.Value> = []
+    for found in industrialis.backend.pack_versions()? {
+        let o = std.json.object()
+        o.push("version", text(found.version))
+        o.push("stable", .Bool { value: found.stable })
+        o.push("releaseDate", text(found.release_date))
+        items.push(o.finish())
+    }
+    list(move items)
+}
+
+priv fn dry_run(paths: industrialis.backend.LauncherPaths, id: str) -> std.json.Value needs { http.Client, std.sys.Fs, std.sys.Net, std.sys.Env, std.sys.Clock, std.tasks.Tasks, industrialis.backend.LaunchLog } fails { industrialis.backend.BackendError } {
+    // Only a listed id, so the argument can't name a folder outside the profile.
+    if !industrialis.backend.known_instance_ids(paths)?.contains(id) { fail industrialis.backend.BackendError { message: "instance not installed" } }
+    // Resolving downloads missing files into the instance.
+    let claim = industrialis.backend.claim_profile(paths)?
+    defer std.sys.Net.close_quiet(move claim)
+    let library = industrialis.backend.load_library(paths)?
+    let launcher = industrialis.backend.load_launcher_settings(paths)?
+    for info in library.instances {
+        if info.id != id { continue }
+        let java = industrialis.backend.resolve_java(info.settings, launcher)?
+        let config = industrialis.backend.build_launch_config(paths.instance_dir(id))?
+        let o = std.json.object()
+        o.push("java", text(java))
+        o.push("mainClass", text(config.main_class))
+        o.push("minecraftVersion", text(config.minecraft_version))
+        o.push("libraries", std.json.Value.from_u64(config.libraries.len()))
+        o.push("jvmArgs", texts(config.jvm_args))
+        o.push("programArgs", texts(config.program_args))
+        return o.finish()
+    }
+    fail industrialis.backend.BackendError { message: "Could not load $id." }
+}
+
+/// The game runs in its own folder, so a path from here would be wrong there.
+priv fn full_path(dir: str) -> str needs { std.sys.Fs } {
+    let real = std.sys.Fs.resolve(dir) catch { std.sys.IoError { .. } => return dir.replace("\\", "/") }
+    (if real.starts_with("\\\\?\\") && !real.starts_with("\\\\?\\UNC") { real[4..real.len()].clone() } else { real }).replace("\\", "/")
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, ConsoleLog } {
+        if industrialis.backend.run_broker_if_requested() { return 0 }
+        let args: Vec<str> = []
+        while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg) }
+        let .Some(request) = parse_args(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+        let paths = if request.data_dir is .Some(dir) { industrialis.backend.LauncherPaths { base: full_path(dir) } } else { industrialis.backend.LauncherPaths.system() }
+        let healthy = true
+        let answer = try {
+            if request.command == "detect-java" { java_list() } else if request.command == "list-instances" {
+                let library = industrialis.backend.load_library(paths)?
+                for issue in library.issues { std.sys.Stdio.eprintln(issue) }
+                instance_list(library)
+            } else if request.command == "list-versions" { version_list()? } else if request.command == "list-mods" { mod_list(paths, request.id)? } else if request.command == "ps" { game_list(paths)? } else if request.command == "show-settings" { settings_of(paths, request.id)? } else if request.command == "list-accounts" { account_list(paths)? } else if request.command == "test-java" { java_test(paths, request.id)? } else if request.command == "verify-profile" {
+                let (doc, fine) = profile_check(paths)?
+                healthy = fine
+                doc.clone()
+            } else if request.command == "refresh-sizes" {
+                let claim = industrialis.backend.claim_profile(paths)?
+                defer std.sys.Net.close_quiet(move claim)
+                refresh_sizes(paths, request.id)?
+            } else if request.command == "preview-update" {
+                let claim = industrialis.backend.claim_profile(paths)?
+                defer std.sys.Net.close_quiet(move claim)
+                update_preview(industrialis.backend.preview_update(paths, request.id, request.pack_version, request.java_type)?)
+            } else if request.dry_run { dry_run(paths, request.id)? } else {
+                // Stopping goes without the claim: the launch it stops holds it.
+                if request.command == "kill" { industrialis.backend.stop_game(paths, request.id)? } else {
+                    let claim = industrialis.backend.claim_profile(paths)?
+                    defer std.sys.Net.close_quiet(move claim)
+                    industrialis.backend.recover_updates(paths)?
+                    if request.command == "create-offline-account" { industrialis.backend.create_offline_account(paths, request.id)? } else if !request.mod_name.is_empty() { industrialis.backend.set_mod_enabled(paths, request.id, request.mod_name, request.command == "enable-mod")? } else if request.command == "launch" { industrialis.backend.launch_instance(paths, request.id)? } else if request.command != "install" {
+                        industrialis.backend.change_pack(paths, request.id, request.pack_version, request.java_type, request.command == "reinstall", false, request.dropped)?
+                    } else {
+                        let made = industrialis.backend.install_pack(paths, request.id, request.pack_version, if request.java_type.is_empty() { "java17+" } else { request.java_type.clone() }, request.name, request.group)?
+                        if (try industrialis.backend.sync_new_instance(paths, made)) is .Err(e) { std.sys.Stdio.eprintln("Could not turn on instance sync: ${e.message}") }
+                    }
+                }
+                return 0
+            }
+        }
+        match answer {
+            .Ok(doc) => { std.sys.Stdio.write_out("${std.json.encode_pretty(doc)}\n") catch { std.sys.IoError { .. } => return 1 }; if healthy { 0 } else { std.sys.Stdio.eprintln("Some of the profile could not be read; nothing was changed."); 1 } }
+            .Err(e) => { std.sys.Stdio.eprintln("Error: ${e.message}"); 1 }
+        }
+    }
+}

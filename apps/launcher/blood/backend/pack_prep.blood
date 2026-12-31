@@ -1,0 +1,222 @@
+/// What has to be in place in an instance's folder before the game starts.
+namespace industrialis.backend
+
+const VERSION_LABEL: str = "txloader/load/mainmenu/version.txt"
+const VERSION_CONFIG: str = "GTNewHorizons/dreamcraft.cfg"
+const COREMOD_PROPERTIES: str = "DreamCoreMod.properties"
+const MICROBLOCKS: str = "microblocks.cfg"
+const NOT_REPLAYED: Vec<str> = ["saves", "assets", "logs", "crash-reports", "mods"]
+
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.lstat(path)? }
+    if stat is .Some(found) { .Some(found.kind) } else { .None }
+}
+
+priv fn list_dir(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { BackendError } {
+    std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $dir." } }
+}
+
+priv fn read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { BackendError } {
+    std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $path." } }
+}
+
+/// Virus scanners and search indexers briefly hold folders that were just written, and Windows won't move those.
+priv fn move_path(from: str, to: str) needs { std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    for _ in 0..40 {
+        let moved: Option<()> = try { std.sys.Fs.rename(from, to)? }
+        if moved.is_some() { return }
+        std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+    }
+    fail BackendError { message: "Could not move $from to $to." }
+}
+
+/// Moves what's in `source` into `target`, merging folders. A file already there is replaced.
+priv fn move_contents(source: str, target: str) needs { std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    for entry in list_dir(source)? {
+        let from = std.path.join(source, entry.name)
+        let to = std.path.join(target, entry.name)
+        let there = kind_of(to)
+        if there == .Some(.Dir) && entry.kind == .Dir { move_contents(from, to)?; continue }
+        if there == .Some(.Dir) { std.sys.Fs.remove_tree(to) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not replace $to." } } }
+        move_path(from, to)?
+    }
+}
+
+/// Old launchers left some packs one folder too deep.
+pub fn flatten_nested_pack(instance: str) needs { std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    let .Some(source) = pack_root(instance) else { return }
+    if source == instance { return }
+    move_contents(source, instance)?
+    // Empty folders are all that can be left. Failing to remove them changes nothing for the game.
+    let _: Option<()> = try { std.sys.Fs.remove_tree(source)? }
+}
+
+/// Copies the pack's own configs in. Only a pack that was just unpacked may `overwrite`: later the player's are there.
+priv fn seed_configs(source: str, target: str, overwrite: bool) needs { std.sys.Fs } fails { BackendError } {
+    std.sys.Fs.make_dir_all(target) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $target." } }
+    for entry in list_dir(source)? {
+        let from = std.path.join(source, entry.name)
+        let to = std.path.join(target, entry.name)
+        if entry.kind == .Dir { seed_configs(from, to, overwrite)?; continue }
+        if !overwrite && kind_of(to) is .Some(_) { continue }
+        copy_one(from, to)?
+    }
+}
+
+priv fn replace_text(raw: [u8], old: str, new: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(raw.len())
+    let at: u64 = 0
+    while at < raw.len() {
+        let found = std.bytes.find(raw, at, raw.len(), old)
+        out.push_bytes(raw[at..found])
+        if found == raw.len() { break }
+        out.push_str(new)
+        at = found + old.len()
+    }
+    out.into_vec()
+}
+
+pub fn prepare_configs(instance: str, overwrite: bool) needs { std.sys.Fs } fails { BackendError } {
+    let source = std.path.join(instance, "config")
+    if kind_of(source) is .Some(_) { seed_configs(source, std.path.join(instance, ".minecraft/config"), overwrite)? }
+    for name in ["config/gadomancy.cfg", ".minecraft/config/gadomancy.cfg"] {
+        let path = std.path.join(instance, name)
+        if !is_file(path) { continue }
+        write_if_changed(path, with_stone_recipes(read_bytes(path)?))?
+    }
+}
+
+/// The pack ships this recipe turned off, which makes part of the mod impossible to reach.
+priv fn with_stone_recipes(raw: [u8]) -> Vec<u8> { replace_text(raw, "B:ancientStoneRecipes=false", "B:ancientStoneRecipes=true") }
+
+/// Copies the player's own mods in. An update replaces the active folder, so their originals live beside it.
+pub fn restore_custom_mods(instance: str, disabled: Vec<industrialis.core.DisabledMod>) needs { std.sys.Fs } fails { BackendError } {
+    let dirs = mod_dirs(instance)
+    let active = dirs[0].clone()
+    let saved = dirs[1].clone()
+    let names = files_in(saved)?
+    if names.is_empty() { return }
+    std.sys.Fs.make_dir_all(active) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $active." } }
+    for name in names {
+        if is_disabled(enabled_name(name) ?? name, disabled) { continue }
+        let _ = std.sys.Fs.copy_file(std.path.join(saved, name), std.path.join(active, name)) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not copy the mod $name." } }
+    }
+}
+
+/// Leaves a file that's already right alone, and never writes through a link.
+priv fn write_if_changed(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { BackendError } {
+    match kind_of(path) {
+        .Some(.Symlink) => fail BackendError { message: "refusing to overwrite symlink $path" }
+        .Some(.File) => if read_bytes(path)? == bytes { return }
+        _ => {}
+    }
+    let wrote: Option<()> = try {
+        std.sys.Fs.make_dir_all(std.path.parent_in(.Posix, path)?)?
+        std.sys.Fs.write_atomic(path, bytes.view_of())?
+    }
+    if wrote is .None { fail BackendError { message: "Could not write $path." } }
+}
+
+/// shortcut: goes by the system instead of testing each folder, so a case-sensitive folder on Windows or a
+/// case-insensitive one on Linux is misjudged; test the folder if someone has one
+priv fn same_path(a: str, b: str) -> bool { a == b || (!std.os.linux() && a.lower() == b.lower()) }
+
+/// The version details the pack was installed with, which later edits can't change. Each is empty when unknown.
+struct VersionMarkers {
+    label: Vec<u8> = []
+    config: Vec<u8> = []
+    coremod: Vec<u8> = []
+}
+
+priv fn load_markers(instance: str) -> VersionMarkers needs { std.sys.Fs } {
+    let doc: Option<std.json.Value> = try { std.json.Value.parse(std.sys.Fs.read_text(std.path.join(instance, ".pack-version-markers.json"))?)? }
+    let .Some(found) = doc else { return VersionMarkers {} }
+    VersionMarkers { label: byte_list(found, "version_label"), config: byte_list(found, "dreamcraft_version_ref"), coremod: byte_list(found, "coremod_version_ref") }
+}
+
+/// Notes the version details of a pack that was just installed.
+priv fn save_markers(instance: str) needs { std.sys.Fs } fails { BackendError } {
+    let config = std.path.join(instance, ".minecraft/config")
+    let doc = std.json.object()
+    let label = pack_file(config, VERSION_LABEL)?
+    let versions = config_version_lines(pack_file(config, VERSION_CONFIG)?)
+    let coremod = coremod_version_line(pack_file(config, COREMOD_PROPERTIES)?)
+    if label.is_empty() && versions.is_empty() && coremod.is_empty() { return }
+    doc.push("version_label", number_list(label))
+    doc.push("dreamcraft_version_ref", number_list(versions))
+    doc.push("coremod_version_ref", number_list(coremod))
+    write_document(std.path.join(instance, ".pack-version-markers.json"), doc.finish())?
+}
+
+/// Empty when the pack doesn't have the file.
+priv fn pack_file(config: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { BackendError } {
+    let path = std.path.join(config, name)
+    if is_file(path) { read_bytes(path)? } else { [] }
+}
+
+priv fn number_list(bytes: Vec<u8>) -> std.json.Value {
+    if bytes.is_empty() { return .Null }
+    let items: Vec<std.json.Value> = []
+    for b in bytes { items.push(std.json.Value.from_u64(b.to_u64())) }
+    .List { items: items.items }
+}
+
+/// The Rust launcher saves bytes as a list of numbers.
+priv fn byte_list(doc: std.json.Value, key: str) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for item in items_of(doc, key) {
+        let .Some(n) = item.as_u64() else { return [] }
+        if n > 255 { return [] }
+        bytes.push(n.to_u8())
+    }
+    bytes
+}
+
+/// Every file under `root`, as a path from there.
+priv fn tree_files(root: str, rel: str, mut found: Vec<str>) needs { std.sys.Fs } fails { BackendError } {
+    for entry in list_dir(if rel.is_empty() { root.clone() } else { std.path.join(root, rel) })? {
+        let child = if rel.is_empty() { entry.name.clone() } else { "$rel/${entry.name}" }
+        if entry.kind == .Dir { tree_files(root, child, mut found)? } else if entry.kind == .File { found.push(child) }
+    }
+}
+
+/// Puts the player's saved changes back into `.minecraft`. The pack's version markers and its list of microblocks are
+/// merged instead of replaced, so an old saved copy can't undo a pack update. After an update, `old_microblocks` is the
+/// previous pack's list, so the blocks it dropped don't come back.
+pub fn restore_saved_files(instance: str, old_microblocks: [u8]) needs { std.sys.Fs } fails { BackendError } {
+    let game = std.path.join(instance, ".minecraft")
+    let markers = load_markers(instance)
+    let label = std.path.join(game, "config/$VERSION_LABEL")
+    if !markers.label.is_empty() && is_file(label) { write_if_changed(label, markers.label)? }
+    let config = std.path.join(game, "config/$VERSION_CONFIG")
+    if !markers.config.is_empty() && is_file(config) { write_if_changed(config, merge_pack_version_config(read_bytes(config)?, markers.config))? }
+    let coremod = std.path.join(game, "config/$COREMOD_PROPERTIES")
+    if !markers.coremod.is_empty() && is_file(coremod) { write_if_changed(coremod, merge_coremod_version(read_bytes(coremod)?, markers.coremod))? }
+
+    let saved = std.path.join(instance, "persistent-minecraft")
+    if kind_of(saved) != .Some(.Dir) { return }
+    let files: Vec<str> = []
+    tree_files(saved, "", mut files)?
+    files.sort()
+    for rel in files {
+        // Worlds, logs and the like are never replayed, and mods have their own step.
+        if NOT_REPLAYED.contains(rel.lower().split("/")[0]) { continue }
+        if same_path(rel, "config/$VERSION_LABEL") { continue }
+        let source = std.path.join(saved, rel)
+        let target = std.path.join(game, rel)
+        let bytes = read_bytes(source)?
+        let versioned = same_path(rel, "config/$VERSION_CONFIG") || same_path(rel, "config/$COREMOD_PROPERTIES")
+        // The pack no longer has the file, so there's no version to show.
+        if versioned && !is_file(target) { continue }
+        if !versioned && !(same_path(rel, "config/$MICROBLOCKS") && is_file(target)) { write_if_changed(target, bytes)?; continue }
+        let live = read_bytes(target)?
+        let merged = if same_path(rel, "config/$VERSION_CONFIG") {
+            merge_pack_version_config(bytes, if markers.config.is_empty() { live } else { markers.config.clone() })
+        } else if versioned {
+            merge_coremod_version(bytes, if markers.coremod.is_empty() { live } else { markers.coremod.clone() })
+        } else { merge_microblocks(bytes, live, old_microblocks) }
+        write_if_changed(target, merged)?
+        // The saved copy is only kept in step; the game reads the other one.
+        let _ = try write_if_changed(source, merged)
+    }
+}

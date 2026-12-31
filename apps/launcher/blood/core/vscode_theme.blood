@@ -1,0 +1,85 @@
+/// Maps VS Code workbench colors onto the launcher's theme tokens.
+namespace industrialis.core
+
+@derive(Copy)
+priv struct Rgba { r: u64, g: u64, b: u64, a: u64 }
+
+priv fn hex_digit(b: u8) -> u64 { if std.text.is_ascii_digit(b) { (b - '0').to_u64() } else { (std.text.ascii_lower(b) - 'a').to_u64() + 10 } }
+
+priv fn channels(raw: str) -> Option<Rgba> {
+    if !raw.starts_with("#") { return .None }
+    let digits: Vec<u64> = []
+    for i in 1..raw.len() {
+        if !std.text.is_ascii_hexdigit(raw.byte(i)) { return .None }
+        digits.push(hex_digit(raw.byte(i)))
+    }
+    let pairs: Vec<u64> = match digits.len() {
+        3 | 4 => [d * 17 for d in digits]
+        6 | 8 => [digits[i * 2] * 16 + digits[i * 2 + 1] for i in 0..digits.len() / 2]
+        _ => return .None
+    }
+    .Some(Rgba { r: pairs[0], g: pairs[1], b: pairs[2], a: if pairs.len() == 4 { pairs[3] } else { 255 } })
+}
+
+/// `raw` composited over `background`, as `#rrggbb`.
+pub fn opaque_color(raw: str, background: str) -> Option<str> {
+    let top = channels(raw) ?? return .None
+    let base = channels(background) ?? return .None
+    let out = "#"
+    for (a, b) in [(top.r, base.r), (top.g, base.g), (top.b, base.b)] {
+        out.push(std.text.fmt_hex_u64((a * top.a + b * (255 - top.a) + 127) / 255, 2))
+    }
+    .Some(move out)
+}
+
+/// Whether a theme's `uiTheme` is dark.
+pub fn is_dark_ui_theme(ui_theme: str) -> bool { ui_theme != "vs" && ui_theme != "hc-light" && ui_theme != "light" }
+
+priv fn pick(colors: Option<std.json.Value>, names: [str], fallback: str, background: str) -> str {
+    if colors is .Some(all) {
+        for name in names {
+            let .Some(value) = all.get_view(name) else { continue }
+            let .Some(raw) = value.as_str() else { continue }
+            if opaque_color(raw, background) is .Some(color) { return color }
+        }
+    }
+    fallback.clone()
+}
+
+/// Missing colors come from the monochrome preset, or from the tokens already mapped.
+pub fn convert_vscode_theme(document: std.json.Value, dark: bool) -> ThemeTokens {
+    let base = resolve_preset_or_default("monochrome")
+    let t = if dark { base.dark.clone() } else { base.light.clone() }
+    let c: Option<std.json.Value> = if document.get_view("colors") is .Some(found) { .Some(found.to_owned()) } else { .None }
+    t.background = pick(c, ["editor.background"], t.background, t.background)
+    t.foreground = pick(c, ["editor.foreground", "foreground"], t.foreground, t.background)
+    t.card = pick(c, ["sideBar.background", "panel.background"], t.card, t.background)
+    t.card_foreground = pick(c, ["sideBar.foreground", "foreground", "editor.foreground"], t.foreground, t.card)
+    t.popover = pick(c, ["editorWidget.background", "menu.background"], t.card, t.background)
+    t.popover_foreground = pick(c, ["editorWidget.foreground", "menu.foreground"], t.foreground, t.popover)
+    t.primary = pick(c, ["button.background", "focusBorder", "activityBarBadge.background"], t.primary, t.background)
+    // Derived when missing: the base palette's text may not suit this button.
+    t.primary_foreground = pick(c, ["button.foreground"], contrast_text(t.primary), t.primary)
+    t.secondary = pick(c, ["button.secondaryBackground", "input.background"], t.secondary, t.background)
+    t.secondary_foreground = pick(c, ["button.secondaryForeground", "input.foreground"], t.foreground, t.secondary)
+    t.muted = t.card.clone()
+    t.muted_foreground = pick(c, ["descriptionForeground", "disabledForeground"], t.muted_foreground, t.muted)
+    t.accent = pick(c, ["list.activeSelectionBackground", "list.hoverBackground"], t.accent, t.background)
+    t.accent_foreground = pick(c, ["list.activeSelectionForeground"], t.foreground, t.accent)
+    t.destructive = pick(c, ["errorForeground"], t.destructive, t.background)
+    t.destructive_foreground = contrast_text(t.destructive)
+    t.border = pick(c, ["panel.border", "contrastBorder", "sideBar.border"], t.border, t.background)
+    t.input = pick(c, ["input.border", "input.background"], t.border, t.card)
+    t.ring = pick(c, ["focusBorder"], t.primary, t.background)
+    t
+}
+
+priv fn linear(channel: u64) -> f64 {
+    let v = channel.to_f64() / 255.0
+    if v <= 0.04045 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn contrast_text(background: str) -> str {
+    let c = channels(background) ?? Rgba { r: 0, g: 0, b: 0, a: 255 }
+    if 0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b) > 0.179 { "#000000" } else { "#ffffff" }
+}

@@ -1,0 +1,144 @@
+/// Profile documents. A damaged one is an error, never defaults: saving defaults over it would lose the user's data.
+namespace industrialis.backend
+
+pub struct BackendError { pub message: str }
+
+/// `.None` when the file doesn't exist yet.
+pub fn read_object(path: str) -> Option<std.json.Value> needs { std.sys.Fs } fails { BackendError } {
+    let found = std.sys.Fs.exists(path) catch { _ => fail BackendError { message: "Could not read $path. The original file has been kept." } }
+    if !found { return .None }
+    let raw = std.sys.Fs.read_text(path) catch { _ => fail BackendError { message: "Could not read $path. The original file has been kept." } }
+    let doc = std.json.Value.parse(raw) catch { _ => fail BackendError { message: "Invalid JSON in $path. The original file has been kept." } }
+    if !doc.is_object() { fail BackendError { message: "Expected an object in $path. The original file has been kept." } }
+    .Some(doc)
+}
+
+/// `raw` with only the differences between `before` and `after` applied, so fields and spellings this version
+/// doesn't know stay as they were.
+priv fn apply_changes(raw: std.json.Value, before: std.json.Value, after: std.json.Value) -> std.json.Value {
+    if before == after { return raw.clone() }
+    if !before.is_object() { return after.clone() }
+    let .Object { keys: new_keys, values: new_values } = after else { return after.clone() }
+    let out = std.json.object()
+    if raw is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let key = keys[i]
+            if after.get_view(key) is .Some(new) {
+                if before.get_view(key) is .Some(old) { out.push(key, apply_changes(values[i], old, new)) } else { out.push(key, new) }
+            } else if before.get_view(key) is .None { out.push(key, values[i]) }
+        }
+    }
+    for i in 0..new_keys.len() {
+        let key = new_keys[i]
+        if raw.get_view(key) is .Some(_) { continue }
+        if before.get_view(key) is .Some(old) {
+            if old != new_values[i] { out.push(key, apply_changes(.Null, old, new_values[i])) }
+        } else { out.push(key, new_values[i]) }
+    }
+    out.finish()
+}
+
+priv fn write_document(path: str, doc: std.json.Value) needs { std.sys.Fs } fails { BackendError } {
+    let text = "${std.json.encode_pretty(doc)}\n"
+    let wrote: Option<()> = try {
+        std.sys.Fs.make_dir_all(std.path.parent_in(.Posix, path)?)?
+        std.sys.Fs.write_durable(path, std.bytes.of_str(text).view_of(), .Stable)?
+    }
+    if wrote is .None { fail BackendError { message: "Could not save $path." } }
+}
+
+/// Hold this from reading a document to writing it back: several games can finish at once. Closing it lets go.
+priv fn lock_profile(paths: LauncherPaths) -> std.os.Fd from {} needs { std.sys.Fs } fails { BackendError } {
+    let path = std.path.join(paths.base, ".industrialis.lock")
+    let opened: Option<std.os.Fd> = try { std.sys.Fs.open(path, .ReadWriteCreateNoFollow)? }
+    let .Some(lock) = move opened else { fail BackendError { message: "Could not open $path." } }
+    let locked: Option<()> = try { std.sys.Fs.lock(lock, .Exclusive)? }
+    if locked is .None { std.sys.Fs.close_quiet(move lock); fail BackendError { message: "Could not lock $path." } }
+    lock
+}
+
+/// Changes an instance's settings as they are on disk now, not as they were when a longer job started.
+pub fn update_instance_settings(paths: LauncherPaths, id: str, change: |mut industrialis.core.InstanceSettings| -> ()) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    change_settings_file(paths.settings_path(id), change)?
+}
+
+priv fn change_settings_file(path: str, change: |mut industrialis.core.InstanceSettings| -> ()) needs { std.sys.Fs } fails { BackendError } {
+    let original = if read_object(path)? is .Some(doc) { doc } else { std.json.object().finish() }
+    let before = industrialis.core.parse_instance_settings_json(original.encode())
+    renew_identities(mut before)
+    let after = before.clone()
+    change(mut after)
+    let doc = apply_changes(original, before.to_json(), after.to_json())
+    if doc != original { write_document(path, doc)? }
+}
+
+pub fn load_launcher_settings(paths: LauncherPaths) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    let .Some(doc) = read_object(paths.launcher_settings_path())? else { return industrialis.core.LauncherSettings {} }
+    industrialis.core.parse_launcher_settings_json(doc.encode())
+}
+
+/// Saves what the player changed in an instance's settings. Values are named as in the saved document.
+pub fn edit_instance_settings(paths: LauncherPaths, id: str, edits: Vec<(str, std.json.Value)>) -> industrialis.core.InstanceSettings needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    // The launch it was started with is still reading and writing them.
+    if running_game(paths, id)?.is_some() { fail BackendError { message: "Settings can't be changed while the game is running." } }
+    let was = load_instance(paths, id)?.settings
+    let wanted = was.clone()
+    for (key, value) in edits { wanted = wanted.with_value(key, value) }
+    if wanted.override_memory && (wanted.min_ram_mb == 0 || wanted.max_ram_mb < wanted.min_ram_mb) {
+        fail BackendError { message: "Maximum memory must be at least the minimum memory, and both must be positive." }
+    }
+    if wanted.override_window && (wanted.window_width == 0 || wanted.window_height == 0) { fail BackendError { message: "Window dimensions must be positive." } }
+    // Joining comes first, so a failure leaves the sync off.
+    if wanted.sync_options == .Some(true) && was.sync_options != .Some(true) { turn_on_sync(paths, id)? }
+    update_instance_settings(paths, id) { mut settings => for (key, value) in edits { settings = settings.with_value(key, value) } }?
+    load_instance(paths, id)?.settings
+}
+
+pub fn save_theme_mode(paths: LauncherPaths, light: bool) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings => settings.light = light }?
+}
+
+/// Colors the player set for the old theme go, as in the Rust launcher.
+pub fn save_theme_preset(paths: LauncherPaths, id: str) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings =>
+        settings.theme_preset = id.clone()
+        // One from VS Code is either dark or light.
+        for theme in settings.custom_theme_presets { if text_at(theme, ["id"]) == .Some(id.clone()) { if text_at(theme, ["openvsx", "mode"]) is .Some(mode) { settings.light = mode == "light" } } }
+        settings.theme_overrides = industrialis.core.without_tokens(settings.theme_overrides)
+    }?
+}
+
+/// The Java for instances that don't choose their own. An empty path leaves it to the system.
+pub fn save_default_java(paths: LauncherPaths, raw: str) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    let path = raw.trim().replace("\"", "")
+    if std.os.windows() { path = path.replace("\\", "/") }
+    if !path.is_empty() && !is_file(path) { fail BackendError { message: "There is no file $path." } }
+    change_launcher_settings(paths) { mut settings => settings.default_java_path = if path.is_empty() { .None } else { .Some(path.clone()) } }?
+}
+
+pub fn save_window(paths: LauncherPaths, window: industrialis.core.LauncherWindowSettings) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings => settings.window = window }?
+}
+
+pub fn save_hex(paths: LauncherPaths, hex: industrialis.core.HexSettings) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings => settings.hex_field = hex.clone() }?
+}
+
+pub fn save_shortcuts(paths: LauncherPaths, slots: Vec<Option<str>>) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings => settings.instance_shortcuts = slots.clone() }?
+}
+
+/// Reads the file again before writing, so a change made since the window opened isn't undone.
+priv fn change_launcher_settings(paths: LauncherPaths, change: |mut industrialis.core.LauncherSettings| -> ()) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    let path = paths.launcher_settings_path()
+    let original = if read_object(path)? is .Some(doc) { doc } else { std.json.object().finish() }
+    let before = industrialis.core.parse_launcher_settings_json(original.encode())
+    let saved = before.clone()
+    change(mut saved)
+    let doc = apply_changes(original, before.to_json(), saved.to_json())
+    if doc != original { write_document(path, doc)? }
+    saved
+}

@@ -1,0 +1,155 @@
+/// The instance's log: one JSON object per line, as the Rust launcher writes it.
+namespace industrialis.backend
+
+const LOG_LIMIT: u64 = 4 * MB
+const LOG_KEPT: u64 = 3 * MB
+
+priv fn log_line(stream: str, text: str) -> str {
+    let o = std.json.object()
+    o.push("stream", .Str { value: stream.clone() })
+    o.push("line", .Str { value: text.clone() })
+    "${o.finish().encode()}\n"
+}
+
+/// Adds whole lines. Past the limit the oldest are dropped.
+priv fn append_log(path: str, lines: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = append_text(path, lines)?
+    if size <= LOG_LIMIT { return }
+    let raw = std.sys.Fs.read(path)?
+    let start = std.bytes.find_byte(raw.view_of(), raw.len() - LOG_KEPT, raw.len(), 10) + 1
+    std.sys.Fs.write_atomic(path, raw.view_of()[std.num.min(start, raw.len())..raw.len()])?
+}
+
+priv fn append_text(path: str, text: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+    std.sys.Fs.size(fd)?
+}
+
+/// One of the game's output files, read as it grows.
+struct Tail {
+    path: str
+    stream: str
+    offset: u64
+    /// The start of a line that isn't finished.
+    pending: std.bytes.Bytes
+}
+
+/// The lines added since last time. `last` also returns one without a line break at the end.
+fn Tail.read_lines(mut t: Tail, last: bool) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    read_from(t.path, mut t.offset, mut t.pending)?
+    let lines: Vec<str> = []
+    let at: u64 = 0
+    while true {
+        let raw = t.pending.view_of()
+        let end = std.bytes.find_byte(raw, at, raw.len(), 10)
+        // A program that never ends its line would otherwise fill the memory.
+        if end == raw.len() && !(last || end - at > MB) { break }
+        let text = std.text.from_utf8_lossy(std.bytes.trim_ascii_end(raw[at..end]))
+        if !text.is_empty() { lines.push(text) }
+        at = std.num.min(end + 1, raw.len())
+        if at == raw.len() { break }
+    }
+    t.pending.consume(at)
+    lines
+}
+
+priv fn read_from(path: str, mut offset: u64, mut into: std.bytes.Bytes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    while true {
+        let read = std.sys.Fs.read_at(fd, offset, 65536, mut into)?
+        if read == 0 { return }
+        offset += read
+        // The rest waits for the next turn, so one noisy game can't keep this from returning.
+        if into.len() > 4 * MB { return }
+    }
+}
+
+/// The last lines of an instance's log, kept in step with the file while it's on screen.
+pub struct GameLog {
+    pub lines: Vec<industrialis.core.LaunchLogLine> = []
+    /// How much of the file has been read.
+    pub read_to: u64 = 0
+    /// Why the Java of the last launch can't open windows.
+    pub java_warning: Option<str> = .None
+}
+
+/// Looks at every line, because a long game pushes its launch out of the kept ones.
+priv fn GameLog.find_java_warning(mut log: GameLog, raw: [u8]) {
+    let start: u64 = 0
+    while start < raw.len() {
+        let end = std.bytes.find_byte(raw, start, raw.len(), 10)
+        // Only the launcher's own lines are worth parsing.
+        if std.text.from_utf8_lossy(raw[start..std.num.min(start + 40, end)]).contains("\"system\"") {
+            for entry in parse_log(raw[start..end], 1) { industrialis.core.update_headless_java_warning(mut log.java_warning, entry) }
+        }
+        start = end + 1
+    }
+}
+
+/// Takes in what was added since last time. Whether anything changed. A file that can't be read is tried again later.
+pub fn GameLog.follow(mut log: GameLog, paths: LauncherPaths, id: str) -> bool needs { std.sys.Fs } {
+    let path = paths.console_log_path(id)
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat(path)? }
+    let size = if stat is .Some(found) { found.len } else { 0 }
+    // Cleared, or cut because it got too long.
+    let restarted = size < log.read_to
+    if restarted { log.lines = []; log.read_to = 0 }
+    if size == 0 { log.java_warning = .None }
+    if size == log.read_to { return restarted }
+    let at = log.read_to
+    let raw = std.bytes.Bytes.with_capacity(std.num.min(size - at, 4 * MB))
+    let read: Option<()> = try { read_from(path, mut at, mut raw)? }
+    if read is .None { return restarted }
+    // The last line may still be on its way.
+    let end = raw.len()
+    while end > 0 && raw.view_of()[end - 1] != 10 { end -= 1 }
+    if end == 0 { return restarted }
+    log.find_java_warning(raw.view_of()[0..end])
+    industrialis.core.append_log_tail(mut log.lines, parse_log(raw.view_of()[0..end], industrialis.core.MAX_RETAINED_LOG_LINES), industrialis.core.MAX_RETAINED_LOG_LINES)
+    log.read_to += end
+    true
+}
+
+/// The last `most` lines. Ones that make no sense are left out.
+priv fn parse_log(raw: [u8], most: u64) -> Vec<industrialis.core.LaunchLogLine> {
+    let start = raw.len()
+    let count: u64 = 0
+    while start > 0 {
+        if raw[start - 1] == 10 && start < raw.len() { count += 1; if count == most { break } }
+        start -= 1
+    }
+    let found: Vec<industrialis.core.LaunchLogLine> = []
+    while start < raw.len() {
+        let end = std.bytes.find_byte(raw, start, raw.len(), 10)
+        let doc: Option<std.json.Value> = try { std.json.Value.parse(std.text.from_utf8_lossy(raw[start..end]))? }
+        start = end + 1
+        let .Some(entry) = doc else { continue }
+        // As it is: a stack trace is told by its indentation.
+        let line: Option<str> = if entry.get_view("line") is .Some(value) { value.as_str() } else { .None }
+        let .Some(line) = line else { continue }
+        let name = text_at(entry, ["stream"]) ?? ""
+        found.push(industrialis.core.LaunchLogLine { stream: if name == "stderr" { .Stderr } else if name == "system" { .System } else { .Stdout }, line })
+    }
+    found
+}
+
+/// The whole log, or what matters of the last launch, as text to pass on.
+pub fn log_text(paths: LauncherPaths, id: str, crash: bool) -> str needs { std.sys.Fs } fails { BackendError } {
+    let path = paths.console_log_path(id)
+    if !is_file(path) { return "" }
+    let raw = read_bytes(path)?
+    let lines = parse_log(raw.view_of(), std.u64.MAX)
+    if crash { lines = industrialis.core.extract_latest_crash_lines(lines.view_of(), industrialis.core.CRASH_EXCERPT_MAX_LINES) }
+    industrialis.core.format_launch_log(lines.view_of())
+}
+
+pub fn clear_log(paths: LauncherPaths, id: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    refuse_running(paths, id)?
+    let path = paths.console_log_path(id)
+    if kind_of(path) is .None { return }
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not delete $path." } }
+}

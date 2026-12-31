@@ -1,0 +1,190 @@
+/// Theme tokens. Views read their colors from here, never from literals.
+namespace industrialis.core
+
+@derive(Eq, std.Json)
+pub struct ThemeTokens {
+    pub background: str
+    pub foreground: str
+    pub card: str
+    pub card_foreground: str
+    pub popover: str
+    pub popover_foreground: str
+    pub primary: str
+    pub primary_foreground: str
+    pub secondary: str
+    pub secondary_foreground: str
+    pub muted: str
+    pub muted_foreground: str
+    pub accent: str
+    pub accent_foreground: str
+    pub destructive: str
+    pub destructive_foreground: str
+    pub border: str
+    pub input: str
+    pub ring: str
+    pub radius: str
+}
+
+pub struct ThemePreset {
+    pub id: str
+    pub name: str
+    pub description: str
+    /// Draws the grid behind the window's content.
+    pub grid: bool = false
+    /// `None` keeps the platform's font.
+    pub font_family: Option<str> = .None
+    pub mono_font_family: Option<str> = .None
+    pub dark: ThemeTokens
+    pub light: ThemeTokens
+}
+
+/// Values in `ThemeTokens` field order.
+priv fn palette(values: str) -> ThemeTokens {
+    let v = values.split(" ")
+    ThemeTokens {
+        background: v[0].clone(), foreground: v[1].clone(), card: v[2].clone(), card_foreground: v[3].clone(),
+        popover: v[4].clone(), popover_foreground: v[5].clone(), primary: v[6].clone(), primary_foreground: v[7].clone(),
+        secondary: v[8].clone(), secondary_foreground: v[9].clone(), muted: v[10].clone(), muted_foreground: v[11].clone(),
+        accent: v[12].clone(), accent_foreground: v[13].clone(), destructive: v[14].clone(), destructive_foreground: v[15].clone(),
+        border: v[16].clone(), input: v[17].clone(), ring: v[18].clone(), radius: v[19].clone(),
+    }
+}
+
+pub const DEFAULT_THEME_PRESET_ID: str = "industrialis"
+
+pub fn builtin_presets() -> Vec<ThemePreset> {
+    [
+        ThemePreset {
+            id: "monochrome", name: "Monochrome", description: "Neutral dark UI with the original launcher look."
+            dark: palette("#0a0a0a #fafafa #141414 #fafafa #141414 #fafafa #fafafa #0a0a0a #1f1f1f #fafafa #1a1a1a #a3a3a3 #262626 #fafafa #991b1b #fafafa #2a2a2a #2a2a2a #d4d4d4 0.375rem")
+            light: palette("#fafafa #0a0a0a #ffffff #0a0a0a #ffffff #0a0a0a #171717 #fafafa #f5f5f5 #171717 #f5f5f5 #737373 #f5f5f5 #171717 #dc2626 #fafafa #e5e5e5 #e5e5e5 #525252 0.375rem")
+        },
+        ThemePreset {
+            id: "industrialis", name: "Industrialis", description: "Graphite steel with a single safety-amber accent.", grid: true
+            dark: palette("#0a0b0d #eceef1 #111316 #eceef1 #16181c #eceef1 #f5a524 #0f0f10 #1a1d21 #eceef1 #0e1012 #8b919a #1f2328 #f4f5f7 #e5484d #fff5f5 #22262b #30353c #f5a524 0.375rem")
+            light: palette("#f5f6f7 #0f1114 #ffffff #0f1114 #ffffff #0f1114 #b45f06 #ffffff #eceef1 #0f1114 #eff1f3 #565d66 #e4e7eb #0f1114 #c9332b #ffffff #dde0e4 #a9b0b8 #b45f06 0.375rem")
+        },
+        ThemePreset {
+            id: "midnight", name: "Midnight", description: "Cool blue industrial palette for late-night sessions."
+            dark: palette("#070b14 #e8edf8 #0f1623 #e8edf8 #0f1623 #e8edf8 #60a5fa #070b14 #152033 #e8edf8 #121a28 #9cb0c9 #141e2e #e8edf8 #991b1b #fafafa #243044 #243044 #60a5fa 0.5rem")
+            light: palette("#f4f7fc #0c1524 #ffffff #0c1524 #ffffff #0c1524 #1d4ed8 #f8fafc #e8eef8 #0c1524 #e8eef8 #4a5a72 #dce6f4 #0c1524 #dc2626 #fafafa #d5deed #d5deed #2563eb 0.5rem")
+        },
+        ThemePreset {
+            id: "sandstone", name: "Sandstone", description: "Charcoal surfaces with warm bronze controls."
+            dark: palette("#15171b #f2f4f7 #23272e #f2f4f7 #23272e #f2f4f7 #c17f3a #12100d #303640 #f2f4f7 #272c34 #b8c1cd #353d48 #f2f4f7 #991b1b #fafafa #778290 #778290 #e2a360 0.5rem")
+            light: palette("#f2f4f7 #1c2430 #fcfdff #1c2430 #fcfdff #1c2430 #b87333 #101318 #e2e7ef #1c2430 #e8edf4 #4d5a6a #d3dce8 #1c2430 #dc2626 #fafafa #84909f #84909f #80501f 0.5rem")
+        },
+        // Tokens from ff.bio/ui/evangelion (MIT), with its translucent colors composited over the card.
+        ThemePreset {
+            id: "evangelion", name: "Evangelion", description: "NERV terminal: black glass, amber readouts, vermilion alerts.", grid: true
+            font_family: .Some("Barlow Condensed"), mono_font_family: .Some("Share Tech Mono")
+            dark: palette("#060405 #f4e8dc #0b0607 #f4e8dc #12090a #f4e8dc #f08724 #060405 #12090a #f4e8dc #0b0607 #9b928b #26160a #f4e8dc #e31c18 #fff5f5 #42250e #7e4616 #f08724 0px")
+            light: palette("#f4e8dc #060405 #fbf4ec #060405 #fbf4ec #060405 #f08724 #060405 #ead9c7 #060405 #efe1d2 #6b5a4d #f3d9bd #060405 #c4120e #ffffff #d9b48f #a8743f #b45309 0px")
+        },
+    ]
+}
+
+pub fn resolve_preset_or_default(id: str) -> ThemePreset {
+    let presets = builtin_presets()
+    for preset in presets { if preset.id == id { return preset.clone() } }
+    presets[1].clone()
+}
+
+/// The built-in themes, then the player's own. One with a damaged color is left out.
+pub fn LauncherSettings.presets(settings: LauncherSettings) -> Vec<ThemePreset> {
+    let presets = builtin_presets()
+    for raw in settings.custom_theme_presets {
+        let id = text_of(raw, "id")
+        if id.is_empty() { continue }
+        let preset = resolve_preset_or_default("monochrome")
+        preset.id = id
+        preset.name = text_of(raw, "name")
+        preset.description = text_of(raw, "description")
+        if raw.get_view("dark") is .Some(colors) { preset.dark.apply_overrides(colors) }
+        if raw.get_view("light") is .Some(colors) { preset.light.apply_overrides(colors) }
+        if preset.dark.is_valid() && preset.light.is_valid() { presets.push(preset) }
+    }
+    presets
+}
+
+pub fn LauncherSettings.tokens(settings: LauncherSettings) -> ThemeTokens {
+    let chosen = resolve_preset_or_default(settings.theme_preset)
+    for preset in settings.presets() { if preset.id == settings.theme_preset { chosen = preset.clone() } }
+    let tokens = if settings.light { chosen.light.clone() } else { chosen.dark.clone() }
+    tokens.apply_overrides(settings.theme_overrides)
+    tokens
+}
+
+/// What's left of saved overrides without the colors.
+pub fn without_tokens(overrides: std.json.Value) -> std.json.Value {
+    let left = std.json.object()
+    let tokens = builtin_presets()[0].dark.clone()
+    if overrides is .Object { keys, values } { for i in 0..keys.len() { if !tokens.set(keys[i], "") { left.push(keys[i], values[i]) } } }
+    left.finish()
+}
+
+/// Replaces one token. Returns whether `key` names one.
+pub fn ThemeTokens.set(mut t: ThemeTokens, key: str, value: str) -> bool {
+    match key {
+        "background" => t.background = value.clone()
+        "foreground" => t.foreground = value.clone()
+        "card" => t.card = value.clone()
+        "card_foreground" => t.card_foreground = value.clone()
+        "popover" => t.popover = value.clone()
+        "popover_foreground" => t.popover_foreground = value.clone()
+        "primary" => t.primary = value.clone()
+        "primary_foreground" => t.primary_foreground = value.clone()
+        "secondary" => t.secondary = value.clone()
+        "secondary_foreground" => t.secondary_foreground = value.clone()
+        "muted" => t.muted = value.clone()
+        "muted_foreground" => t.muted_foreground = value.clone()
+        "accent" => t.accent = value.clone()
+        "accent_foreground" => t.accent_foreground = value.clone()
+        "destructive" => t.destructive = value.clone()
+        "destructive_foreground" => t.destructive_foreground = value.clone()
+        "border" => t.border = value.clone()
+        "input" => t.input = value.clone()
+        "ring" => t.ring = value.clone()
+        "radius" => t.radius = value.clone()
+        _ => return false
+    }
+    true
+}
+
+/// Applies a saved `theme_overrides` object. Unknown keys and blank values are ignored.
+pub fn ThemeTokens.apply_overrides(mut t: ThemeTokens, overrides: std.json.Value) {
+    if overrides is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if values[i].as_str() is .Some(text) { if !text.is_empty() { let _ = t.set(keys[i], text) } }
+        }
+    }
+}
+
+pub fn validate_hex_color(value: str) -> bool {
+    if !value.starts_with("#") || (value.len() != 4 && value.len() != 7 && value.len() != 9) { return false }
+    for i in 1..value.len() { if !std.text.is_ascii_hexdigit(value.byte(i)) { return false } }
+    true
+}
+
+/// Accepts lengths such as `0.375rem` and `12px`.
+pub fn validate_radius(value: str) -> bool {
+    if value.len() > 16 { return false }
+    let unit: u64 = if value.ends_with("rem") { 3 } else if value.ends_with("px") { 2 } else { return false }
+    let parts = value[0..value.len() - unit].clone().split(".")
+    if parts.len() > 2 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() { if !std.text.is_ascii_digit(part.byte(i)) { return false } }
+    }
+    true
+}
+
+/// Every token by the name it's saved under.
+pub fn ThemeTokens.pairs(t: ThemeTokens) -> Vec<(str, str)> {
+    [("background", t.background.clone()), ("foreground", t.foreground.clone()), ("card", t.card.clone()), ("card_foreground", t.card_foreground.clone()), ("popover", t.popover.clone()), ("popover_foreground", t.popover_foreground.clone()), ("primary", t.primary.clone()), ("primary_foreground", t.primary_foreground.clone()), ("secondary", t.secondary.clone()), ("secondary_foreground", t.secondary_foreground.clone()), ("muted", t.muted.clone()), ("muted_foreground", t.muted_foreground.clone()), ("accent", t.accent.clone()), ("accent_foreground", t.accent_foreground.clone()), ("destructive", t.destructive.clone()), ("destructive_foreground", t.destructive_foreground.clone()), ("border", t.border.clone()), ("input", t.input.clone()), ("ring", t.ring.clone()), ("radius", t.radius.clone())]
+}
+
+pub fn ThemeTokens.is_valid(t: ThemeTokens) -> bool {
+    for (key, value) in t.pairs() { if !(if key == "radius" { validate_radius(value) } else { validate_hex_color(value) }) { return false } }
+    true
+}

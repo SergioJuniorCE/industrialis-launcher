@@ -1,0 +1,65 @@
+namespace industrialis.backend
+
+priv fn mod_doc(project: str, id: str, filename: str, content: str, extra: str) -> str {
+    let digest = std.crypto.sha512(std.bytes.of_str(content).view_of())
+    let hash = std.enc.hex_str(digest[0..64])
+    "{\"project_id\":\"$project\",\"id\":\"$id\",\"name\":\"$project $id\",\"version_number\":\"$id\",\"version_type\":\"release\",\"date_published\":\"2024\",\"game_versions\":[\"1.7.10\"],\"loaders\":[\"forge\"],\"files\":[{\"filename\":\"$filename\",\"url\":\"$MODRINTH_FILES/$project/versions/$id/f.jar\",\"size\":${content.len()},\"primary\":true,\"hashes\":{\"sha512\":\"$hash\"}}]$extra}"
+}
+
+priv fn versions_url(project: str) -> str { "$MODRINTH/project/$project/version?loaders=%5B%22forge%22%5D&game_versions=%5B%221.7.10%22%5D" }
+
+priv fn modded() needs { std.sys.Fs } fails { std.sys.IoError } {
+    put("/p/instances/a/mmc-pack.json", r#"{"components":[{"uid":"net.minecraft","version":"1.7.10"},{"uid":"net.minecraftforge","version":"10"}]}"#)?
+    put("/p/instances/a/.minecraft/mods/InPack-1.jar", "pack")?
+}
+
+test "a mod comes with what it needs, or not at all" {
+    let needs = r#","dependencies":[{"project_id":"lib","dependency_type":"required"},{"version_id":"exact1","dependency_type":"required"},{"project_id":"inpack","dependency_type":"required"},{"project_id":"more","dependency_type":"optional"}]"#
+    let pages: Map<str, str> = Map.new()
+    let beta = mod_doc("main", "beta", "Main-2.jar", "beta", "").replace("\"release\"", "\"beta\"").replace("2024", "2025")
+    pages.insert(versions_url("main"), "[$beta,${mod_doc("main", "one", "Main-1.jar", "main mod", needs)}]")
+    // It needs the mod that needs it, which must not go round forever.
+    pages.insert(versions_url("lib"), "[${mod_doc("lib", "l1", "Lib-1.jar", "library", ",\"dependencies\":[{\"project_id\":\"main\",\"dependency_type\":\"required\"}]")}]")
+    pages.insert("$MODRINTH/version/exact1", mod_doc("exact", "exact1", "Exact-1.jar", "exact", ""))
+    pages.insert(versions_url("inpack"), "[${mod_doc("inpack", "i2", "InPack-2.jar", "newer", "")}]")
+    pages.insert(versions_url("broken"), "[${mod_doc("broken", "b1", "Broken-1.jar", "expected", ",\"dependencies\":[{\"project_id\":\"lib\",\"dependency_type\":\"required\"}]")}]")
+    pages.insert(versions_url("enemy"), "[${mod_doc("enemy", "e1", "Enemy-1.jar", "enemy", ",\"dependencies\":[{\"project_id\":\"main\",\"dependency_type\":\"incompatible\"}]")}]")
+    for (path, content) in [("main/versions/one", "main mod"), ("lib/versions/l1", "library"), ("exact/versions/exact1", "exact"), ("broken/versions/b1", "replaced"), ("enemy/versions/e1", "enemy")] { pages.insert("$MODRINTH_FILES/$path/f.jar", content.clone()) }
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, LaunchLog.Silent, http.Client.Stub(web(pages)) } {
+            modded()?
+            let own = "/p/instances/a/persistent-minecraft"
+            assert (try add_modrinth_mod(profile(), "a", "broken")) is .Err(e) && e.message.contains("damaged") && entries("$own/mods").is_empty()
+            assert add_modrinth_mod(profile(), "a", "main")? == ["Main-1.jar", "Lib-1.jar", "Exact-1.jar"]
+            assert text_of("$own/mods/Main-1.jar") == "main mod" && text_of("$own/.industrialis-content/mods/Main-1.jar.json").contains("\"version_id\": \"one\"")
+            assert installed_projects(profile(), "a")? == ["exact", "lib", "main"]
+            for (project, problem) in [("main", "already there"), ("inpack", "already there"), ("enemy", "doesn't work with"), ("gone", "HTTP 404"), ("../x", "no sense")] { assert (try add_modrinth_mod(profile(), "a", project)) is .Err(e) && e.message.contains(problem) }
+            assert entries("$own/mods").len() == 3
+            remove_mod(profile(), "a", "Main-1.jar")?
+            assert installed_projects(profile(), "a")? == ["exact", "lib"]
+        }
+    }
+}
+
+priv fn accepted(raw: str) -> bool {
+    let doc: Option<std.json.Value> = try { std.json.Value.parse(raw)? }
+    parse_mod_file(doc ?? .Null, GameTarget { version: "1.7.10", loaders: ["forge"] }) is .Some(_)
+}
+
+test "a file that isn't what it says is passed over" {
+    let good = mod_doc("p", "v", "A.jar", "x", "")
+    assert accepted(good)
+    for (from, to) in [("A.jar", "../A.jar"), ("A.jar", "A.exe"), ("cdn.modrinth.com", "cdn.modrinth.com.evil.test"), ("https://cdn", "http://cdn"), ("/data/p/", "/data/q/"), ("1.7.10", "1.12.2"), ("[\"forge\"]", "[\"fabric\"]"), ("\"size\":1", "\"size\":0"), ("sha512", "md5")] { assert !accepted(good.replace(from, to)) }
+}
+
+test "a search asks for what the instance can use" {
+    let pages: Map<str, str> = Map.new()
+    pages.insert("$MODRINTH/search?limit=20&index=relevance&query=a%26b&facets=${escaped("[[\"project_type:mod\"],[\"versions:1.7.10\"],[\"categories:forge\"]]")}", r#"{"hits":[{"project_id":"x","title":"X","author":"me","description":"d","downloads":5},{"project_id":"../bad","title":"Bad"}]}"#)
+    provide { std.sys.MemFs, http.Client.Stub(web(pages)) } {
+        modded()?
+        let catalog = search_mods(profile(), "a", " a&b ")?
+        assert catalog.projects.len() == 1 && catalog.projects[0].downloads == 5 && catalog.installed.is_empty()
+        put("/p/instances/plain/mmc-pack.json", "{}")?
+        assert (try search_mods(profile(), "plain", "")) is .Err(_)
+    }
+}

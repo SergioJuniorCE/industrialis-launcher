@@ -1,0 +1,23 @@
+namespace industrialis.backend
+
+test "a GTNH add-on brings the libraries that are missing" {
+    let content = std.bytes.of_str("jar")
+    let pages = web(Map.new())
+    for (repo, name, tag) in [("GTNotLeisure/GT-Not-Leisure", "sciencenotleisure-0.2.7.jar", "0.2.7"), ("GTNotLeisure/GTNLLib", "gtnllib-1.1.8.jar", "1.1.8")] {
+        let entry = asset(name, content, tag).replace(MODERNITY, "https://github.com/$repo")
+        pages = pages.with_route(http.StubRoute.text(.Get, .Url { url: "https://api.github.com/repos/$repo/releases/tags/$tag" }, 200u16, "{\"assets\":[$entry]}"))
+            .with_route(http.StubRoute.text(.Get, .Url { url: "https://github.com/$repo/releases/download/$tag/$name" }, 200u16, "jar"))
+    }
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, LaunchLog.Silent, http.Client.Stub(pages) } {
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            put("/p/instances/a/instance.json", r#"{"pack_version":"2.9.1"}"#)?
+            // The library that can't be had stops it all.
+            assert (try add_addon(profile(), "a", "GTNotLeisure")) is .Err(_) && list_mods(profile(), "a")?.is_empty()
+            put("/p/instances/a/.minecraft/mods/bqapi-1.0.jar", "")?
+            add_addon(profile(), "a", "GTNotLeisure")?
+            assert [entry.name() for entry in list_mods(profile(), "a")? if entry.own] == ["gtnllib-1.1.8.jar", "sciencenotleisure-0.2.7.jar"]
+            for name in ["GTNotLeisure", "Bandit"] { assert (try add_addon(profile(), "a", name)) is .Err(_) }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+/// Pure launcher logic: no files, network or UI. JSON shapes match the documents the Rust launcher writes.
+Package {
+    name: "industrialis.core"
+    version: "0.1.0"
+    caps: []
+}

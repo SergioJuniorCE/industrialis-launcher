@@ -1,0 +1,13 @@
+/// Reads and writes a launcher profile: the same folder and documents the Rust launcher uses.
+Package {
+    name: "industrialis.backend"
+    version: "0.2.0"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // Windows only tells when a process started through these.
+    ffi: Ffi { symbols: ["OpenProcess", "GetProcessTimes", "CloseHandle"] }
+    deps: [
+        Dep { name: "industrialis.core", source: .Path { path: "../core" } },
+        Dep { name: "zip", source: .Blood },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+    ]
+}

@@ -1,0 +1,613 @@
+/// The Evangelion theme's animated background: a field of hexagons between two caution bands.
+///
+/// It's painted into pictures that are uploaded when a hexagon changes. The window draws at most 4096 triangles, which is
+/// a tenth of what the finest field takes, and it blends transparency differently than the first launcher did.
+namespace industrialis.app
+
+const HEX_STAGE: str = "hex.stage"
+const HEX_BAND_TOP: str = "hex.top"
+const HEX_BAND_BOTTOM: str = "hex.bottom"
+const BAND_TOP: f32 = 32.0
+const BAND_BOTTOM: f32 = 28.0
+const BAND_BORDER: f32 = 2.0
+/// A hexagon's level when it isn't lit. The lit ones are 0, the hottest, to 2.
+const UNLIT: u8 = 3
+const RIPPLE_NS: u64 = 1100000000
+/// Seconds the covered field holds before a repeating spread restarts.
+const SPREAD_HOLD: f32 = 1.6
+const BMP_HEAD: u64 = 54
+
+struct HexPalette {
+    frame: bloodui.Rgba
+    background: [bloodui.Rgba; 3]
+    wires: [bloodui.Rgba; 4]
+    wire_width: f32
+    ruler_width: f32
+    ruler_alpha: f32
+    cells: [bloodui.Rgba; 3]
+    /// Glowing borders, and the grille of a screen over the field.
+    original: bool
+    stripe: bloodui.Rgba
+    stripe_pitch: f32
+    stripe_fill: f32
+    band: bloodui.Rgba
+    border: bloodui.Rgba
+    plate: bloodui.Rgba
+    label: bloodui.Rgba
+    eyebrow: bloodui.Rgba
+}
+
+priv fn wire(hex: u32, alpha: f32, light: bool) -> bloodui.Rgba { bloodui.Rgba { a: if light { 0.32 } else { alpha }, ..bloodui.rgb(hex) } }
+priv fn under(hex: u32, light: bool, page: bloodui.Rgba) -> bloodui.Rgba { if light { page } else { bloodui.rgb(hex) } }
+
+fn hex_palette(state: LauncherState) -> HexPalette {
+    let t = state.tokens()
+    let look = state.settings.hex_field
+    let light = state.settings.light
+    let page = hex_color(t.background)
+    let line = hex_color(t.border)
+    let hot = look.mode != .Operation
+    let modern = look.style == .Modern
+    let palette = if look.style == .Original {
+        HexPalette {
+            frame: bloodui.rgb(0xE06A26), background: [under(0x08051A, light, page), under(0x04080B, light, page), under(0x051408, light, page)]
+            wires: [wire(0x2F3AC2, 0.72, light), wire(0x1F6192, 0.72, light), wire(0x1E8E62, 0.72, light), wire(0x2AC448, 0.72, light)], wire_width: 1.05, ruler_width: 1.5, ruler_alpha: 0.92
+            cells: if hot { [bloodui.rgba(0xF2322CF2), bloodui.rgba(0xA41E1AC2), bloodui.rgba(0x4C111180)] } else { [bloodui.rgba(0xF4662AF0), bloodui.rgba(0xBA3A1EB8), bloodui.rgba(0x601C1270)] }
+            original: true
+            // The pitch of the CSS stripes this came from, at 62 degrees.
+            stripe: bloodui.rgb(0xEAA626), stripe_pitch: 25.0 / 0.8829476, stripe_fill: 0.52
+            band: bloodui.rgb(0x47190D), border: bloodui.rgb(0xF08724), plate: bloodui.rgb(0x3D0E0A), label: bloodui.rgb(0xF49058), eyebrow: bloodui.rgb(0xFF9D4C)
+        }
+    } else {
+        let ink = hex_color(t.foreground)
+        let flat = under(if modern { 0x18181B } else { 0x171717 }, light, page)
+        HexPalette {
+            frame: line, background: [flat, flat, flat]
+            wires: if modern { [wire(0x5A69C4, 0.55, light), wire(0x4B58A8, 0.55, light), wire(0x3F4A8F, 0.55, light), wire(0x353F7A, 0.55, light)] } else { [wire(0x6A6A6A, 0.7, light), wire(0x5C5C5C, 0.7, light), wire(0x505050, 0.7, light), wire(0x464646, 0.7, light)] }
+            wire_width: 1.0, ruler_width: 1.0, ruler_alpha: 0.9
+            cells: if modern && hot { [bloodui.rgba(0xE0361CF5), bloodui.rgba(0x962613D1), bloodui.rgba(0x54180CB3)] } else if modern { [bloodui.rgba(0xD5B465F5), bloodui.rgba(0xE0361CC7), bloodui.rgba(0x7E1F108C)] } else if hot { [bloodui.rgba(0xFFFFFFFA), bloodui.rgba(0xAAAAAAD6), bloodui.rgba(0x585858B3)] } else { [bloodui.rgba(0xF0F0F0F5), bloodui.rgba(0x969696C7), bloodui.rgba(0x4E4E4E99)] }
+            original: false
+            stripe: line, stripe_pitch: 10.0, stripe_fill: 0.1, band: page, border: line, plate: hex_color(t.card), label: ink, eyebrow: ink
+        }
+    }
+    if look.mode == .Spread {
+        let (back, hex) = match look.style { .Original => (0x050506u32, 0x848A9680u32), .Modern => (0x18181Bu32, 0xA1A1AA52u32), .Mono => (0x171717u32, 0x96969666u32) }
+        let grid = bloodui.rgba(hex)
+        if light { grid.a = grid.a * 0.32 }
+        palette.background = [under(back, light, page), under(back, light, page), under(back, light, page)]
+        palette.wires = [grid, grid, grid, grid]
+        palette.wire_width = 1.0
+    }
+    palette
+}
+
+/// `top` at `share` over the opaque `below`.
+fn blended(top: bloodui.Rgba, share: f32, below: bloodui.Rgba) -> bloodui.Rgba {
+    let rest = 1.0 - share
+    bloodui.Rgba { r: top.r * share + below.r * rest, g: top.g * share + below.g * rest, b: top.b * share + below.b * rest, a: 1.0 }
+}
+
+fn mixed(from: bloodui.Rgba, to: bloodui.Rgba, t: f32) -> bloodui.Rgba {
+    bloodui.Rgba { r: from.r + (to.r - from.r) * t, g: from.g + (to.g - from.g) * t, b: from.b + (to.b - from.b) * t, a: from.a + (to.a - from.a) * t }
+}
+
+fn wire_color(wires: [bloodui.Rgba; 4], y: f32) -> bloodui.Rgba {
+    if y < 0.32 { mixed(wires[0], wires[1], y / 0.32) } else if y < 0.68 { mixed(wires[1], wires[2], (y - 0.32) / 0.36) } else { mixed(wires[2], wires[3], std.num.min((y - 0.68) / 0.32, 1.0)) }
+}
+
+fn share(x: f32) -> f32 { std.num.clamp(x, 0.0, 1.0) }
+
+/// The mouse or the ring of a click, in shares of the stage.
+struct Ripple { x: f32, y: f32, age: f32 }
+
+/// How hot the hexagon at `x`, `y` is in the Operation and Breach fields. Both are shares of the stage.
+fn glow_level(look: industrialis.core.HexSettings, x: f32, y: f32, seconds: f32, pointer: Option<(f32, f32)>, ripples: Vec<Ripple>) -> u8 {
+    let breach = look.mode == .Breach
+    // The first launcher always lights the middle of Operation too, which the player doesn't want.
+    let energy = if breach { breach_energy(x, y, seconds, std.num.clamp(look.intensity.to_f32() / 100.0, 0.15, 1.0)) } else { 0.0 }
+    if pointer is .Some((px, py)) { energy = std.num.max(energy, (1.0 - std.f32.hypot(x - px, y - py) / 0.15) * if breach { 0.95 } else { 0.72 }) }
+    for ripple in ripples {
+        let off = std.f32.hypot(x - ripple.x, y - ripple.y) - ripple.age * 0.42
+        energy = std.num.max(energy, std.num.max(1.0 - std.num.max(off, 0.0 - off) / 0.065, 0.0) * (1.0 - ripple.age) * 0.92)
+    }
+    if energy > if breach { 0.52 } else { 0.68 } { 0 } else if energy > if breach { 0.28 } else { 0.36 } { 1 } else if energy > 0.08 { 2 } else { UNLIT }
+}
+
+priv fn breach_energy(x: f32, y: f32, seconds: f32, strength: f32) -> f32 {
+    let sway = 0.018 * std.f32.sin(seconds * 1.4)
+    let warp = 0.032 * std.f32.sin(x * 14.0 + seconds * 1.8) * std.f32.cos(y * 12.0 - seconds * 1.3)
+    let scale = 0.68 + strength * 0.56
+    let lobes: [(f32, f32, f32, f32, f32); 3] = [(0.43 + sway, 0.48 + 0.015 * std.f32.cos(seconds * 1.1), 1.15, 0.92, 0.29), (0.37 - sway * 0.6, 0.30, 1.35, 1.15, 0.22), (0.55 + sway * 0.5, 0.56, 1.15, 1.2, 0.22)]
+    let energy = std.num.max((1.0 - std.f32.hypot(x - 0.77, y - 0.73) * 1.25 / (0.125 * scale)) * 0.94, (1.0 - std.f32.hypot((x - 0.16) * 1.5, (y - 0.36) * 1.1) / (0.12 * scale)) * 0.38)
+    for (cx, cy, sx, sy, radius) in lobes { energy = std.num.max(energy, 1.0 - (std.f32.hypot((x - cx) * sx, (y - cy) * sy) + warp) / (radius * scale)) }
+    energy
+}
+
+/// How much of the field is covered, from 0 to 1.
+fn spread_progress(look: industrialis.core.HexSettings, seconds: f32, still: bool) -> f32 {
+    // Half of it, so what's in front stays readable.
+    if still { return 0.5 }
+    let duration = std.num.max(look.spread_seconds, 1).to_f32()
+    let t = std.num.min((if look.spread_loop { std.f32.rem_euclid(seconds, duration + SPREAD_HOLD) } else { seconds }) / duration, 1.0)
+    match look.spread_curve {
+        .Linear => t
+        .Exponential => (std.f32.exp2(6.0 * t) - 1.0) / 63.0
+        .Logistic => (logistic(t) - logistic(0.0)) / (logistic(1.0) - logistic(0.0))
+        .EaseOut => 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+    }
+}
+
+priv fn logistic(t: f32) -> f32 { 1.0 / (1.0 + std.f32.exp(-10.0 * (t - 0.5))) }
+
+/// The same number from 0 to 1 for the same place, every time.
+priv fn scattered(x: i64, y: i64) -> f32 {
+    let mask: i64 = 4294967295
+    let h = std.u32.wrapping_add(std.u32.wrapping_mul((x & mask).to_u32(), 374761393u32), std.u32.wrapping_mul((y & mask).to_u32(), 668265263u32))
+    h = std.u32.wrapping_mul(h ^ (h >> 13), 1274126177u32)
+    (h ^ (h >> 16)).to_f32() / 4294967295.0
+}
+
+priv fn noise(x: f32, y: f32) -> f32 {
+    let i = std.f32.floor(x)
+    let j = std.f32.floor(y)
+    let u = (x - i) * (x - i) * (3.0 - 2.0 * (x - i))
+    let v = (y - j) * (y - j) * (3.0 - 2.0 * (y - j))
+    let (a, b) = (i.to_i64(), j.to_i64())
+    let above = scattered(a, b) * (1.0 - u) + scattered(a + 1, b) * u
+    let below = scattered(a, b + 1) * (1.0 - u) + scattered(a + 1, b + 1) * u
+    above * (1.0 - v) + below * v
+}
+
+/// What the picture of the stage was last painted for, and where its hexagons are.
+pub struct HexField {
+    /// Everything the pictures depend on, to paint them again when it changes.
+    priv stage_look: str = ""
+    priv band_look: str = ""
+    /// The mode and the timing. Changing them starts the animation again.
+    priv clock: str = ""
+    priv started: u64 = 0
+    /// Whether it stands still, and how far apart the stripes are.
+    priv still: bool = false
+    priv stripes: f32 = 1.0
+    priv width: u64 = 0
+    priv height: u64 = 0
+    priv cols: u64 = 0
+    priv rows: u64 = 0
+    priv pitch: f32 = 1.0
+    priv radius: f32 = 1.0
+    /// How far the first row is from the top, in radiuses.
+    priv lift: f32 = 0.0
+    /// The hexagon each pixel is in, how much of the pixel it lights, and the pixel's color without that.
+    priv owners: Vec<u32> = []
+    priv covers: Vec<u8> = []
+    priv under: Vec<u8> = []
+    /// One per hexagon.
+    pub levels: Vec<u8> = []
+    /// When the spread gets to each hexagon, and the same sorted, which makes it grow by hexagons and not by distance.
+    priv thresholds: Vec<f32> = []
+    priv sorted: Vec<f32> = []
+    pub stage: Vec<u8> = []
+    pub bands: [Vec<u8>; 2] = [[], []]
+    /// Painted since it was last uploaded.
+    pub stage_new: bool = false
+    pub bands_new: bool = false
+    /// The uploaded pictures: stage, top and bottom.
+    pub ids: [u64; 3] = [0, 0, 0]
+    /// What the window shows, for showing it again with other pictures.
+    pub frame: bloodui.NativeFrame = bloodui.NativeFrame {}
+    priv pointer: Option<(f32, f32)> = .None
+    priv clicks: Vec<(f32, f32, u64)> = []
+    priv away: bool = false
+}
+
+pub fn LauncherState.hex_on(state: LauncherState) -> bool { state.settings.theme_preset == "evangelion" }
+
+/// How much the bands take at the top and the bottom of every screen.
+fn LauncherState.band_heights(state: LauncherState) -> (f32, f32) {
+    let bands = state.settings.hex_field.bands
+    (if state.hex_on() && (bands == .Both || bands == .Top) { BAND_TOP } else { 0.0 }, if state.hex_on() && (bands == .Both || bands == .Bottom) { BAND_BOTTOM } else { 0.0 })
+}
+
+/// Where a screen starts under the toolbar.
+fn LauncherState.page_top(state: LauncherState) -> f32 { TOOLBAR_HEIGHT + state.band_heights().0 }
+
+priv fn LauncherState.hex_still(state: LauncherState) -> bool { state.settings.hex_field.reduce_motion || state.still }
+
+/// Whether to paint again without waiting for something to happen. It rests behind other windows, such as a game.
+pub fn HexField.moves(field: HexField, state: LauncherState) -> bool { state.hex_on() && !state.hex_still() && !field.away }
+
+/// Milliseconds until the next step. The ring of a click needs a smoother one.
+pub fn HexField.pause(field: HexField) -> u64 { if field.clicks.is_empty() { 40 } else { 16 } }
+
+/// Keeps track of the mouse, and of whether the window is in front.
+pub fn HexField.hear(mut field: HexField, state: LauncherState, event: bloodui.NativeEvent, now_ns: u64) {
+    if event is .Focus(front) { field.away = !front }
+    let .Mouse(mouse) = event else { return }
+    let place = match mouse { .Move(move_) => move_.position, .Up(up) => up.position, _ => return }
+    let x = (place.x.value - SIDEBAR_WIDTH) / std.num.max(field.width, 1).to_f32()
+    let y = (place.y.value - state.page_top()) / std.num.max(field.height, 1).to_f32()
+    let inside = x >= 0.0 && x < 1.0 && y >= 0.0 && y < 1.0
+    field.pointer = if inside && state.settings.hex_field.interactive { .Some((x, y)) } else { .None }
+    if mouse is .Up(up) { if up.button == .Left && field.pointer.is_some() && field.moves(state) { field.clicks.push((x, y, now_ns)) } }
+}
+
+/// Paints what changed. `width` and `height` are the window's.
+pub fn HexField.step(mut field: HexField, state: LauncherState, width: f32, height: f32, now_ns: u64) {
+    if !state.hex_on() { if field.width != 0 { let away = field.away; field = HexField { away, ids: field.ids } }; return }
+    let look = state.settings.hex_field
+    let clock = "${look.mode.name()} ${look.spread_curve.name()} ${look.spread_seconds}"
+    field.still = state.hex_still()
+    if clock != field.clock { field.clock = clock; field.started = now_ns; field.clicks = [] }
+    let (above, below) = state.band_heights()
+    let wide = std.num.max(width - SIDEBAR_WIDTH, 1.0).to_u64()
+    let high = std.num.max(height - TOOLBAR_HEIGHT - above - below, 1.0).to_u64()
+    let t = state.tokens()
+    let colors = "$wide ${state.settings.light} ${look.style.name()} ${t.background} ${t.border} ${t.card}"
+    if colors != field.band_look {
+        field.band_look = colors.clone()
+        let palette = hex_palette(state)
+        field.stripes = palette.stripe_pitch
+        field.bands = [band_picture(palette, wide, BAND_TOP), band_picture(palette, wide, BAND_BOTTOM)]
+        field.bands_new = true
+    }
+    // Home shows its photograph instead.
+    if state.tab == .Home { return }
+    let stage_look = "$colors $high ${look.mode.name()} ${look.frame}"
+    let palette = hex_palette(state)
+    if stage_look != field.stage_look { field.stage_look = stage_look; field.build(palette, look, wide, high) }
+    let still = field.still
+    let seconds = if still { 0.0 } else { ((now_ns - field.started) / 1000000).to_f32() / 1000.0 }
+    let levels = field.lit(look, seconds, still, now_ns)
+    for i in 0..levels.len() {
+        if levels[i] == field.levels[i] { continue }
+        field.levels[i] = levels[i]
+        field.paint_cell(palette, look, i)
+        field.stage_new = true
+    }
+}
+
+priv fn HexField.lit(mut field: HexField, look: industrialis.core.HexSettings, seconds: f32, still: bool, now_ns: u64) -> Vec<u8> {
+    let levels: Vec<u8> = Vec.with_capacity<u8>(field.levels.len())
+    if look.mode == .Spread {
+        let progress = spread_progress(look, seconds, still)
+        let reach = field.sorted[((0.006 + 0.994 * progress) * (field.sorted.len() - 1).to_f32()).to_u64()] + 0.0001 + 0.3 * progress * progress * progress * progress
+        for i in 0..field.thresholds.len() {
+            let energy = (reach - field.thresholds[i]) * look.intensity.to_f32() / 74.0
+            let level: u8 = if energy <= 0.0 { UNLIT } else if energy <= 0.08 { 2 } else {
+                let flickers = (seconds * 9.0 + scattered((i % (field.cols + 2)).to_i64() + 98, (i / (field.cols + 2)).to_i64() + 7) * 5.0).to_u64() % 7 == 0
+                if energy > 0.22 && !flickers { 0 } else { 1 }
+            }
+            levels.push(level)
+        }
+        return levels
+    }
+    field.clicks = [click for click in field.clicks if !still && now_ns - click.2 < RIPPLE_NS]
+    let ripples = [Ripple { x: click.0, y: click.1, age: (now_ns - click.2).to_f32() / RIPPLE_NS.to_f32() } for click in field.clicks]
+    let pointer: Option<(f32, f32)> = if still { .None } else { field.pointer }
+    for i in 0..field.levels.len() {
+        let (x, y) = field.center(i)
+        levels.push(glow_level(look, x / field.width.to_f32(), y / field.height.to_f32(), seconds, pointer, ripples))
+    }
+    levels
+}
+
+/// The middle of a hexagon, in pixels. Each row starts and ends with one that's partly out of sight.
+priv fn HexField.center(field: HexField, i: u64) -> (f32, f32) {
+    let row = i / (field.cols + 2)
+    let col = (i % (field.cols + 2)).to_f32() - 1.0
+    ((col + (row % 2).to_f32() * 0.5) * field.pitch, (row.to_f32() * 1.5 + field.lift) * field.radius)
+}
+
+/// Lays out the hexagons for a stage of this size, and paints it with none of them lit.
+priv fn HexField.build(mut field: HexField, palette: HexPalette, look: industrialis.core.HexSettings, wide: u64, high: u64) {
+    let spread = look.mode == .Spread
+    let (w, h) = (wide.to_f32(), high.to_f32())
+    field.width = wide
+    field.height = high
+    field.cols = if spread { std.num.clamp(std.f32.round(w / 10.0), 26.0, 64.0).to_u64() } else { std.num.clamp(std.f32.round(w / 20.0), 14.0, 24.0).to_u64() }
+    field.pitch = w / field.cols.to_f32()
+    field.radius = field.pitch / 1.7320508
+    field.lift = if spread { 0.0 } else { 0.4 }
+    field.rows = std.f32.ceil(h / (1.5 * field.radius)).to_u64() + 2
+    let across = field.cols + 2
+    field.levels = Vec.filled(across * field.rows, UNLIT)
+    field.thresholds = []
+    if spread { field.spread_out() }
+    field.owners = Vec.with_capacity<u32>(wide * high)
+    field.covers = Vec.with_capacity<u8>(wide * high)
+    field.under = Vec.with_capacity<u8>(wide * high * 3)
+    field.stage = bmp(wide, high)
+    let lit_edge = field.pitch * 0.5 * if spread { 0.9 } else { 0.92 }
+    for row in 0..high {
+        let y = row.to_f32() + 0.5
+        let down = y / h
+        let back = if down < 0.42 { mixed(palette.background[0], palette.background[1], down / 0.42) } else { mixed(palette.background[1], palette.background[2], (down - 0.42) / 0.58) }
+        let wire = wire_color(palette.wires, down)
+        let near = std.f32.floor((y / field.radius - field.lift) / 1.5)
+        for col in 0..wide {
+            let x = col.to_f32() + 0.5
+            // The nearest middle is that of the hexagon around it, and is in one of two rows.
+            let best: f32 = 1.0e12
+            let owner: u64 = 0
+            let (dx, dy): (f32, f32) = (0.0, 0.0)
+            for line in [near, near + 1.0] {
+                if line < 0.0 || line >= field.rows.to_f32() { continue }
+                let shift = if line.to_u64() % 2 == 1 { 0.5f32 } else { 0.0f32 }
+                let column = std.num.clamp(std.f32.floor(x / field.pitch - shift + 0.5), -1.0, field.cols.to_f32())
+                let ox = x - (column + shift) * field.pitch
+                let oy = y - (line * 1.5 + field.lift) * field.radius
+                if ox * ox + oy * oy < best { best = ox * ox + oy * oy; owner = line.to_u64() * across + (column + 1.0).to_u64(); dx = ox; dy = oy }
+            }
+            let flat = std.num.max(dx, 0.0 - dx)
+            let slanted = flat * 0.5 + std.num.max(dy, 0.0 - dy) * 0.8660254
+            let from_middle = std.num.max(flat, slanted)
+            let color = blended(wire, wire.a * share(palette.wire_width * 0.5 + 0.5 - (field.pitch * 0.5 - from_middle)), back)
+            field.owners.push(owner.to_u32())
+            field.covers.push((share(lit_edge - from_middle + 0.5) * 255.0).to_u8())
+            for part in [color.r, color.g, color.b] { field.under.push((share(part) * 255.0 + 0.5).to_u8()) }
+            field.put(palette, look, col, row, field.below(row * wide + col))
+        }
+    }
+    field.stage_new = true
+}
+
+/// From the first launcher: patchy, starting at the upper right.
+priv fn HexField.spread_out(mut field: HexField) {
+    field.sorted = []
+    for i in 0..field.levels.len() {
+        let (px, py) = field.center(i)
+        let (x, y) = (px / field.width.to_f32(), py / field.height.to_f32())
+        let (u, v) = (x * 5.0, y * 4.0)
+        let rough = 0.55 * noise(u, v) + 0.3 * noise(u * 2.1 + 7.3, v * 2.1 - 3.1) + 0.15 * noise(u * 4.3 - 1.7, v * 4.3 + 5.9)
+        let threshold = std.f32.hypot((x - 0.62) * 1.2, (y - 0.34) * 0.9) * 1.35 - (rough - 0.5) * 0.9
+        field.thresholds.push(threshold)
+        if x >= 0.0 && x <= 1.0 && y <= 1.0 { field.sorted.push(threshold) }
+    }
+    field.sorted.sort_by(|a, b| if a < b { .Less } else if a > b { .Greater } else { .Equal })
+}
+
+priv fn HexField.paint_cell(mut field: HexField, palette: HexPalette, look: industrialis.core.HexSettings, i: u64) {
+    let (x, y) = field.center(i)
+    let (w, h) = (field.width.to_f32(), field.height.to_f32())
+    let left = std.num.clamp(x - field.pitch * 0.5 - 1.0, 0.0, w).to_u64()
+    let right = std.num.clamp(x + field.pitch * 0.5 + 2.0, 0.0, w).to_u64()
+    let top = std.num.clamp(y - field.radius - 1.0, 0.0, h).to_u64()
+    let bottom = std.num.clamp(y + field.radius + 2.0, 0.0, h).to_u64()
+    let level = field.levels[i]
+    let fill = if level == UNLIT { bloodui.rgba(0) } else { palette.cells[level.to_u64()] }
+    for row in top..bottom { for col in left..right {
+        let at = row * field.width + col
+        if field.owners[at].to_u64() != i { continue }
+        field.put(palette, look, col, row, blended(fill, fill.a * field.covers[at].to_f32() / 255.0, field.below(at)))
+    } }
+}
+
+priv fn HexField.below(field: HexField, at: u64) -> bloodui.Rgba { bloodui.Rgba { r: field.under[at * 3].to_f32() / 255.0, g: field.under[at * 3 + 1].to_f32() / 255.0, b: field.under[at * 3 + 2].to_f32() / 255.0, a: 1.0 } }
+
+/// Writes one pixel of the stage, with what's always in front: the rulers, the grille and the frame.
+priv fn HexField.put(mut field: HexField, palette: HexPalette, look: industrialis.core.HexSettings, col: u64, row: u64, under: bloodui.Rgba) {
+    let color = under
+    let (w, h) = (field.width.to_f32(), field.height.to_f32())
+    let y = row.to_f32() + 0.5
+    let side = std.num.min(col, field.width - 1 - col).to_f32() + 0.5
+    let ruler = std.f32.round(w * 0.026) + 0.5
+    if look.mode != .Spread && side < ruler + 10.0 && side > ruler - 2.0 {
+        let half = palette.ruler_width * 0.5 + 0.5
+        let cover = share(half - std.num.max(side - ruler, ruler - side))
+        let tick = std.num.max(std.f32.round((y - 6.0) / 9.0), 0.0)
+        let off = y - 6.0 - tick * 9.0
+        let long = if tick.to_u64() % 5 == 0 { 9.0f32 } else { 4.5f32 }
+        if 6.0 + tick * 9.0 < h - 4.0 && side >= ruler { cover = std.num.max(cover, share(half - std.num.max(off, 0.0 - off)) * share(ruler + long + 0.5 - side)) }
+        color = blended(wire_color(palette.wires, y / h), cover * palette.ruler_alpha, color)
+    }
+    if palette.original {
+        let dim = (if col % 3 == 0 { 0.8f32 } else { 1.0f32 }) * if row % 3 == 0 { 0.9f32 } else { 1.0f32 }
+        color = bloodui.Rgba { r: color.r * dim, g: color.g * dim, b: color.b * dim, a: 1.0 }
+    }
+    if look.frame {
+        if side < 2.0 { color = palette.frame } else if palette.original {
+            let edge = std.num.min(side - 2.0, std.num.min(y, h - y))
+            if edge < 14.0 { color = blended(palette.frame, 0.225 * (1.0 - edge / 14.0) * (1.0 - edge / 14.0), color) }
+        }
+    }
+    set_pixel(mut field.stage, row * field.width + col, color)
+}
+
+/// One repeat longer than it's shown, so that moving it never uncovers an end.
+fn band_picture(palette: HexPalette, wide: u64, height: f32) -> Vec<u8> {
+    let w = wide + std.f32.ceil(palette.stripe_pitch).to_u64()
+    let high = (height - BAND_BORDER * 2.0).to_u64()
+    let picture = bmp(w, high)
+    let thick = palette.stripe_pitch * palette.stripe_fill
+    for row in 0..high {
+        let y = row.to_f32() + 0.5
+        for col in 0..w {
+            let along = std.f32.rem_euclid(col.to_f32() + 0.5 - 0.53 * (high.to_f32() - y), palette.stripe_pitch)
+            let inside = if along < thick { std.num.min(along, thick - along) } else { 0.0 - std.num.min(along - thick, palette.stripe_pitch - along) }
+            let color = blended(palette.stripe, share(inside + 0.5), palette.band)
+            let edge = std.num.min(y, high.to_f32() - y)
+            if palette.original && edge < 10.0 { color = blended(palette.border, 0.175 * (1.0 - edge / 10.0) * (1.0 - edge / 10.0), color) }
+            set_pixel(mut picture, row * w + col, color)
+        }
+    }
+    picture
+}
+
+/// An empty picture in the one format that is read back about as fast as it's copied: 32 bits, from the top down.
+fn bmp(w: u64, h: u64) -> Vec<u8> {
+    let picture: Vec<u8> = Vec.with_capacity<u8>(BMP_HEAD + w * h * 4)
+    picture.push_str("BM")
+    for part in [BMP_HEAD + w * h * 4, 0, BMP_HEAD, 40, w, 4294967296 - h, 1 + 32 * 65536, 0, w * h * 4, 0, 0, 0, 0] { picture.push_u32_le(part.to_u32()) }
+    picture.resize_u8(BMP_HEAD + w * h * 4, 0)
+    picture
+}
+
+priv fn set_pixel(mut picture: Vec<u8>, i: u64, color: bloodui.Rgba) {
+    let at = BMP_HEAD + i * 4
+    picture[at] = (share(color.b) * 255.0 + 0.5).to_u8()
+    picture[at + 1] = (share(color.g) * 255.0 + 0.5).to_u8()
+    picture[at + 2] = (share(color.r) * 255.0 + 0.5).to_u8()
+}
+
+/// Uploads what [[HexField.step]] painted.
+pub fn HexField.upload(mut field: HexField, mut window: bloodui.NativeWindow) needs { ui.WindowHost } {
+    if field.stage_new { field.ids[0] = uploaded(mut window, HEX_STAGE, field.stage); field.stage_new = false }
+    if field.bands_new {
+        field.ids[1] = uploaded(mut window, HEX_BAND_TOP, field.bands[0])
+        field.ids[2] = uploaded(mut window, HEX_BAND_BOTTOM, field.bands[1])
+        field.bands_new = false
+    }
+}
+
+/// Without room for the picture the screen has none, which is no reason to stop.
+priv fn uploaded(mut window: bloodui.NativeWindow, name: str, picture: Vec<u8>) -> u64 needs { ui.WindowHost } {
+    let shown: Option<bloodui.SpriteAsset> = try { window.register_image_bytes(name.clone(), picture.view_of())? }
+    if shown is .Some(asset) { asset.tile.texture_id } else { 0 }
+}
+
+/// Puts the new pictures into the frame, which was drawn with the `old` ones, and the stripes where they are by now. They go one repeat a second.
+pub fn HexField.place(mut field: HexField, old: [u64; 3], scale: f32, now_ns: u64) {
+    let done = if field.still { 0.0 } else { ((now_ns - std.num.min(field.started, now_ns)) / 1000000 % 1000).to_f32() / 1000.0 }
+    for i in 0..field.frame.images.len() {
+        for part in 0..3u64 {
+            if old[part] == 0 || field.frame.images[i].image.to_u64() != old[part] { continue }
+            field.frame.images[i].image = field.ids[part].to_u32()
+            if part > 0 {
+                let rect = field.frame.images[i].rect.to_array()
+                rect[0] = (SIDEBAR_WIDTH + BAND_BORDER - field.stripes * if part == 1 { 1.0 - done } else { done }) / scale
+                field.frame.images[i].rect = std.simd.f32x4.from_array(rect)
+            }
+            break
+        }
+    }
+}
+
+priv fn rule(color: bloodui.Rgba) -> bloodui.Div { bloodui.div().w(.Px(2.0)).h_full().bg(color) }
+
+/// The warning stripes above or below a screen.
+fn hex_band(state: LauncherState, top: bool, width: f32) -> bloodui.Div {
+    let palette = hex_palette(state)
+    let height = if top { BAND_TOP } else { BAND_BOTTOM }
+    let inner = height - BAND_BORDER * 2.0
+    let picture = bloodui.size(bloodui.px(std.f32.floor(width) + std.f32.ceil(palette.stripe_pitch)), bloodui.px(inner))
+    let band = bloodui.div().relative().flex_shrink_0().w(.Px(width)).h(.Px(height)).bg(palette.border)
+        .child(bloodui.div().absolute().left(.Px(BAND_BORDER)).top(.Px(BAND_BORDER)).size(.Px(width - BAND_BORDER * 2.0), .Px(inner)).overflow_hidden()
+            .child(bloodui.div().absolute().left(.Px(0.0)).top(.Px(0.0)).size(.Px(picture.width.value), .Px(inner)).child(bloodui.Img.new(if top { HEX_BAND_TOP.clone() } else { HEX_BAND_BOTTOM.clone() }, picture).object_fit(.Fill))))
+    if !top { return band }
+    // Its two characters are as wide as they are high, which measuring them doesn't tell.
+    let size: f32 = if palette.original { 17.0 } else { 14.0 }
+    band.child(bloodui.div().absolute().left(.Px(0.0)).top(.Px(BAND_BORDER)).size(.Px(width), .Px(inner)).justify_center()
+        .child(bloodui.div().items_center().h_full().gap(4.0).bg(palette.plate).child(rule(palette.border)).child(rule(palette.border))
+            .child(bloodui.div().w(.Px(size * 2.0 + 8.0)).px(4.0).child(label("防壁", size, .Bold, palette.label))).child(rule(palette.border)).child(rule(palette.border))))
+}
+
+/// The field, for behind a screen.
+fn hex_stage(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
+    let extent = bloodui.size(bloodui.px(width), bloodui.px(height))
+    let stage = bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).overflow_hidden().child(bloodui.Img.new(HEX_STAGE.clone(), extent).object_fit(.Fill))
+    if state.settings.hex_field.labels { stage.child(hex_labels(state, width, height)) } else { stage }
+}
+
+/// The lines of the plate in the middle: what's set, or what suits the mode.
+pub fn plate_lines(look: industrialis.core.HexSettings) -> Vec<str> {
+    let headline = match look.mode { .Operation => "SHIELD HOLDING", .Breach => "SHIELD BREACHED", .Spread => "FIELD SPREAD" }
+    [if line.0.trim().is_empty() { line.1.clone() } else { line.0.trim().upper() } for line in [(look.eyebrow.clone(), "KESTREL-04"), (look.title.clone(), headline), (look.subtitle.clone(), "LOAD AT ${look.intensity}% OF LIMIT")]]
+}
+
+priv fn layer(width: f32, height: f32) -> bloodui.Div { bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).items_end() }
+
+priv fn hex_labels(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
+    let palette = hex_palette(state)
+    let look = state.settings.hex_field
+    let (tags, alarm, word): (Vec<(str, str)>, str, str) = match look.mode {
+        .Operation => ([("FIELD", "OPERATION"), ("UNIT", "KESTREL-04")], "FIELD STATUS", "NOMINAL")
+        .Breach => ([("FIELD", "BREACH"), ("ZONE", "A-17")], "SHIELD", "ALERT")
+        .Spread => ([("ZONE", "A-17"), ("SECTOR", "EDGE CACHE")], "AFFECTED AREA", "ALERT")
+    }
+    let backing = if palette.original { bloodui.rgb(0x0C0504) } else { palette.plate }
+    let left = bloodui.div().flex_col().gap(6.0)
+    for (code, name) in tags {
+        left = left.child(bloodui.div().flex_col().border(2.0).border_color(palette.border).bg(backing).px(8.0).py(3.0).child(label(code, 12.0, .Semibold, palette.label)).child(label(name, 19.0, .Bold, palette.label)))
+    }
+    let right = bloodui.div().border(2.0).border_color(palette.border).p(3.0)
+        .child(bloodui.div().flex_col().border(2.0).border_color(palette.border).bg(backing).px(9.0).py(3.0).child(label(alarm, 12.0, .Semibold, palette.label))
+            .child(bloodui.div().h(.Px(2.0)).w_full().bg(palette.border)).child(label(word, 36.0, .Bold, palette.label)))
+    let lines = plate_lines(look)
+    let plate = bloodui.div().w(.Px(std.num.min(320.0, width * 0.76))).p(4.0).rounded(10.0).border(2.0).border_color(palette.border).bg(backing).overflow_hidden()
+        .child(bloodui.div().flex_1().flex_col().gap(3.0).border(2.0).border_color(palette.border).rounded(6.0).px(12.0).py(8.0).overflow_hidden()
+            .child(label(lines[0], 32.0, .Bold, palette.eyebrow)).child(label(lines[1], 24.0, .Medium, palette.label))
+            .child(bloodui.div().h(.Px(2.0)).w_full().bg(palette.border)).child(label(lines[2], 15.0, .Medium, palette.label)))
+    bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height))
+        .child(layer(width, height).justify_between().px(width * 0.05).pb(height * 0.045).child(left).child(right))
+        .child(layer(width, height).justify_center().pb(height * 0.09).child(plate))
+}
+
+/// A choice with its buttons at the right. None of them is `chosen` when they are steps.
+priv fn choice(name: str, about: str, id: str, chosen: str, options: Vec<(str, str)>, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let row = bloodui.div().gap(6.0).flex_shrink_0()
+    for (value, shown) in options {
+        let one = button("hex.$id.$value", shown, t).h(.Px(30.0))
+        row = row.child(if value == chosen { one.bg(tinted(hex_color(t.primary), hex_color(t.card))).border_color(hex_color(t.primary)) } else { one })
+    }
+    bloodui.div().items_center().gap(12.0).flex_shrink_0().child(two_lines(name, about, t)).child(row)
+}
+
+/// The choices about the field, for the launcher's settings.
+fn hex_controls(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let look = state.settings.hex_field
+    let box = panel("Background", t)
+        .child(choice("Pattern", "What happens behind the launcher.", "mode", look.mode.name(), [("operation", "Operation"), ("breach", "Breach"), ("spread", "Spread")], t))
+        .child(choice("Style", "Original glows. Modern and Mono are flat.", "style", look.style.name(), [("original", "Original"), ("modern", "Modern"), ("mono", "Mono")], t))
+    // Operation only lights up for the mouse.
+    if look.mode != .Operation { box = box.child(choice("Intensity: ${look.intensity}%", "How large or hot the red part is.", "intensity", "", [("-10", "−10"), ("-1", "−1"), ("1", "+1"), ("10", "+10")], t)) }
+    box = box.child(choice("Warning stripes", "At the top and the bottom of every screen.", "bands", look.bands.name(), [("both", "Both"), ("top", "Top"), ("bottom", "Bottom"), ("none", "None")], t))
+    if look.mode == .Spread {
+        box = box.child(choice("Spread", "How it speeds up over time.", "curve", look.spread_curve.name(), [("linear", "Linear"), ("exponential", "Exponential"), ("logistic", "Logistic"), ("ease_out", "Ease out")], t))
+            .child(choice("Duration: ${look.spread_seconds} s", "Until the whole field is covered.", "seconds", "", [("-1", "−1"), ("1", "+1")], t))
+            .child(checkbox("hex.loop", "Start again after a short pause", look.spread_loop, true, t))
+    }
+    box = box.child(checkbox("hex.frame", "Lines along the sides", look.frame, true, t))
+        .child(checkbox("hex.interactive", "Light up under the mouse, and ripple on clicks", look.interactive, true, t))
+        .child(checkbox("hex.motion", "Stand still", look.reduce_motion || state.still, !state.still, t))
+    if state.still { box = box.child(sentence("Windows is set to show no animations.", hex_color(t.muted_foreground))) }
+    box = box.child(checkbox("hex.labels", "Status plates", look.labels, true, t))
+    if !look.labels { return box }
+    let lines = plate_lines(industrialis.core.HexSettings { mode: look.mode, intensity: look.intensity })
+    box.child(bloodui.div().items_end().gap(12.0).child(setting(state, HEX_EYEBROW, "Unit", lines[0], 180.0, t)).child(setting(state, HEX_TITLE, "Title", lines[1], 200.0, t))
+        .child(setting(state, HEX_SUBTITLE, "Subtitle", lines[2], 220.0, t)).child(button("hex.text", "Save", t)))
+}
+
+priv fn limited(text: str) -> str {
+    let kept = ""
+    let n: u64 = 0
+    for c in text.chars() { if n < industrialis.core.HEX_TEXT_LIMIT { std.text.push_char(mut kept, c) }; n += 1 }
+    kept
+}
+
+/// What the settings become with a click on one of the [[hex_controls]].
+fn LauncherState.changed_hex(state: LauncherState, id: str) -> Option<industrialis.core.HexSettings> {
+    let look = state.settings.hex_field.clone()
+    match id {
+        "hex.frame" => { look.frame = !look.frame; return .Some(look) }
+        "hex.interactive" => { look.interactive = !look.interactive; return .Some(look) }
+        "hex.motion" => { if state.still { return .None }; look.reduce_motion = !look.reduce_motion; return .Some(look) }
+        "hex.labels" => { look.labels = !look.labels; return .Some(look) }
+        "hex.loop" => { look.spread_loop = !look.spread_loop; return .Some(look) }
+        "hex.text" => {
+            look.eyebrow = limited(state.field_text(HEX_EYEBROW))
+            look.title = limited(state.field_text(HEX_TITLE))
+            look.subtitle = limited(state.field_text(HEX_SUBTITLE))
+            return .Some(look)
+        }
+        _ => {}
+    }
+    for m in [industrialis.core.HexMode.Operation, .Breach, .Spread] { if id == "hex.mode.${m.name()}" { look.mode = m; return .Some(look) } }
+    for s in [industrialis.core.HexStyle.Original, .Modern, .Mono] { if id == "hex.style.${s.name()}" { look.style = s; return .Some(look) } }
+    for b in [industrialis.core.HexBands.Both, .Top, .Bottom, .Off] { if id == "hex.bands.${b.name()}" { look.bands = b; return .Some(look) } }
+    for c in [industrialis.core.SpreadCurve.Linear, .Exponential, .Logistic, .EaseOut] { if id == "hex.curve.${c.name()}" { look.spread_curve = c; return .Some(look) } }
+    for step in [-10i64, -1, 1, 10] {
+        if id == "hex.intensity.$step" { look.intensity = std.num.clamp(look.intensity.to_i64() + step, 0, 100).to_u64(); return .Some(look) }
+        if id == "hex.seconds.$step" { look.spread_seconds = std.num.clamp(look.spread_seconds.to_i64() + step, 1, 60).to_u64(); return .Some(look) }
+    }
+    .None
+}

@@ -1,0 +1,298 @@
+/// Downloads a pack and sets it up as a new instance. The cache of unpacked packs is the Rust launcher's.
+namespace industrialis.backend
+
+pub const VERSIONS_URL: str = "https://raw.githubusercontent.com/GTNewHorizons/GTNewHorizons.github.io/refs/heads/master/public/versions.json"
+const GB: u64 = 1024 * MB
+const PACK_LIMIT: u64 = 4 * GB
+const PIECE: u64 = 8 * MB
+const PIECES_AT_ONCE: u64 = 4
+const CACHE_DAYS: u64 = 30
+
+@derive(Eq)
+pub struct PackVersion {
+    pub version: str
+    pub stable: bool
+    /// As the catalog writes it: `2025/12/23`.
+    pub release_date: str
+    pub java8_url: str
+    pub java17_url: str
+}
+
+/// In the catalog's order, newest first.
+pub fn pack_versions() -> Vec<PackVersion> needs { http.Client } fails { BackendError } {
+    let raw = std.text.from_utf8_lossy(fetch(VERSIONS_URL, 8 * MB)?.view_of())
+    let doc = std.json.Value.parse(raw) catch { _ => fail BackendError { message: "The list of pack versions can't be read." } }
+    let .Object { keys, values } = doc else { fail BackendError { message: "The list of pack versions can't be read." } }
+    let found: Vec<PackVersion> = []
+    for i in 0..keys.len() {
+        let entry = values[i]
+        found.push(PackVersion {
+            version: keys[i].clone(), stable: text_at(entry, ["title"]) == .Some("Stable release"), release_date: text_at(entry, ["releaseDate"]) ?? "",
+            java8_url: text_at(entry, ["mmc", "java8Url"]) ?? "", java17_url: text_at(entry, ["mmc", "java17_2XUrl"]) ?? "",
+        })
+    }
+    found
+}
+
+/// `name` as a folder name.
+priv fn sanitize_name(name: str) -> str {
+    let out = name.clone()
+    for bad in [" ", "\t", "\n", "\r", "/", "\\", ":", "*", "?", "\"", "<", ">", "|"] { out = out.replace(bad, "_") }
+    out
+}
+
+/// A folder name no instance has yet.
+pub fn new_instance_id(paths: LauncherPaths, version: str) -> str needs { std.sys.Fs } { unused_id(paths, "GTNH-${sanitize_name(version)}") }
+
+priv fn unused_id(paths: LauncherPaths, base: str) -> str needs { std.sys.Fs } {
+    let id = base.clone()
+    let n: u64 = 2
+    while kind_of(paths.instance_dir(id)) is .Some(_) { id = "$base-$n"; n += 1 }
+    id
+}
+
+priv fn valid_id(raw: str) -> str fails { BackendError } {
+    let id = sanitize_name(raw.trim())
+    // Windows drops these from a folder's name, which then no longer matches.
+    while id.ends_with(".") { id = id[0..id.len() - 1].clone() }
+    // The library doesn't list hidden folders, and `..` would leave it.
+    if id.is_empty() || id.starts_with(".") { fail BackendError { message: "\"$raw\" can't be used as the name of a folder." } }
+    id
+}
+
+/// Returns the new instance's id. The caller holds the profile's claim and runs one install at a time.
+/// Without a `name` it's called after the version, and without a `group` it's in none.
+pub fn install_pack(paths: LauncherPaths, raw_id: str, version: str, java_type: str, name: str, group: str) -> str needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    let id = valid_id(raw_id)?
+    let target = paths.instance_dir(id)
+    if kind_of(target) is .Some(_) { fail BackendError { message: "An instance with the id $id already exists." } }
+    let .Some(java) = canonical_java_type(java_type) else { fail BackendError { message: "Unknown Java type $java_type." } }
+
+    // Built here and moved into the library in one step, so an interrupted install never shows up as an instance.
+    // Both launchers empty this folder when they next use it.
+    let work = std.path.join(paths.pack_cache_dir(), ".tmp")
+    clear_dir(work)?
+    defer { let _ = try clear_dir(work) }
+    let pack = cached_pack(paths, work, version, java, "")?
+    let built = std.path.join(work, "instance")
+    let files: Vec<(str, str)> = []
+    plan_copy(pack, built, mut files)?
+    copy_all(files, false, "Setting up the instance…")?
+    prepare_configs(built, true)?
+    save_markers(built)?
+    let settings = industrialis.core.InstanceSettings { name: if name.trim().is_empty() { "GTNH $version" } else { name.trim() }, pack_version: version.clone(), pack_java_type: java }
+    settings.cached_size_bytes = folder_size(built)
+    write_document(std.path.join(built, "instance.json"), settings.to_json())?
+    std.sys.Fs.make_dir_all(paths.instances_dir()) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create ${paths.instances_dir()}." } }
+    move_path(built, target)?
+    LaunchLog.line("Installed $id")
+    if !group.trim().is_empty() { if (try change_groups(paths, .Assign { id: id.clone(), group: group.clone() })) is .Err(e) { LaunchLog.line("$id couldn't be put in the group $group: ${e.message}") } }
+    id
+}
+
+priv fn clear_dir(dir: str) needs { std.sys.Fs } fails { BackendError } {
+    if kind_of(dir) is .None { return }
+    std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not remove $dir." } }
+}
+
+priv fn stop_if_closing() needs { LaunchLog } fails { BackendError } {
+    if LaunchLog.closing() { fail BackendError { message: "The install was stopped." } }
+}
+
+priv fn now_seconds() -> u64 needs { std.sys.Clock } { now_ms() / 1000 }
+
+/// Whether a cached pack is recent. One from the future means the clock was wrong when it was saved, or is now.
+priv fn is_recent(meta: std.json.Value) -> bool needs { std.sys.Clock } {
+    let .Some(saved) = number_at(meta, "cached_at_secs") else { return false }
+    let now = now_seconds()
+    saved <= now && now - saved <= CACHE_DAYS * 86400
+}
+
+priv fn cache_meta(entry: str) -> std.json.Value needs { std.sys.Fs } {
+    let read: Option<std.json.Value> = try { std.json.Value.parse(std.sys.Fs.read_text(std.path.join(entry, "meta.json"))?)? }
+    read ?? .Null
+}
+
+priv fn cache_entry(paths: LauncherPaths, version: str, java: str) -> str { std.path.join(paths.pack_cache_dir(), "${sanitize_name(version)}__${sanitize_name(java)}") }
+
+/// The folder of the unpacked pack, downloaded first unless a recent copy is there. `keep` is one that's still in use
+/// and mustn't be tidied away.
+priv fn cached_pack(paths: LauncherPaths, work: str, version: str, java: str, keep: str) -> str needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    LaunchLog.line("Looking up pack $version…")
+    let url = ""
+    let known = false
+    for entry in pack_versions()? {
+        if entry.version == version { known = true; url = if java == "java8" { entry.java8_url.clone() } else { entry.java17_url.clone() } }
+    }
+    if !known { fail BackendError { message: "There is no pack version $version." } }
+    if url.trim().is_empty() { fail BackendError { message: "Pack $version has no download for $java." } }
+
+    let cache = paths.pack_cache_dir()
+    for old in entries(cache) {
+        // Only this cache's own folders. An old one that can't be removed just stays.
+        if old.kind != .Dir || old.name.starts_with(".") || !old.name.contains("__") { continue }
+        let dir = std.path.join(cache, old.name)
+        if std.path.join(dir, "pack") != keep && !is_recent(cache_meta(dir)) { let _ = try clear_dir(dir) }
+    }
+    let entry = cache_entry(paths, version, java)
+    let pack = std.path.join(entry, "pack")
+    let meta = cache_meta(entry)
+    if text_at(meta, ["download_url"]) == .Some(url.clone()) && is_recent(meta) && has_manifest(pack) {
+        LaunchLog.line("Using the copy of pack $version downloaded earlier")
+        return pack
+    }
+
+    let archive = std.path.join(work, "pack.zip")
+    let fresh = std.path.join(work, "entry")
+    let unpacked = std.path.join(fresh, "pack")
+    // An update may have failed to get another pack just before.
+    clear_dir(fresh)?
+    std.sys.Fs.make_dir_all(unpacked) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $unpacked." } }
+    download_pack(url, archive)?
+    unpack(archive, unpacked)?
+    let _ = std.sys.Fs.remove(archive) catch { std.sys.IoError { .. } => {} }
+    flatten_nested_pack(unpacked)?
+    if read_object(std.path.join(unpacked, "mmc-pack.json"))? is .None { fail BackendError { message: "The pack has no mmc-pack.json." } }
+    let now = std.json.Value.from_u64(now_seconds())
+    let saved = std.json.object()
+    saved.push("pack_version", text(version))
+    saved.push("java_type", text(java))
+    saved.push("download_url", text(url))
+    saved.push("cached_at_secs", now)
+    saved.push("last_used_at_secs", now)
+    write_document(std.path.join(fresh, "meta.json"), saved.finish())?
+    clear_dir(entry)?
+    move_path(fresh, entry)?
+    pack
+}
+
+priv fn piece_request(url: str, from: u64, to: u64) -> http.ClientRequest fails { BackendError } {
+    // No limit on the total time: a slow connection is fine as long as something arrives.
+    let request = http.ClientRequest.get(url).with_max_response_bytes(PIECE).with_timeout(http.ClientTimeout { total_ms: 0 })
+    let ranged = request.with_header("range", "bytes=$from-${to - 1}") catch { _ => fail BackendError { message: "Could not ask for part of the pack." } }
+    ranged
+}
+
+/// Tries a few times. The pack server now and then ignores the range and answers with the whole file.
+priv fn retried<T>(ask: || -> Result<T, BackendError>) -> T needs { std.sys.Clock, LaunchLog } fails { BackendError } {
+    for attempt in 1..4 {
+        stop_if_closing()?
+        match ask() {
+            .Ok(answer) => return answer
+            .Err(e) => LaunchLog.line("Trying again: ${e.message}")
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 1000000000 * attempt.to_i64() })
+    }
+    match ask() { .Ok(answer) => answer, .Err(e) => fail BackendError { message: e.message.clone() } }
+}
+
+/// The size of the pack, and where it is after any redirects.
+priv fn find_pack(url: str) -> (u64, str) needs { http.Client } fails { BackendError } {
+    let request = piece_request(url, 0, 1)?
+    let first = http.execute_with_redirects(request, http.RedirectConfig {}) catch { e => fail BackendError { message: "The pack download failed: $e" } }
+    if first.status != 206 { fail BackendError { message: "The pack download failed: HTTP ${first.status}" } }
+    let range = first.header("content-range") ?? ""
+    let size = if range.starts_with("bytes 0-0/") { std.text.parse_u64(range["bytes 0-0/".len()..range.len()]) ?? 0 } else { 0 }
+    if size == 0 || size > PACK_LIMIT { fail BackendError { message: "The pack download has an unexpected size." } }
+    (size, if first.url.is_empty() { url.clone() } else { first.url.clone() })
+}
+
+/// Fetches the pack in pieces: it's far too big to hold in memory, and a dropped connection only costs the current ones.
+priv fn download_pack(url: str, path: str) needs { http.Client, std.sys.Fs, std.sys.Clock, LaunchLog } fails { BackendError } {
+    let (size, source) = retried(|| try find_pack(url))?
+    let opened: Option<std.os.Fd> = try { std.sys.Fs.open(path, .ReadWriteCreateTrunc)? }
+    let .Some(file) = move opened else { fail BackendError { message: "Could not create $path." } }
+    defer std.sys.Fs.close_quiet(move file)
+    let done: u64 = 0
+    let shown: u64 = 0
+    LaunchLog.line("Downloading ${size / MB} MB…")
+    while done < size {
+        let end = std.num.min(done + PIECE * PIECES_AT_ONCE, size)
+        for piece in retried(|| try fetch_pieces(source, done, end, size))? {
+            std.sys.Fs.write_all(file, piece.view_of()) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not write $path. The disk may be full." } }
+        }
+        done = end
+        let percent = done * 100 / size
+        if percent >= shown + 5 { shown = percent; LaunchLog.line("Downloading ${size / MB} MB… $percent%") }
+    }
+}
+
+/// The bytes from `from` to `to`, in order.
+priv fn fetch_pieces(url: str, from: u64, to: u64, size: u64) -> Vec<Vec<u8>> needs { http.Client } fails { BackendError } {
+    let requests: Vec<http.ClientRequest> = []
+    let ranges: Vec<(u64, u64)> = []
+    let at = from
+    while at < to {
+        let end = std.num.min(at + PIECE, to)
+        requests.push(piece_request(url, at, end)?)
+        ranges.push((at, end))
+        at = end
+    }
+    let answers = http.Client.execute_all(requests.view_of(), PIECES_AT_ONCE)
+    let pieces: Vec<Vec<u8>> = []
+    for i in 0..ranges.len() {
+        let (start, end) = ranges[i]
+        match answers[i] {
+            .Ok(answer) => {
+                // The total is in here too, so a pack replaced halfway through is noticed.
+                let right = answer.status == 206 && answer.header("content-range") == .Some("bytes $start-${end - 1}/$size") && answer.body.len() == end - start
+                if !right { fail BackendError { message: "The pack server sent the wrong part (HTTP ${answer.status})." } }
+                pieces.push(answer.body.clone())
+            }
+            .Err(e) => fail BackendError { message: "The pack download failed: $e" }
+        }
+    }
+    pieces
+}
+
+/// Big enough to keep every thread busy, small enough to stop soon when the launcher closes.
+priv fn next_batch(done: u64, total: u64) -> Vec<u64> needs { LaunchLog } fails { BackendError } {
+    stop_if_closing()?
+    let batch: Vec<u64> = []
+    for i in done..std.num.min(done + 1024, total) { batch.push(i) }
+    batch
+}
+
+priv fn finish_batch(results: Vec<Result<(), BackendError>>, progress: str) needs { LaunchLog } fails { BackendError } {
+    for result in results { if result is .Err(e) { fail BackendError { message: e.message.clone() } } }
+    LaunchLog.line(progress)
+}
+
+priv fn folder_above(path: str) -> str { std.path.parent_in(.Posix, path) catch { std.NotFound => "." } }
+
+/// Every file under `source`, as pairs of where it is and where it goes. Makes the folders; links are left out.
+priv fn plan_copy(source: str, target: str, mut files: Vec<(str, str)>) needs { std.sys.Fs } fails { BackendError } {
+    std.sys.Fs.make_dir_all(target) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $target." } }
+    for entry in list_dir(source)? {
+        let from = std.path.join(source, entry.name)
+        let to = std.path.join(target, entry.name)
+        if entry.kind == .Dir { plan_copy(from, to, mut files)? } else if entry.kind == .File { files.push((from, to)) }
+    }
+}
+
+/// `dated` keeps the files' dates, which matter for a player's own files.
+priv fn copy_all(files: Vec<(str, str)>, dated: bool, label: str) needs { std.sys.Fs, LaunchLog, std.tasks.Tasks } fails { BackendError } {
+    let copied: u64 = 0
+    while copied < files.len() {
+        let batch = next_batch(copied, files.len())?
+        let results = std.tasks.par_map_dynamic(batch, 8, |i| if dated { try copy_dated(files[i].0, files[i].1) } else { try copy_one(files[i].0, files[i].1) })
+        copied += batch.len()
+        finish_batch(results, "$label ${copied * 100 / files.len()}%")?
+    }
+}
+
+priv fn copy_dated(from: str, to: str) needs { std.sys.Fs } fails { BackendError } {
+    let stat = std.sys.Fs.lstat(from) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $from." } }
+    // Old world backups can be larger than memory.
+    if stat.len > 64 * MB {
+        let _ = std.sys.Fs.copy_file(from, to) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not write $to. The disk may be full." } }
+    } else { copy_one(from, to)? }
+    // Only the date is lost if this fails.
+    let _: Option<()> = try { std.sys.Fs.set_times(to, .Omit, .At { value: stat.modified })? }
+}
+
+/// Reads and writes instead of `Fs.copy_file`, which takes minutes for a pack's 12,000 files.
+priv fn copy_one(from: str, to: str) needs { std.sys.Fs } fails { BackendError } {
+    let bytes = read_bytes(from)?
+    std.sys.Fs.write(to, bytes) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not write $to. The disk may be full." } }
+}

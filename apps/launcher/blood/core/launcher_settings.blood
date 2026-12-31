@@ -1,0 +1,210 @@
+namespace industrialis.core
+
+@derive(Copy, Eq, Show)
+pub enum HexMode { Operation, Breach, Spread }
+pub fn HexMode.name(m: HexMode) -> str { match m { .Operation => "operation", .Breach => "breach", .Spread => "spread" } }
+
+@derive(Copy, Eq, Show)
+pub enum HexStyle { Original, Modern, Mono }
+pub fn HexStyle.name(s: HexStyle) -> str { match s { .Original => "original", .Modern => "modern", .Mono => "mono" } }
+
+@derive(Copy, Eq, Show)
+pub enum HexBands { Both, Top, Bottom, Off }
+pub fn HexBands.name(b: HexBands) -> str { match b { .Both => "both", .Top => "top", .Bottom => "bottom", .Off => "none" } }
+
+@derive(Copy, Eq, Show)
+pub enum SpreadCurve { Linear, Exponential, Logistic, EaseOut }
+pub fn SpreadCurve.name(c: SpreadCurve) -> str {
+    match c { .Linear => "linear", .Exponential => "exponential", .Logistic => "logistic", .EaseOut => "ease_out" }
+}
+
+@derive(Copy, Eq, Show)
+pub enum WindowMaterial { Opaque, Frosted, Mica }
+pub fn WindowMaterial.name(m: WindowMaterial) -> str { match m { .Opaque => "opaque", .Frosted => "frosted", .Mica => "mica" } }
+
+@derive(Copy, Eq, Show)
+pub enum UpdateChannel { Stable, Nightly, Preview }
+pub fn UpdateChannel.name(c: UpdateChannel) -> str { match c { .Stable => "stable", .Nightly => "nightly", .Preview => "preview" } }
+
+pub const HEX_TEXT_LIMIT: u64 = 40
+
+@derive(Eq)
+pub struct HexSettings {
+    pub mode: HexMode = .Operation
+    pub intensity: u64 = 74
+    pub labels: bool = false
+    pub reduce_motion: bool = false
+    pub style: HexStyle = .Original
+    pub frame: bool = true
+    pub bands: HexBands = .Both
+    pub interactive: bool = true
+    pub spread_seconds: u64 = 8
+    pub spread_curve: SpreadCurve = .Linear
+    pub spread_loop: bool = true
+    /// Plate lines. Blank uses the built-in text.
+    pub eyebrow: str = ""
+    pub title: str = ""
+    pub subtitle: str = ""
+}
+
+/// Launch slots shown in Settings and on library cards.
+pub const LAUNCH_SLOT_COUNT: u64 = 9
+
+priv fn default_launch_shortcuts() -> Vec<Option<str>> {
+    let modifier = if std.os.windows() || std.os.linux() { "ctrl" } else { "cmd" }
+    let slots: Vec<Option<str>> = []
+    for slot in 1..=LAUNCH_SLOT_COUNT { slots.push(.Some("$modifier-$slot")) }
+    slots
+}
+
+@derive(Eq)
+pub struct LauncherSettings {
+    /// Fields other launcher versions wrote.
+    pub extra_fields: std.json.Value = empty_object()
+    pub light: bool = false
+    pub theme_preset: str = "industrialis"
+    pub hex_field: HexSettings = HexSettings {}
+    pub window_material: WindowMaterial = .Opaque
+    pub window_tint_opacity: u64 = 60
+    /// Token name to value. Kept as saved, unknown members included.
+    pub theme_overrides: std.json.Value = empty_object()
+    pub custom_theme_presets: Vec<std.json.Value> = []
+    pub default_account_id: Option<str> = .None
+    pub default_java_path: Option<str> = .None
+    /// The old name of `default_account_id`.
+    pub active_account_id: Option<str> = .None
+    /// Unused, but still read by older versions.
+    pub instance_grid_columns: u64 = 4
+    pub backup_retention_limit: u64 = 10
+    /// The first-run Prism import question was answered, either way.
+    pub prism_import_prompted: bool = false
+    /// `None` follows the channel this build was compiled for.
+    pub update_channel: Option<UpdateChannel> = .None
+    /// One per launch slot. `None` leaves a slot unbound.
+    pub instance_shortcuts: Vec<Option<str>> = default_launch_shortcuts()
+    pub window: LauncherWindowSettings = LauncherWindowSettings {}
+}
+
+pub fn LauncherSettings.account_id(s: LauncherSettings) -> Option<str> {
+    if s.default_account_id.is_some() { s.default_account_id.clone() } else { s.active_account_id.clone() }
+}
+
+priv fn text_of(doc: std.json.Value, key: str) -> str {
+    let out = ""
+    read_str(doc, key, mut out)
+    out
+}
+
+/// At most `HEX_TEXT_LIMIT` characters.
+priv fn plate_text(doc: std.json.Value, key: str) -> str {
+    let text = text_of(doc, key)
+    let end: u64 = 0
+    let count: u64 = 0
+    while end < text.len() && count < HEX_TEXT_LIMIT {
+        end += 1
+        while !text.is_char_boundary(end) { end += 1 }
+        count += 1
+    }
+    text[0..end].clone()
+}
+
+priv fn parse_hex_settings(doc: std.json.Value) -> HexSettings {
+    let h = HexSettings { eyebrow: plate_text(doc, "eyebrow"), title: plate_text(doc, "title"), subtitle: plate_text(doc, "subtitle") }
+    for m in [HexMode.Breach, HexMode.Spread] { if text_of(doc, "mode") == m.name() { h.mode = m } }
+    for s in [HexStyle.Modern, HexStyle.Mono] { if text_of(doc, "style") == s.name() { h.style = s } }
+    for b in [HexBands.Top, HexBands.Bottom, HexBands.Off] { if text_of(doc, "bands") == b.name() { h.bands = b } }
+    for c in [SpreadCurve.Exponential, SpreadCurve.Logistic, SpreadCurve.EaseOut] { if text_of(doc, "spread_curve") == c.name() { h.spread_curve = c } }
+    read_u64(doc, "intensity", 255, mut h.intensity)
+    h.intensity = std.num.min(h.intensity, 100)
+    read_u64(doc, "spread_seconds", 255, mut h.spread_seconds)
+    h.spread_seconds = std.num.clamp(h.spread_seconds, 1, 60)
+    read_bool(doc, "labels", mut h.labels)
+    read_bool(doc, "reduce_motion", mut h.reduce_motion)
+    read_bool(doc, "frame", mut h.frame)
+    read_bool(doc, "interactive", mut h.interactive)
+    read_bool(doc, "spread_loop", mut h.spread_loop)
+    h
+}
+
+/// Reads a saved document. Invalid JSON gives the defaults, and so does each missing or mistyped field.
+pub fn parse_launcher_settings_json(raw: str) -> LauncherSettings {
+    let s = LauncherSettings {}
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(raw)
+    let .Some(doc) = parsed else { return s }
+    if !doc.is_object() { return s }
+    let u32_max: u64 = 0xffff_ffff
+    let known = LauncherSettings { update_channel: .Some(.Stable) }
+    s.extra_fields = unknown_fields(doc, known.to_json())
+    s.light = text_of(doc, "theme_mode") == "light"
+    let preset = text_of(doc, "theme_preset")
+    if !preset.is_empty() { s.theme_preset = move preset }
+    if doc.get_view("hex_field") is .Some(hex) { s.hex_field = parse_hex_settings(hex) }
+    for m in [WindowMaterial.Frosted, WindowMaterial.Mica] { if text_of(doc, "window_material") == m.name() { s.window_material = m } }
+    let opacity = s.window_tint_opacity
+    read_u64(doc, "window_tint_opacity", 90, mut opacity)
+    if opacity >= 20 { s.window_tint_opacity = opacity }
+    if doc.get_view("theme_overrides") is .Some(v) { if v.is_object() { s.theme_overrides = v.to_owned() } }
+    if doc.get_view("custom_theme_presets") is .Some(v) {
+        if v is .List { items } { for i in 0..items.len() { s.custom_theme_presets.push(items[i].clone()) } }
+    }
+    read_opt_str(doc, "default_account_id", mut s.default_account_id)
+    read_opt_str(doc, "active_account_id", mut s.active_account_id)
+    read_opt_str(doc, "default_java_path", mut s.default_java_path)
+    read_u64(doc, "instance_grid_columns", u32_max, mut s.instance_grid_columns)
+    read_u64(doc, "backup_retention_limit", u32_max, mut s.backup_retention_limit)
+    read_bool(doc, "prism_import_prompted", mut s.prism_import_prompted)
+    for c in [UpdateChannel.Stable, UpdateChannel.Nightly, UpdateChannel.Preview] { if text_of(doc, "update_channel") == c.name() { s.update_channel = .Some(c) } }
+    // Slots past a short array keep their defaults. Anything but a key combination unbinds its slot.
+    if doc.get_view("instance_shortcuts") is .Some(v) {
+        if v is .List { items } {
+            for i in 0..std.num.min(items.len(), LAUNCH_SLOT_COUNT) {
+                let combo = items[i].as_str() ?? ""
+                s.instance_shortcuts[i] = if combo.trim().is_empty() { .None } else { .Some(move combo) }
+            }
+        }
+    }
+    read_bool(doc, "launch_maximized", mut s.window.launch_maximized)
+    if doc.get_view("window_width") is .Some(v) { s.window.window_width = v.as_i64() ?? 0 }
+    if doc.get_view("window_height") is .Some(v) { s.window.window_height = v.as_i64() ?? 0 }
+    s.window = s.window.normalized()
+    s
+}
+
+pub fn LauncherSettings.to_json(s: LauncherSettings) -> std.json.Value {
+    let o = std.json.object()
+    push_fields(mut o, s.extra_fields)
+    o.push("theme_mode", json_str(if s.light { "light" } else { "dark" }))
+    o.push("theme_preset", json_str(s.theme_preset))
+    let hex = std.json.object()
+    hex.push("mode", json_str(s.hex_field.mode.name()))
+    hex.push("intensity", std.json.Value.from_u64(s.hex_field.intensity))
+    hex.push("labels", json_bool(s.hex_field.labels))
+    hex.push("reduce_motion", json_bool(s.hex_field.reduce_motion))
+    hex.push("style", json_str(s.hex_field.style.name()))
+    hex.push("frame", json_bool(s.hex_field.frame))
+    hex.push("bands", json_str(s.hex_field.bands.name()))
+    hex.push("interactive", json_bool(s.hex_field.interactive))
+    hex.push("spread_seconds", std.json.Value.from_u64(s.hex_field.spread_seconds))
+    hex.push("spread_curve", json_str(s.hex_field.spread_curve.name()))
+    hex.push("spread_loop", json_bool(s.hex_field.spread_loop))
+    hex.push("eyebrow", json_str(s.hex_field.eyebrow))
+    hex.push("title", json_str(s.hex_field.title))
+    hex.push("subtitle", json_str(s.hex_field.subtitle))
+    o.push("hex_field", hex.finish())
+    o.push("window_material", json_str(s.window_material.name()))
+    o.push("window_tint_opacity", std.json.Value.from_u64(s.window_tint_opacity))
+    o.push("theme_overrides", s.theme_overrides)
+    o.push("custom_theme_presets", json_list(s.custom_theme_presets.clone()))
+    o.push("default_account_id", json_opt(s.default_account_id))
+    o.push("default_java_path", json_opt(s.default_java_path))
+    o.push("active_account_id", json_opt(s.active_account_id))
+    o.push("instance_grid_columns", std.json.Value.from_u64(s.instance_grid_columns))
+    o.push("backup_retention_limit", std.json.Value.from_u64(s.backup_retention_limit))
+    o.push("prism_import_prompted", json_bool(s.prism_import_prompted))
+    if s.update_channel is .Some(channel) { o.push("update_channel", json_str(channel.name())) }
+    o.push("instance_shortcuts", json_list([json_opt(slot) for slot in s.instance_shortcuts]))
+    o.push("launch_maximized", json_bool(s.window.launch_maximized))
+    o.push("window_width", std.json.Value.from_i64(s.window.window_width))
+    o.push("window_height", std.json.Value.from_i64(s.window.window_height))
+    o.finish()
+}

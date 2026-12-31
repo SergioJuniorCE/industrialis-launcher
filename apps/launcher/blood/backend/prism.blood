@@ -1,0 +1,252 @@
+/// Imports instances from Prism Launcher. They are copied; nothing here writes to Prism's folder.
+namespace industrialis.backend
+
+@derive(Eq)
+pub struct PrismInstance {
+    pub folder: str
+    pub name: str
+    /// Empty when ungrouped.
+    pub group: str
+    pub minecraft: str
+    pub loader: str
+    pub gtnh: bool
+}
+
+pub struct PrismLibrary {
+    pub dir: str
+    /// GTNH packs first, then by name.
+    pub instances: Vec<PrismInstance> = []
+    priv icons: str = ""
+}
+
+/// `dir` is Prism's folder or its instances folder; when empty, the usual places are tried.
+pub fn list_prism(dir: str) -> PrismLibrary needs { std.sys.Fs, std.sys.Env } fails { BackendError } {
+    let typed = dir.trim().replace("\"", "")
+    if std.os.windows() { typed = typed.replace("\\", "/") }
+    let found: Option<PrismLibrary> = .None
+    let places = prism_dirs()
+    if !typed.is_empty() { places = [typed.clone()] }
+    for candidate in places { if found is .None { found = prism_at(candidate) } }
+    let .Some(library) = found else { fail BackendError { message: if typed.is_empty() { "Prism Launcher wasn't found. Paste the path of its folder." } else { "There are no Prism instances in $typed." } } }
+    let groups: Option<std.json.Value> = try { read_object(std.path.join(library.dir, "instgroups.json"))? ?? .Null }
+    for entry in list_dir(library.dir)? {
+        // Prism keeps unfinished downloads in hidden folders.
+        if entry.kind != .Dir || entry.name.starts_with(".") { continue }
+        let path = std.path.join(library.dir, entry.name)
+        if !has_manifest(path) { continue }
+        let own = (read_ini(std.path.join(path, "instance.cfg")).lookup("name") ?? "").trim()
+        let item = PrismInstance { folder: entry.name.clone(), name: if own.is_empty() { entry.name.clone() } else { own }, group: prism_group(groups.clone() ?? .Null, entry.name), minecraft: "", loader: "", gtnh: false }
+        item.read_pack(path)
+        library.instances.push(item)
+    }
+    library.instances.sort_by_key(|item| (!item.gtnh, item.name.lower()))
+    library
+}
+
+priv fn prism_dirs() -> Vec<str> needs { std.sys.Env } {
+    let dirs: Vec<str> = []
+    if env_dir("INDUSTRIALIS_PRISM_DIR") is .Some(dir) { return [dir.replace("\\", "/")] }
+    if std.os.windows() {
+        for key in ["APPDATA", "LOCALAPPDATA"] { if env_dir(key) is .Some(root) { dirs.push("${root.replace("\\", "/")}/PrismLauncher") } }
+    } else if std.os.linux() {
+        if env_dir("XDG_DATA_HOME") is .Some(root) { dirs.push(std.path.join(root, "PrismLauncher")) }
+        for child in [".local/share/PrismLauncher", ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"] { if home_dir(child) is .Some(dir) { dirs.push(dir) } }
+    } else if home_dir("Library/Application Support/PrismLauncher") is .Some(dir) { dirs.push(dir) }
+    dirs
+}
+
+priv fn prism_at(dir: str) -> Option<PrismLibrary> needs { std.sys.Fs } {
+    if !is_folder(dir) { return .None }
+    let set = (read_ini(std.path.join(dir, "prismlauncher.cfg")).lookup("InstanceDir") ?? "").trim()
+    // Qt may write a path this way.
+    if set.starts_with("@ByteArray(") && set.ends_with(")") { set = set[11..set.len() - 1].clone() }
+    if !set.is_empty() {
+        let chosen = set.replace("\\", "/")
+        for path in [std.path.join(dir, chosen), chosen] { if is_folder(path) { return .Some(PrismLibrary { dir: path.clone(), icons: std.path.join(dir, "icons") }) } }
+    }
+    let usual = std.path.join(dir, "instances")
+    if is_folder(usual) { return .Some(PrismLibrary { dir: usual, icons: std.path.join(dir, "icons") }) }
+    for entry in entries(dir) { if entry.kind == .Dir && has_manifest(std.path.join(dir, entry.name)) { return .Some(PrismLibrary { dir: dir.clone(), icons: std.path.join(folder_above(dir), "icons") }) } }
+    .None
+}
+
+/// Follows links: a player may have moved Prism's folder to another drive.
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat(path)? }
+    if stat is .Some(found) { found.kind == .Dir } else { false }
+}
+
+/// A file that isn't there has no values.
+priv fn read_ini(path: str) -> Map<str, str> needs { std.sys.Fs } {
+    let raw: Option<Vec<u8>> = try { std.sys.Fs.read(path)? }
+    parse_ini(std.text.from_utf8_lossy((raw ?? []).view_of()))
+}
+
+priv fn parse_ini(raw: str) -> Map<str, str> {
+    let values: Map<str, str> = Map.new()
+    for part in raw.split("\n") {
+        let line = part.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with("!") || line.starts_with("[") { continue }
+        let pieces = line.split("=")
+        if pieces.len() < 2 { continue }
+        values.insert(pieces[0].trim(), unquoted(line[pieces[0].len() + 1..line.len()].trim()))
+    }
+    values
+}
+
+/// Prism puts quotes around values with an equals sign in them, such as Java arguments.
+priv fn unquoted(value: str) -> str {
+    if value.len() < 2 || !value.starts_with("\"") || !value.ends_with("\"") { return value.clone() }
+    let out = ""
+    let escaped = false
+    for c in value[1..value.len() - 1].chars() {
+        if c == '\\' && !escaped { escaped = true; continue }
+        // Every value used here is one line.
+        if escaped && (c == 'n' || c == 't') { out.push(" ") } else { std.text.push_char(mut out, c) }
+        escaped = false
+    }
+    out
+}
+
+priv fn prism_group(doc: std.json.Value, folder: str) -> str {
+    if doc.get_view("groups") is .Some(groups) {
+        if groups is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if values[i].get_view("instances") is .Some(list) { if list is .List { items } { for n in 0..items.len() { if items[n].as_str() == .Some(folder.clone()) { return keys[i].clone() } } } }
+            }
+        }
+    }
+    ""
+}
+
+priv fn PrismInstance.read_pack(mut item: PrismInstance, path: str) needs { std.sys.Fs } {
+    let label = "${item.name} ${item.folder}".lower()
+    item.gtnh = label.contains("gtnh") || label.contains("gregtech") || is_folder(std.path.join(path, ".minecraft/config/GregTech")) || is_folder(std.path.join(path, "minecraft/config/GregTech"))
+    let doc: Option<std.json.Value> = try { std.json.Value.parse(std.sys.Fs.read_text(std.path.join(path, "mmc-pack.json"))?)? }
+    let .Some(manifest) = doc else { return }
+    let .Some(components) = manifest.get_view("components") else { return }
+    let .List { items } = components else { return }
+    for i in 0..items.len() {
+        let uid = (text_at(items[i], ["uid"]) ?? "").lower()
+        let version = text_at(items[i], ["version"]) ?? ""
+        if uid == "net.minecraft" { item.minecraft = version } else {
+            for (word, name) in [("neoforge", "NeoForge"), ("forge", "Forge"), ("fabric-loader", "Fabric"), ("quilt", "Quilt")] { if uid.contains(word) { item.loader = "$name $version"; break } }
+        }
+        if uid.contains("gtnh") || uid.contains("gtnewhorizons") { item.gtnh = true }
+    }
+}
+
+/// The longest pack version that `name` mentions on its own: `v2.8.0` mentions 2.8.0, `2.8.01` doesn't.
+priv fn mentioned_version(name: str, versions: Vec<PackVersion>) -> str {
+    let text = std.bytes.of_str(name.lower())
+    let best = ""
+    for version in versions {
+        let wanted = std.bytes.of_str(version.version.lower())
+        if wanted.len() == 0 || wanted.len() > text.len() || wanted.len() <= best.len() { continue }
+        for at in 0..text.len() - wanted.len() + 1 {
+            if text[at..at + wanted.len()] != wanted[0..wanted.len()] { continue }
+            let start = if at > 0 && text[at - 1] == 118 { at - 1 } else { at }
+            if (start == 0 || !in_version(text[start - 1])) && (at + wanted.len() == text.len() || !in_version(text[at + wanted.len()])) { best = version.version.clone() }
+        }
+    }
+    best
+}
+
+priv fn in_version(c: u8) -> bool { c == 46 || std.text.is_ascii_digit(c) || (c >= 97 && c <= 122) }
+
+/// Copies one instance and returns the links in it, which are left out. `dir` as for [[list_prism]].
+/// The caller holds the profile's claim and runs one install at a time.
+pub fn import_prism(paths: LauncherPaths, dir: str, folder: str) -> Vec<str> needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    let library = list_prism(dir)?
+    let found: Option<PrismInstance> = .None
+    for item in library.instances { if item.folder == folder { found = .Some(item.clone()) } }
+    let .Some(item) = found else { fail BackendError { message: "$folder is no longer there." } }
+    let wanted = valid_id(folder)?
+    let source = std.path.join(library.dir, folder)
+    let version = ""
+    if item.gtnh {
+        // Only needed for updates, so it can be filled in later.
+        LaunchLog.line("Looking up the pack's version…")
+        if (try pack_versions()) is .Ok(versions) { version = mentioned_version("${item.name} $folder", versions) }
+    }
+    let work = std.path.join(paths.pack_cache_dir(), ".tmp")
+    clear_dir(work)?
+    defer { let _ = try clear_dir(work) }
+    let built = std.path.join(work, "instance")
+    let files: Vec<(str, str)> = []
+    plan_copy(source, built, mut files)?
+    let links: Vec<str> = []
+    find_links(source, mut links)?
+    copy_all(files, true, "Importing…")?
+    // Prism has started to leave out the dot.
+    let game = std.path.join(built, ".minecraft")
+    if kind_of(game) is .None && kind_of(std.path.join(built, "minecraft")) == .Some(.Dir) { move_path(std.path.join(built, "minecraft"), game)? }
+
+    let cfg = read_ini(std.path.join(source, "instance.cfg"))
+    let settings = imported_settings(item, version, cfg)
+    if infer_java_type(built) is .Some(java) { settings.pack_java_type = java }
+    if resolve_icon(built, .None) is .None { copy_icon(library.icons, cfg.lookup("iconKey") ?? "", built)? }
+    settings.cached_size_bytes = folder_size(built)
+    write_document(std.path.join(built, "instance.json"), settings.to_json())?
+    stop_if_closing()?
+    std.sys.Fs.make_dir_all(paths.instances_dir()) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create ${paths.instances_dir()}." } }
+    let id = unused_id(paths, wanted)
+    move_path(built, paths.instance_dir(id))?
+    LaunchLog.line("Imported ${item.name}")
+    if !item.group.is_empty() { change_groups(paths, .Assign { id, group: item.group.clone() })? }
+    links
+}
+
+priv fn find_links(dir: str, mut found: Vec<str>) needs { std.sys.Fs } fails { BackendError } {
+    for entry in list_dir(dir)? {
+        let path = std.path.join(dir, entry.name)
+        if entry.kind == .Symlink { found.push(path) } else if entry.kind == .Dir { find_links(path, mut found)? }
+    }
+}
+
+priv fn copy_icon(icons: str, key: str, built: str) needs { std.sys.Fs } fails { BackendError } {
+    let name = key.trim()
+    if name.is_empty() || name.contains("/") || name.contains("\\") { return }
+    for ext in ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"] {
+        let path = std.path.join(icons, "$name.$ext")
+        if is_file(path) { copy_one(path, std.path.join(built, "instance-icon.$ext"))?; return }
+    }
+}
+
+priv fn ini_text(cfg: Map<str, str>, key: str) -> str { (cfg.lookup(key) ?? "").trim() }
+priv fn ini_on(cfg: Map<str, str>, key: str) -> bool { ini_text(cfg, key).lower() == "true" }
+
+/// Prism's settings count only where the instance overrides Prism's own defaults.
+priv fn imported_settings(item: PrismInstance, version: str, cfg: Map<str, str>) -> industrialis.core.InstanceSettings {
+    let s = industrialis.core.InstanceSettings { name: item.name.clone(), imported: true, imported_gtnh: item.gtnh, pack_version: version.clone(), auth_mode: "offline" }
+    if ini_on(cfg, "OverrideJavaLocation") && !ini_text(cfg, "JavaPath").is_empty() { s.java_path = .Some(ini_text(cfg, "JavaPath")); s.override_java_location = true }
+    if ini_on(cfg, "OverrideMemory") {
+        let most = megabytes(ini_text(cfg, "MaxMemAlloc"))
+        let least = megabytes(ini_text(cfg, "MinMemAlloc"))
+        if most > 0 { s.max_ram_mb = most; s.min_ram_mb = if least > 0 && least <= most { least } else { std.num.min(512, most) }; s.override_memory = true }
+    }
+    if megabytes(ini_text(cfg, "PermGen")) > 0 { s.perm_gen_mb = megabytes(ini_text(cfg, "PermGen")) }
+    if ini_on(cfg, "OverrideJavaArgs") && !ini_text(cfg, "JvmArgs").is_empty() { s.jvm_args = ini_text(cfg, "JvmArgs"); s.override_java_args = true }
+    if ini_on(cfg, "OverrideCommands") {
+        s.pre_launch_command = ini_text(cfg, "PreLaunchCommand")
+        s.wrapper_command = ini_text(cfg, "WrapperCommand")
+        s.post_exit_command = ini_text(cfg, "PostExitCommand")
+        s.override_commands = !(s.pre_launch_command.is_empty() && s.wrapper_command.is_empty() && s.post_exit_command.is_empty())
+    }
+    s.launch_maximized = ini_on(cfg, "LaunchMaximized")
+    s.join_server_on_launch = ini_on(cfg, "JoinServerOnLaunch")
+    if s.join_server_on_launch { s.join_server_address = ini_text(cfg, "JoinServerOnLaunchAddress") }
+    s
+}
+
+/// 0 for anything that isn't a sensible number.
+priv fn megabytes(text: str) -> u64 {
+    if text.is_empty() || text.len() > 9 { return 0 }
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if !std.text.is_ascii_digit(c) { return 0 }
+        n = n * 10 + (c - 48).to_u64()
+    }
+    n
+}

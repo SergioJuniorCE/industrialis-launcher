@@ -1,0 +1,788 @@
+namespace industrialis.app
+
+priv fn folder_of(path: str) -> str { std.path.parent_in(std.path.host_flavor(), path) catch { std.NotFound => "." } }
+
+/// `assets` beside the program, or the Rust launcher's copy named by `INDUSTRIALIS_ASSETS_DIR` while developing.
+priv fn assets_dir() -> str needs { std.sys.Env, std.os.Libc } {
+    if std.sys.Env.var("INDUSTRIALIS_ASSETS_DIR") is .Some(dir) { if !dir.is_empty() { return dir } }
+    let program: Option<str> = try { std.os.self_path()? }
+    std.path.join(folder_of(program ?? ""), "assets")
+}
+
+/// These only measure text; the window draws it in the system's own fonts, which are the first ones here on Windows 11.
+/// shortcut: other systems fall back to BloodUI's font; name theirs once the launcher is tried there
+priv fn load_fonts() -> bloodui.TextSystem needs { std.sys.Fs, std.sys.Stdio } {
+    let fonts = bloodui.TextSystem.new()
+    let wanted: Vec<(str, bloodui.FontWeight, Vec<str>)> = [
+        ("Segoe UI", .Normal, ["SegUIVar.ttf", "segoeui.ttf"]), ("Segoe UI", .Semibold, ["seguisb.ttf"]), ("Segoe UI", .Bold, ["segoeuib.ttf"]),
+        ("monospace", .Normal, ["CascadiaMono.ttf", "consola.ttf"]),
+    ]
+    for (family, weight, files) in wanted {
+        let done = false
+        for file in files {
+            if done { continue }
+            let loaded: Option<u64> = try { fonts.load_font_file(family.clone(), weight, .Normal, "C:/Windows/Fonts/$file")? }
+            done = loaded.is_some()
+        }
+        if !done { std.sys.Stdio.eprintln("Could not load a font for $family") }
+    }
+    fonts
+}
+
+/// Tints multiply, so an icon has to be white to take one.
+fn white_svg(source: str) -> str { source.replace("\"black\"", "\"white\"").replace("currentColor", "white") }
+
+/// A missing picture is reported and left blank; the launcher still works without it.
+priv fn load_images(mut window: bloodui.NativeWindow, assets: str) needs { std.sys.Fs, std.sys.Stdio, ui.WindowHost } {
+    for name in ["brand.png", "dusk.jpg", "night.jpg", "eclipse.jpg", "dawn.jpg"] {
+        let loaded: Option<()> = try {
+            let bytes = std.sys.Fs.read(std.path.join(assets, name))?
+            let _ = window.register_image_bytes(name.clone(), bytes.view_of())?
+        }
+        if loaded is .None { std.sys.Stdio.eprintln("Could not load $name from $assets") }
+    }
+    for name in ICONS {
+        let loaded: Option<()> = try {
+            let source = std.sys.Fs.read_text(std.path.join(assets, "icons/$name.svg"))?
+            let _ = window.register_svg_bytes(name.clone(), white_svg(source), 64, 64)?
+        }
+        if loaded is .None { std.sys.Stdio.eprintln("Could not load icon $name from $assets") }
+    }
+}
+
+priv fn load_state(paths: industrialis.backend.LauncherPaths) -> LauncherState needs { std.sys.Fs } fails { industrialis.backend.BackendError } {
+    LauncherState { library: industrialis.backend.load_library(paths)?, settings: industrialis.backend.load_launcher_settings(paths)?, accounts: industrialis.backend.load_accounts(paths)? }
+}
+
+/// Saves what a click asked for. A failure is listed with the library's other issues.
+priv fn save_pending(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>) needs { std.sys.Fs } fails { bloodui.AppError } {
+    let wanted = app.read(entity) { state => state.save_theme }?
+    let .Some(light) = wanted else { return }
+    let saved = try industrialis.backend.save_theme_mode(paths, light)
+    app.update_entity(entity) { state, cx =>
+        state.save_theme = .None
+        match saved {
+            .Ok(settings) => { state.settings = settings.clone() }
+            .Err(e) => state.library.issues.push(e.message.clone())
+        }
+        cx.notify()?
+    }?
+}
+
+/// Hands what happens in a game's task to the window's loop, which closes `events` when the launcher closes.
+layer TaskLog(move id: str, events: view std.sync.Channel<TaskEvent>): industrialis.backend.LaunchLog {
+    fn line(text: str) { report(events, id, .Line { text: text.clone() }) }
+    // The log file has it; the window doesn't show it yet.
+    fn output(stream: str, text: str) { let _ = stream; let _ = text }
+    fn started(pid: u32) { let _ = pid; report(events, id, .Started) }
+    fn closing() -> bool { events.is_closed() }
+}
+
+priv fn report(events: std.sync.Channel<TaskEvent>, id: str, move news: News) { let _ = events.try_send(TaskEvent { id: id.clone(), news: move news }) }
+
+enum Job {
+    Play { id: str }
+    /// A game an earlier launcher started.
+    Follow { game: industrialis.backend.RunningGame }
+    ListVersions
+    Install { version: str, name: str, group: str }
+    Change { id: str, version: str, reinstall: bool, beside: bool, dropped: Vec<str> }
+    Compare { id: str, version: str }
+    Copy { id: str, name: str }
+    Delete { id: str }
+    Import { dir: str, folder: str }
+    FindJava
+    CheckVersions
+    SearchMods { id: str, query: str }
+    GetMod { id: str, project: str }
+    GetAddon { id: str, name: str }
+    SearchThemes { query: str }
+    GetThemes { extension: industrialis.backend.ThemeExtension }
+    FindModernity { id: str }
+    GetModernity { id: str, name: str }
+}
+
+fn job_for(action: Action) -> Job { match action { .Play { id } => .Play { id: id.clone() }, .Install { version, name, group } => .Install { version: version.clone(), name: name.clone(), group: group.clone() }, .Change { id, version, reinstall, beside, dropped } => .Change { id: id.clone(), version: version.clone(), reinstall, beside, dropped: dropped.clone() }, .Compare { id, version } => .Compare { id: id.clone(), version: version.clone() }, .CopyInstance { id, name } => .Copy { id: id.clone(), name: name.clone() }, .DeleteInstance { id } => .Delete { id: id.clone() }, .ImportPrism { dir, folder } => .Import { dir: dir.clone(), folder: folder.clone() }, .FindJava => .FindJava, .CheckVersions => .CheckVersions, .SearchMods { id, query } => .SearchMods { id: id.clone(), query: query.clone() }, .SearchThemes { query } => .SearchThemes { query: query.clone() }, .GetThemes { extension } => .GetThemes { extension: extension.clone() }, .FindModernity { id } => .FindModernity { id: id.clone() }, .GetAddon { id, name } => .GetAddon { id: id.clone(), name: name.clone() }, .GetModernity { id, name } => .GetModernity { id: id.clone(), name: name.clone() }, .GetMod { id, project } => .GetMod { id: id.clone(), project: project.clone() }, _ => .ListVersions } }
+
+fn Job.id(job: Job) -> str { match job { .Play { id } => id.clone(), .Follow { game } => game.id.clone(), .FindJava => JAVA_SEARCH.clone(), .CheckVersions => VERSIONS_CHECK.clone(), .SearchMods { .. } => MODS_SEARCH.clone(), .SearchThemes { .. } | .GetThemes { .. } => THEMES_SEARCH.clone(), .FindModernity { .. } => PACKS_SEARCH.clone(), _ => INSTALL } }
+
+/// Does one job after another, staying with each until it ends or the launcher closes.
+priv fn work(paths: industrialis.backend.LauncherPaths, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>)
+    needs { industrialis.backend.GameHost, std.sys.Env } {
+    while (try jobs.recv()) is .Ok(job) {
+        if events.is_closed() { return }
+        let id = job.id()
+        provide { TaskLog(id.clone(), events) } {
+            let ran = try {
+                match job {
+                    .Play { id: wanted } => industrialis.backend.launch_instance(paths, wanted)?
+                    .Follow { game } => industrialis.backend.resume_game(paths, game)?
+                    .ListVersions => { industrialis.backend.LaunchLog.line("Getting the list of versions…"); report(events, id, .Versions { found: industrialis.backend.pack_versions()? }) }
+                    .CheckVersions => report(events, id, .Versions { found: industrialis.backend.pack_versions()? })
+                    .Change { id: wanted, version, reinstall, beside, dropped } => industrialis.backend.change_pack(paths, wanted, version, "", reinstall, beside, dropped)?
+                    .Compare { id: wanted, version } => report(events, id, .Compared { preview: industrialis.backend.preview_update(paths, wanted, version, "")? })
+                    .Copy { id: wanted, name } => { let _ = industrialis.backend.copy_instance(paths, wanted, name)? }
+                    .FindJava => report(events, id, .Javas { found: industrialis.backend.detect_java() })
+                    .SearchMods { id: wanted, query } => report(events, id, .Mods { id: wanted.clone(), query: query.clone(), found: industrialis.backend.search_mods(paths, wanted, query)? })
+                    .SearchThemes { query } => report(events, id, .Themes { query: query.clone(), found: industrialis.backend.search_themes(query)? })
+                    .GetThemes { extension } => report(events, id, .GotThemes { themes: industrialis.backend.fetch_themes(extension)? })
+                    .FindModernity { id: wanted } => report(events, id, .Modernity { id: wanted.clone(), found: industrialis.backend.find_modernity(paths, wanted)? })
+                    .GetModernity { id: wanted, name } => {
+                        industrialis.backend.add_modernity(paths, wanted, name)?
+                        industrialis.backend.LaunchLog.line("Added $name")
+                    }
+                    .GetAddon { id: wanted, name } => {
+                        industrialis.backend.add_addon(paths, wanted, name)?
+                        industrialis.backend.LaunchLog.line("Added $name")
+                    }
+                    .GetMod { id: wanted, project } => {
+                        let added = industrialis.backend.add_modrinth_mod(paths, wanted, project)?
+                        industrialis.backend.LaunchLog.line("Added ${std.text.join(added, ", ")}")
+                    }
+                    .Import { dir, folder } => {
+                        let links = industrialis.backend.import_prism(paths, dir, folder)?
+                        if !links.is_empty() { fail industrialis.backend.BackendError { message: "Imported, except for these links to other folders: ${std.text.join(links, ", ")}" } }
+                    }
+                    .Delete { id: wanted } => industrialis.backend.delete_instance(paths, wanted)?
+                    .Install { version, name, group } => {
+                        let made = industrialis.backend.install_pack(paths, industrialis.backend.new_instance_id(paths, version), version, "java17+", name, group)?
+                        if (try industrialis.backend.sync_new_instance(paths, made)) is .Err(e) { fail industrialis.backend.BackendError { message: "Installed, but it doesn't sync with the others: ${e.message}" } }
+                    }
+                }
+            }
+            report(events, id, .Ended { problem: if ran is .Err(e) { .Some(e.message.clone()) } else { .None } })
+        }
+    }
+}
+
+/// shortcut: a seventh job waits while six games run; add workers if anyone plays that many at once
+priv fn workers(paths: industrialis.backend.LauncherPaths, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>)
+    needs { industrialis.backend.GameHost, std.sys.Env } {
+    let _ = all { work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events) }
+}
+
+/// Runs until the window closes.
+priv fn run(paths: industrialis.backend.LauncherPaths, move state: LauncherState) needs { industrialis.backend.GameHost, std.sys.Env, std.sys.Stdio, std.os.Libc, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.NativeWindowError, bloodui.LayoutError, bloodui.ElementError } {
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(state.settings.window.window_width.to_f32()), bloodui.px(state.settings.window.window_height.to_f32())))
+    let native = bloodui.NativeApp.new()
+    defer bloodui.NativeApp.close(move native)
+    let id = native.open_window(bloodui.WindowOptions { bounds: .Windowed(bounds), title: "Industrialis" })?
+    let assets = assets_dir()
+    let entity = native.app.new_entity(move state)?
+    native.update_window(id, |mut w| {
+        w.window.set_text_system(load_fonts())
+        load_images(mut w, assets)
+    })?
+    serve(paths, mut native, id, entity)?
+}
+
+/// Starts the workers. Apart from `run` because the compiler refuses tasks in the function that owns the window.
+priv fn serve(paths: industrialis.backend.LauncherPaths, mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>) needs { industrialis.backend.GameHost, std.sys.Env, std.sys.Stdio, std.os.Libc, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.NativeWindowError, bloodui.LayoutError, bloodui.ElementError } {
+    let earlier: Vec<industrialis.backend.RunningGame> = match (try industrialis.backend.load_running_games(paths)) {
+        .Ok(games) => games.clone()
+        .Err(e) => { tell(mut native.app, entity, [], .Some(e.message.clone()))?; [] }
+    }
+    let events: std.sync.Channel<TaskEvent> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move events)
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move jobs)
+    scope {
+        let working = fork { workers(paths, jobs, events) }
+        defer std.tasks.Task.join_ok(move working)
+        // Closing these tells the workers to stop, and to let their games go on alone.
+        defer { events.close(); jobs.close() }
+        for game in earlier { let _ = jobs.try_send(.Follow { game: game.clone() }) }
+        attend(paths, mut native, id, entity, jobs, events)?
+    }
+}
+
+/// Draws, takes input and passes on news until the window closes.
+priv fn attend(paths: industrialis.backend.LauncherPaths, mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>) needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Clock, industrialis.backend.Kernel, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.LayoutError, bloodui.ElementError } {
+    let field = HexField {}
+    let stale = true
+    let check_at: u64 = 0
+    while native.window(id).is_some() {
+        // At the start and every hour.
+        if std.perf.now_ns() >= check_at { let _ = jobs.try_send(.CheckVersions); check_at = std.perf.now_ns() + 3600000000000 }
+        if stale { load_icons(mut native, id, entity)?; draw(mut native, id, entity, mut field)? }
+        let input = await_input(mut native, id, entity, mut field)?
+        tell_field(native.app, entity, mut field, input)?
+        let idle = input.is_empty()
+        stale = !idle
+        take_input(mut native, id, entity, input)?
+        if native.window(id).is_none() { break }
+        save_pending(paths, mut native.app, entity)?
+        // While someone types or drags there is always input, so this waits for a pause or for the screen to be left.
+        if has_edits(native.app, entity, idle)? {
+            save_edits(paths, mut native.app, entity)?
+            stale = true
+        }
+        let news: Vec<TaskEvent> = []
+        let _ = events.drain(mut news)
+        if !news.is_empty() { tell(mut native.app, entity, news, .None)?; refresh(paths, mut native.app, entity, news)?; stale = true }
+        if act(paths, mut native.app, entity, jobs, events)? { stale = true; copy_text(mut native, id, entity)? }
+        let quit = native.app.read(entity) { state => state.quit }?
+        if quit { break }
+        if follow_log(paths, mut native.app, entity)? { stale = true }
+    }
+    save_edits(paths, mut native.app, entity)?
+}
+
+priv fn tell_field(app: bloodui.App, entity: bloodui.Entity<LauncherState>, mut field: HexField, input: Vec<bloodui.NativeEvent>) fails { bloodui.AppError } {
+    let now = std.perf.now_ns()
+    for event in input { app.read(entity) { state => field.hear(state, event, now) }? }
+}
+
+/// Waits up to a quarter of a second for something to happen. The background moves on meanwhile, in the frame that's there.
+priv fn await_input(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, mut field: HexField) -> Vec<bloodui.NativeEvent> needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let until = std.perf.now_ns() + 250000000
+    loop {
+        let moves = native.app.read(entity) { state => field.moves(state) }?
+        if !moves { return native.poll_events(id, 250)? }
+        let input = native.poll_events(id, field.pause())?
+        if !input.is_empty() || std.perf.now_ns() >= until { return input }
+        let .Some(shown) = native.window(id) else { return input }
+        let extent = shown.window.viewport_size()
+        move_field(mut native, id, entity, extent, mut field)?
+        let _ = native.update_window(id, |mut w| w.present(field.frame))?
+    }
+}
+
+/// Brings the background up to now, and the frame with it.
+priv fn move_field(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, extent: bloodui.Size<bloodui.Pixels>, mut field: HexField) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let now = std.perf.now_ns()
+    let old = field.ids
+    native.app.read(entity) { state => field.step(state, extent.width.value, extent.height.value, now) }?
+    let scale = native.update_window(id, |mut w| { field.upload(mut w); w.window.scale_factor() })?
+    field.place(old, scale, now)
+}
+
+@repr(C) struct Switch { on: i32 = 1 }
+
+pub shareable extern service Desktop {
+    fn parameters(action: u32, param: u32, mut value: Switch, flags: u32) -> i32 = "SystemParametersInfoW";
+}
+
+/// Whether the player told Windows to show no animations.
+/// shortcut: only asks Windows, at the start; ask macOS too once the Blood version is built for it
+priv fn shows_no_animations() -> bool needs { Desktop } {
+    if !std.os.windows() { return false }
+    let shown = Switch {}
+    // SPI_GETCLIENTAREAANIMATION
+    Desktop.parameters(0x1042u32, 0u32, mut shown, 0u32) != 0 && shown.on == 0
+}
+
+priv fn has_edits(app: bloodui.App, entity: bloodui.Entity<LauncherState>, idle: bool) -> bool fails { bloodui.AppError } {
+    app.read(entity) { state => !state.edits.is_empty() && (idle || state.tab != .Settings || state.action.is_some()) }?
+}
+
+/// Does what a click asked for, or hands it to a worker. Whether there's something new to show.
+priv fn act(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Clock, industrialis.backend.Kernel } fails { bloodui.AppError } {
+    let .Some(action) = take_action(mut app, entity)? else { return false }
+    match action {
+        .Stop { id } => { if (try industrialis.backend.stop_game(paths, id)) is .Err(e) { report(events, id, .Started); report(events, id, .Line { text: e.message.clone() }) } }
+        .AddAccount { .. } | .DefaultAccount { .. } | .RemoveAccount { .. } => change_accounts(paths, mut app, entity, action)?
+        .ListMods { id } | .SetMod { id, .. } | .AddMod { id, .. } | .RemoveMod { id, .. } | .OpenMods { id } => change_mods(paths, mut app, entity, id, action)?
+        .ListPacks { id } | .AddPack { id, .. } | .RemovePack { id, .. } | .OpenPacks { id } => change_packs(paths, mut app, entity, id, action)?
+        .OpenGameFolder { id, dir } => {
+            let opened = try industrialis.backend.open_game_folder(paths, id, dir)
+            app.update_entity(entity) { state, _ => state.file_note = if opened is .Err(e) { e.message.clone() } else { "" } }?
+        }
+        .ListFiles { id, dir } => {
+            let read = try industrialis.backend.list_game_files(paths, id, dir)
+            app.update_entity(entity) { state, _ =>
+                state.files = if read is .Ok(found) { found.clone() } else { [] }
+                state.file_note = if read is .Err(e) { e.message.clone() } else { "" }
+            }?
+        }
+        .OpenGameFile { id, path } => {
+            let read = try industrialis.backend.read_game_file(paths, id, path)
+            app.update_entity(entity) { state, _ =>
+                match read {
+                    .Ok(text) => { state.file = .Some(OpenFile.new(id, path, text)); state.scroll = 0.0; state.file_note = ""; let _ = state.texts.remove(FILE_SEARCH) }
+                    .Err(e) => { state.file_note = e.message.clone() }
+                }
+            }?
+        }
+        .ListProfiles => {
+            let read = try industrialis.backend.load_profiles(paths)
+            app.update_entity(entity) { state, _ => match read { .Ok(found) => { state.profiles = found.clone() }, .Err(e) => { state.profiles_note = e.message.clone() } } }?
+        }
+        .SaveProfiles { profiles } => {
+            let done = try industrialis.backend.save_profiles(paths, profiles)
+            app.update_entity(entity) { state, _ =>
+                state.removing = ""
+                state.profiles_note = if done is .Err(e) { e.message.clone() } else { "" }
+                if done is .Ok(_) { state.profiles = profiles.clone(); for name in [PROFILE_NEW, EDIT_KEY, EDIT_VALUE] { let _ = state.texts.remove(name) } }
+            }?
+        }
+        .ApplyProfile { id, name } => {
+            let done = try industrialis.backend.apply_profile(paths, id, name)
+            let read = try industrialis.backend.load_library(paths)
+            app.update_entity(entity) { state, _ =>
+                state.profiles_note = match done { .Ok(said) => said.clone(), .Err(e) => e.message.clone() }
+                if read is .Ok(library) { state.show_library(library) }
+            }?
+        }
+        .SaveFile { id, path } => save_file(paths, mut app, entity, id, path)?
+        .ListBackups { id } => show_backups(paths, mut app, entity, id, false)?
+        .OpenBackups { id } => show_backups(paths, mut app, entity, id, true)?
+        .CopyLog { id, crash } => {
+            let read = try industrialis.backend.log_text(paths, id, crash)
+            app.update_entity(entity) { state, _ =>
+                match read {
+                    .Ok(text) => if text.is_empty() { state.log_note = "There is nothing to copy." } else { state.to_copy = .Some(text.clone()) }
+                    .Err(e) => { state.log_note = e.message.clone() }
+                }
+            }?
+        }
+        .ClearLog { id } => {
+            let cleared = try industrialis.backend.clear_log(paths, id)
+            app.update_entity(entity) { state, _ => state.log_note = if cleared is .Err(e) { e.message.clone() } else { "" } }?
+        }
+        .SetIcon { id, path } => {
+            let done = try industrialis.backend.set_icon(paths, id, path)
+            let read = try industrialis.backend.load_library(paths)
+            app.update_entity(entity) { state, _ =>
+                state.settings_note = if done is .Err(e) { e.message.clone() } else { "" }
+                if done is .Ok(_) { let _ = state.texts.remove(ICON_PATH) }
+                if read is .Ok(library) { state.show_library(library) }
+            }?
+        }
+        .UseTheme { id } => change_preferences(mut app, entity, try industrialis.backend.save_theme_preset(paths, id))?
+        .SaveTheme { id, name, colors } => {
+            let done = try industrialis.backend.save_own_theme(paths, id, name, colors)
+            change_preferences(mut app, entity, done)?
+            if done is .Ok(_) { app.update_entity(entity) { state, _ => if state.tab == .EditTheme { state.go(.Preferences) } }? }
+        }
+        .DeleteTheme { id } => change_preferences(mut app, entity, try industrialis.backend.delete_theme(paths, id))?
+        .SaveThemes { themes } => change_preferences(mut app, entity, try industrialis.backend.save_themes(paths, themes))?
+        .SaveWindow { window } => change_preferences(mut app, entity, try industrialis.backend.save_window(paths, window))?
+        .OpenLauncherFolder => {
+            let opened = try industrialis.backend.open_launcher_folder(paths)
+            app.update_entity(entity) { state, _ => state.preferences_note = if opened is .Err(e) { e.message.clone() } else { "" } }?
+        }
+        .SaveHex { hex } => change_preferences(mut app, entity, try industrialis.backend.save_hex(paths, hex))?
+        .UseSlots { slots } => change_preferences(mut app, entity, try industrialis.backend.save_shortcuts(paths, slots))?
+        .UseJava { path } => change_preferences(mut app, entity, try industrialis.backend.save_default_java(paths, path))?
+        .ListPrism { dir } => {
+            let read = try industrialis.backend.list_prism(dir)
+            app.update_entity(entity) { state, _ =>
+                state.prism_dir = dir.clone()
+                state.prism = if read is .Ok(library) { library.instances.clone() } else { [] }
+                state.prism_note = if read is .Err(e) { e.message.clone() } else { "" }
+            }?
+        }
+        .Group { change } => {
+            let changed = try industrialis.backend.change_groups(paths, change)
+            let read = try industrialis.backend.load_library(paths)
+            app.update_entity(entity) { state, _ =>
+                state.group_changed(if changed is .Err(e) { .Some(e.message.clone()) } else { .None })
+                if read is .Ok(library) { state.show_library(library) }
+            }?
+        }
+        _ => { let _ = jobs.try_send(job_for(action)) }
+    }
+    true
+}
+
+/// Stops when the window closes.
+priv fn take_input(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, input: Vec<bloodui.NativeEvent>) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let wheel: f32 = 0.0
+    for event in input {
+        if event is .Mouse(.Scroll(turned)) { wheel += turned.delta.y.value }
+        let done = native.dispatch_event(id, event.clone())?
+        if native.window(id).is_none() { return }
+        if done is .Mouse(mouse) { click(mut native, id, entity, mouse)? } else { type_in(mut native, id, entity, event)? }
+    }
+    if wheel != 0.0 { scroll(mut native, id, entity, wheel)? }
+}
+
+/// A click is a press and a release on the same element. The main loop routes them, because BloodUI's handlers have to be
+/// registered for each row of a list.
+priv fn click(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, mouse: bloodui.MouseDispatch) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let name = if mouse.element is .Some(id) { id.value.clone() } else { "" }
+    let left = match mouse.event { .Down(down) => down.button == .Left, .Up(up) => up.button == .Left, _ => false }
+    if !left { return }
+    let released = mouse.event is .Up(_)
+    let was = native.app.read(entity) { state => if state.focus != FILE_LINE { "field.${state.focus}" } else if state.file is .Some(file) { "file.line.${file.at}" } else { "" } }?
+    let hit = native.app.update_entity(entity) { state, _ =>
+        let hit = released && state.pressed == name
+        if released { let _ = state.click(if state.pressed == name { name } else { "" }) }
+        state.pressed = if released { "" } else { name.clone() }
+        hit
+    }?
+    if hit && (name.starts_with("field.") || name.starts_with("file.line.")) { if mouse.event is .Up(up) { place_caret(mut native, id, entity, name, was, up.position.x.value)? } }
+}
+
+/// Typing, and the clipboard, for the field being edited.
+priv fn type_in(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, event: bloodui.NativeEvent) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    if event is .Ime(.Commit(text)) {
+        let written = text.clone()
+        native.app.update_entity(entity) { state, _ => state.insert(written) }?
+        return
+    }
+    let .KeyDown(key) = event.clone() else { return }
+    let typed = key.keystroke.clone()
+    let action = native.app.update_entity(entity) { state, _ => state.press(typed, std.perf.now_ns()) }?
+    if action == .Paste { paste(mut native, id, entity)? } else if action == .Copy || action == .Cut { copy(mut native, id, entity, action == .Cut)? }
+}
+
+priv fn paste(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let copied = native.update_window(id, |mut w| w.read_clipboard())?
+    if copied is .Some(text) { native.app.update_entity(entity) { state, _ => state.insert(text) }? }
+}
+
+priv fn copy(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, cut: bool) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let picked = native.app.read(entity) { state => state.field.selected() }?
+    let copied = native.update_window(id, |mut w| w.write_clipboard(picked))?
+    // Nothing is cut that the clipboard didn't take.
+    if copied && cut { native.app.update_entity(entity) { state, _ => state.cut() }? }
+}
+
+/// Puts a log that was asked for on the clipboard.
+priv fn copy_text(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let wanted = native.app.read(entity) { state => state.to_copy.clone() }?
+    let .Some(text) = wanted else { return }
+    let copied = native.update_window(id, |mut w| w.write_clipboard(text))?
+    native.app.update_entity(entity) { state, _ => state.to_copy = .None; state.log_note = if copied { "Copied." } else { "The clipboard is in use by another program." } }?
+}
+
+/// Whether there's more to show on the Log screen.
+priv fn follow_log(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>) -> bool needs { std.sys.Fs } fails { bloodui.AppError } {
+    let shown = app.read(entity) { state => state.tab == .Log }?
+    if !shown { return false }
+    app.update_entity(entity) { state, _ =>
+        let more = state.log.follow(paths, state.editing)
+        if more && state.at_end { state.scroll = state.log_height() }
+        more
+    }?
+}
+
+/// Half a window at most, so the page's end can't be passed by so far that it's out of sight.
+priv fn scroll(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, by: f32) fails { bloodui.AppError } {
+    let .Some(shown) = native.window(id) else { return }
+    let most = shown.window.viewport_size().height.value / 2.0
+    native.app.update_entity(entity) { state, _ =>
+        if by < 0.0 { state.at_end = false }
+        state.scroll = std.num.max(0.0, state.scroll + std.num.clamp(by, 0.0 - most, most))
+    }?
+}
+
+/// Edits that were refused are dropped once their screen is left, and the library shows what's saved again.
+priv fn save_edits(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>) needs { std.sys.Fs, std.sys.Process, industrialis.backend.Kernel } fails { bloodui.AppError } {
+    let (edits, refused, left) = app.read(entity) { state => (state.edits.clone(), state.edits_refused, state.tab != .Settings) }?
+    if edits.is_empty() || (refused && !left) { return }
+    let id = edits[0].id.clone()
+    let changes: Vec<(str, std.json.Value)> = []
+    for edit in edits { if edit.id == id { changes.push((edit.key.clone(), edit.value.clone())) } }
+    let saved = try industrialis.backend.edit_instance_settings(paths, id, changes)
+    app.update_entity(entity) { state, _ => state.edits_saved(id, saved) }?
+    if !left || saved is .Ok(_) { return }
+    let read = try industrialis.backend.load_library(paths)
+    app.update_entity(entity) { state, _ =>
+        state.edits = []
+        if saved is .Err(e) { state.library.issues.push("The last settings weren't saved: ${e.message}") }
+        if read is .Ok(library) { let issues = state.library.issues.clone(); state.show_library(library); state.library.issues = issues }
+    }?
+}
+
+priv fn change_preferences(mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, saved: Result<industrialis.core.LauncherSettings, industrialis.backend.BackendError>) fails { bloodui.AppError } {
+    app.update_entity(entity) { state, _ =>
+        match saved {
+            .Ok(settings) => {
+                state.settings = settings.clone()
+                state.preferences_note = ""
+                state.texts.insert(LAUNCHER_JAVA.clone(), settings.default_java_path.clone() ?? "")
+            }
+            .Err(e) => state.preferences_note = e.message.clone()
+        }
+    }?
+}
+
+priv fn change_accounts(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, action: Action) needs { std.sys.Fs, std.sys.Random } fails { bloodui.AppError } {
+    let done = try {
+        match action {
+            .AddAccount { name } => industrialis.backend.create_offline_account(paths, name)?
+            .DefaultAccount { id } => industrialis.backend.set_default_account(paths, id)?
+            .RemoveAccount { id } => industrialis.backend.remove_account(paths, id)?
+            _ => {}
+        }
+    }
+    // Also after a failure, which may have come halfway.
+    let read = try load_state(paths)
+    app.update_entity(entity) { state, _ =>
+        if read is .Ok(now) { state.accounts = now.accounts.clone(); state.settings = now.settings.clone() }
+        state.account_note = if done is .Err(e) { e.message.clone() } else if read is .Err(e) { e.message.clone() } else { "" }
+        if action is .AddAccount { .. } && done is .Ok(_) { let _ = state.texts.remove(ACCOUNT_NAME) }
+    }?
+}
+
+priv fn change_mods(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, id: str, action: Action) needs { std.sys.Fs, std.sys.Process, industrialis.backend.Kernel } fails { bloodui.AppError } {
+    let done = try {
+        match action {
+            .SetMod { identity, enabled, .. } => industrialis.backend.set_mod_enabled(paths, id, identity, enabled)?
+            .AddMod { path, .. } => { let _ = industrialis.backend.add_mod(paths, id, path)? }
+            .RemoveMod { filename, .. } => industrialis.backend.remove_mod(paths, id, filename)?
+            .OpenMods { .. } => industrialis.backend.open_mods_folder(paths, id)?
+            _ => {}
+        }
+    }
+    // Also after a failure, which may have come halfway.
+    let read = try industrialis.backend.list_mods(paths, id)
+    app.update_entity(entity) { state, _ =>
+        if read is .Ok(now) { state.mods = now.clone() }
+        state.mods_note = if done is .Err(e) { e.message.clone() } else if read is .Err(e) { e.message.clone() } else { "" }
+        state.removing = ""
+        if action is .AddMod { .. } && done is .Ok(_) { let _ = state.texts.remove(MOD_PATH) }
+    }?
+}
+
+priv fn save_file(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, id: str, path: str) needs { std.sys.Fs, std.sys.Process, industrialis.backend.Kernel } fails { bloodui.AppError } {
+    let open = app.read(entity) { state => state.file.clone() }?
+    let .Some(file) = open else { return }
+    if file.id != id || file.path != path { return }
+    let text = file.text()
+    let done = try industrialis.backend.write_game_file(paths, id, path, file.saved, text)
+    file.saved = text
+    app.update_entity(entity) { state, _ =>
+        if done is .Ok(_) { state.file = .Some(file.clone()) }
+        state.file_note = if done is .Err(e) { e.message.clone() } else { "Saved." }
+    }?
+}
+
+priv fn change_packs(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, id: str, action: Action) needs { std.sys.Fs, std.sys.Process, industrialis.backend.Kernel } fails { bloodui.AppError } {
+    let done = try {
+        match action {
+            .AddPack { path, .. } => { let _ = industrialis.backend.add_resource_pack(paths, id, path)? }
+            .RemovePack { name, .. } => industrialis.backend.remove_resource_pack(paths, id, name)?
+            .OpenPacks { .. } => industrialis.backend.open_packs_folder(paths, id)?
+            _ => {}
+        }
+    }
+    // Also after a failure, which may have come halfway.
+    let read = try industrialis.backend.list_resource_packs(paths, id)
+    // A Modernity release has a mod too.
+    let mods = try industrialis.backend.list_mods(paths, id)
+    app.update_entity(entity) { state, _ =>
+        if read is .Ok(now) { state.packs = now.clone() }
+        if mods is .Ok(now) { state.mods = now.clone() }
+        state.packs_note = if done is .Err(e) { e.message.clone() } else if read is .Err(e) { e.message.clone() } else { "" }
+        state.removing = ""
+        if action is .AddPack { .. } && done is .Ok(_) { let _ = state.texts.remove(PACK_PATH) }
+    }?
+}
+
+priv fn show_backups(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, id: str, folder: bool) needs { std.sys.Fs, std.sys.Process } fails { bloodui.AppError } {
+    let opened = try { if folder { industrialis.backend.open_backups_folder(paths, id)? } }
+    let read = try industrialis.backend.list_backups(paths, id)
+    app.update_entity(entity) { state, _ =>
+        state.backups_note = if opened is .Err(e) { e.message.clone() } else if read is .Err(e) { e.message.clone() } else { "" }
+        if read is .Ok(now) { state.backups = now.clone() }
+    }?
+}
+
+priv fn take_action(mut app: bloodui.App, entity: bloodui.Entity<LauncherState>) -> Option<Action> fails { bloodui.AppError } {
+    let wanted = app.read(entity) { state => state.action.clone() }?
+    if wanted.is_some() { app.update_entity(entity) { state, _ => state.action = .None }?; return wanted }
+    let themes = app.read(entity) { state => state.new_themes.clone() }?
+    if themes.is_empty() { return .None }
+    app.update_entity(entity) { state, _ => state.new_themes = [] }?
+    .Some(.SaveThemes { themes })
+}
+
+priv fn tell(mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, news: Vec<TaskEvent>, issue: Option<str>) fails { bloodui.AppError } {
+    app.update_entity(entity) { state, cx =>
+        for event in news { state.hear(event) }
+        if issue is .Some(text) { state.library.issues.push(text.clone()) }
+        cx.notify()?
+    }?
+}
+
+/// A finished game changes its instance's play time and size, and an install adds one.
+priv fn refresh(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, news: Vec<TaskEvent>) needs { std.sys.Fs } fails { bloodui.AppError } {
+    let ended = false
+    for event in news { if event.news is .Ended { .. } { ended = true } }
+    if !ended { return }
+    let read = try industrialis.backend.load_library(paths)
+    let .Ok(library) = read else { return }
+    app.update_entity(entity) { state, cx =>
+        state.show_library(library)
+        cx.notify()?
+    }?
+}
+
+/// A picture that can't be shown isn't tried again.
+priv fn load_icons(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>) needs { std.sys.Fs, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let wanted = native.app.read(entity) { state => state.missing_icons() }?
+    if wanted.is_empty() { return }
+    let loaded = native.update_window(id, |mut w| read_icons(mut w, wanted))?
+    native.app.update_entity(entity) { state, _ => for i in 0..wanted.len() { state.icons.insert(wanted[i].clone(), loaded[i]) } }?
+}
+
+priv fn read_icons(mut window: bloodui.NativeWindow, wanted: Vec<str>) -> Vec<bool> needs { std.sys.Fs, ui.WindowHost } {
+    let loaded: Vec<bool> = []
+    for path in wanted {
+        let shown: Option<()> = try {
+            let bytes = std.sys.Fs.read(path)?
+            let _ = window.register_image_bytes(path.clone(), bytes.view_of())?
+        }
+        loaded.push(shown.is_some())
+    }
+    loaded
+}
+
+priv fn draw(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, mut field: HexField) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.LayoutError, bloodui.ElementError } {
+    let .Some(shown) = native.window(id) else { return }
+    let extent = shown.window.viewport_size()
+    let (focus, typed) = native.app.read(entity) { state => (state.focus.clone(), state.field.clone()) }?
+    let place = if focus.is_empty() { CaretPlace {} } else { native.update_window(id, |mut w| caret_place(w, typed))? }
+    native.app.update_entity(entity) { state, _ => state.caret = place; state.window_height = extent.height.value }?
+    // Before the screen is laid out, which looks its pictures up.
+    move_field(mut native, id, entity, extent, mut field)?
+    reveal(mut native, id, entity, extent)?
+    let first = paint(mut native, id, entity, extent)?
+    let back = native.app.read(entity) { state => state.settle_scroll(first.hitboxes, extent.height.value) }?
+    if back is .Some(settled) {
+        native.app.update_entity(entity) { state, _ => state.scroll = settled; state.at_end = true }?
+        let second = paint(mut native, id, entity, extent)?
+        note_places(mut native.app, entity, second.hitboxes)?
+        present(mut native, id, mut field, second)?
+    } else {
+        note_places(mut native.app, entity, first.hitboxes)?
+        present(mut native, id, mut field, first)?
+    }
+}
+
+/// For [[place_caret]].
+priv fn note_places(mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, hitboxes: Vec<bloodui.Hitbox>) fails { bloodui.AppError } {
+    let places: Map<str, (f32, f32)> = Map.new()
+    for hitbox in hitboxes {
+        if hitbox.element_id is .Some(id) {
+            let left = hitbox.bounds.origin().x.value
+            let width = hitbox.bounds.bottom_right().x.value - left
+            if id.value.starts_with("file.line.") { places.insert(id.value.clone(), (left + EDITOR_SIDE, width - EDITOR_SIDE - 24.0)) }
+            if id.value.starts_with("field.") { places.insert(id.value.clone(), (left + FIELD_PADDING + 1.0, width - FIELD_PADDING * 2.0 - 4.0)) }
+        }
+    }
+    app.update_entity(entity) { state, _ => state.text_places = places.clone() }?
+}
+
+/// Puts the caret where the text was clicked. The first click on a field selects all of it instead.
+priv fn place_caret(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, name: str, was: str, x: f32) needs { ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError } {
+    let (focus, text, place, caret) = native.app.read(entity) { state => (state.focus.clone(), state.field.value.clone(), state.text_places.lookup(name), state.caret.caret) }?
+    let same = was == name
+    if focus.is_empty() || (name != "field.$focus" && focus != FILE_LINE) || (focus != FILE_LINE && !same) { return }
+    let .Some((left, width)) = place else { return }
+    // A long text was moved to the left if it was being edited.
+    let wanted = x - left + if same { std.num.max(0.0, caret - width) } else { 0.0 }
+    let at = native.update_window(id, |mut w| nearest(w, text, wanted))?
+    native.app.update_entity(entity) { state, _ => state.field.select(at, at) }?
+}
+
+/// The place in `text` closest to `x`.
+priv fn nearest(window: bloodui.NativeWindow, text: str, x: f32) -> u64 needs { ui.WindowHost } {
+    let low: u64 = 0
+    let high = text.len()
+    while low < high {
+        let middle = std.text.floor_char_boundary(text, (low + high + 1) / 2)
+        // Halfway into a letter of several bytes.
+        let at = if middle <= low { std.text.next_grapheme(text, low) } else { middle }
+        if text_width(window, text, at) <= x { low = at } else if at >= high { high = low } else { high = std.text.prev_grapheme(text, at) }
+    }
+    if low >= text.len() { return low }
+    let next = std.text.next_grapheme(text, low)
+    if text_width(window, text, next) - x < x - text_width(window, text, low) { next } else { low }
+}
+
+/// Scrolls to the field Tab went to. What's out of sight has no place yet, so the page is looked through.
+priv fn reveal(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, extent: bloodui.Size<bloodui.Pixels>) fails { bloodui.AppError, bloodui.WindowError, bloodui.LayoutError, bloodui.ElementError } {
+    let (name, was) = native.app.read(entity) { state => (state.reveal.clone(), state.scroll) }?
+    if name.is_empty() { return }
+    native.app.update_entity(entity) { state, _ => state.reveal = "" }?
+    let step = std.num.max(extent.height.value - 200.0, 100.0)
+    let seen = false
+    for i in 0..20u64 {
+        if seen { continue }
+        // The last try goes back to where it was.
+        let at = if i == 0 || i == 19 { was } else { (i - 1).to_f32() * step }
+        native.app.update_entity(entity) { state, _ => state.scroll = at }?
+        let frame = paint(mut native, id, entity, extent)?
+        let (above, below) = native.app.read(entity) { state => (state.page_top(), state.band_heights().1) }?
+        seen = in_sight(frame.hitboxes, "field.$name", above, extent.height.value - below)
+    }
+}
+
+fn in_sight(hitboxes: Vec<bloodui.Hitbox>, name: str, top: f32, height: f32) -> bool {
+    for hitbox in hitboxes {
+        if hitbox.element_id is .Some(id) { if id.value == name { return hitbox.bounds.origin().y.value >= top && hitbox.bounds.bottom_right().y.value <= height } }
+    }
+    false
+}
+
+priv fn paint(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, extent: bloodui.Size<bloodui.Pixels>) -> bloodui.PaintFrame fails { bloodui.AppError, bloodui.WindowError, bloodui.LayoutError, bloodui.ElementError } {
+    let root = native.app.read(entity) { state => state.view(extent.width.value, extent.height.value) }?
+    native.update_window(id, |mut w| w.window.render(root.clone())?)?
+}
+
+/// Windows cuts the end off a text that turns out wider than it was measured, and for digits and foreign letters it does.
+/// Texts start at their left edge, so a wider box moves nothing.
+fn roomy(move frame: bloodui.NativeFrame) -> bloodui.NativeFrame {
+    for i in 0..frame.runs.len() {
+        let box = frame.runs[i].rect.to_array()
+        frame.runs[i].rect = std.simd.f32x4.from_array([box[0], box[1], box[2] * 1.2 + 24.0, box[3]])
+    }
+    frame
+}
+
+priv fn present(mut native: bloodui.NativeApp, id: bloodui.WindowId, mut field: HexField, paint: bloodui.PaintFrame) needs { ui.WindowHost } fails { bloodui.WindowError } {
+    let scale = native.update_window(id, |mut w| w.window.scale_factor())?
+    field.frame = roomy(bloodui.compile_frame(paint.batches, scale))
+    let ids = field.ids
+    field.place(ids, scale, std.perf.now_ns())
+    let _ = native.update_window(id, |mut w| w.present(field.frame))?
+}
+
+/// Measured the way it's drawn: in the system's own font, whatever family is asked for. BloodUI's measuring uses the family.
+priv fn caret_place(window: bloodui.NativeWindow, field: ui.TextField) -> CaretPlace needs { ui.WindowHost } {
+    let at = field.selection
+    CaretPlace {
+        caret: text_width(window, field.value, at.caret)
+        anchor: text_width(window, field.value, at.anchor)
+    }
+}
+
+/// The width of what comes before `at`. A tab is drawn as four spaces.
+priv fn text_width(window: bloodui.NativeWindow, text: str, at: u64) -> f32 needs { ui.WindowHost } {
+    window.measure_text(text[0..at].clone().replace("\t", "    "), bloodui.px(FIELD_SIZE), bloodui.Font { family: "" }).value
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, Desktop } {
+        // Games are followed on other threads, which can only share a snapshot of the environment.
+        provide { std.sys.Env.Snapshot } {
+            if industrialis.backend.run_broker_if_requested() { return 0 }
+            let paths = industrialis.backend.LauncherPaths.system()
+            // shortcut: an error on a terminal nobody may see; show it in a window before this ships
+            let claimed = try industrialis.backend.claim_profile(paths)
+            let claim = match move claimed {
+                .Ok(fd) => fd
+                .Err(e) => { std.sys.Stdio.eprintln(e.message); return 1 }
+            }
+            defer std.sys.Net.close_quiet(move claim)
+            // Before the library is read: an interrupted update may have left an instance missing.
+            let recovered = try industrialis.backend.recover_updates(paths)
+            if (try industrialis.backend.sync_only_instance(paths)) is .Err(e) { std.sys.Stdio.eprintln("Could not turn on instance sync: ${e.message}") }
+            match (try load_state(paths)) {
+                .Err(e) => { std.sys.Stdio.eprintln(e.message); 1 }
+                .Ok(state) => {
+                    let shown = state.clone()
+                    shown.still = shows_no_animations()
+                    if recovered is .Err(e) { shown.library.issues.push(e.message.clone()) }
+                    let ran: Option<()> = try { run(paths, move shown)? }
+                    if ran is .None { std.sys.Stdio.eprintln("The launcher window failed."); 1 } else { 0 }
+                }
+            }
+        }
+    }
+}

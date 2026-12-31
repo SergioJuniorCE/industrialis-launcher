@@ -1,0 +1,46 @@
+namespace industrialis.backend
+
+test "comments and last commas go, strings stay" {
+    assert plain_json("\u{feff}{ // a \"b\"\n \"x\": \"// ,]\\\"\", /* , */ \"y\": [1, 2, ],\n}") == "{ \n \"x\": \"// ,]\\\"\",  \"y\": [1, 2]}"
+}
+
+test "a VS Code theme is checked, read with what it includes, used, changed and deleted" {
+    let pack = zip.Archive.new()
+    for (path, content) in [
+        ("extension/package.json", r#"{"publisher":"Pub","name":"theme","version":"1.0.0","contributes":{"themes":[{"label":"Test","uiTheme":"vs-dark","path":"./themes/dark.json"},{"label":"Old","path":"a.tmTheme"}]}}"#),
+        ("extension/themes/dark.json", r##"{// comment
+"include":"../base.json","colors":{"button.background":"#abc",},"tokenColors":[{"scope":"string"}],}"##), ("extension/base.json", r##"{"colors":{"editor.background":"#123456"},"tokenColors":[{"scope":"comment"}]}"##),
+    ] { pack.put(path, std.bytes.of_str(content).view_of(), .Deflated) catch { _ => { assert false; return } } }
+    let bytes = pack.to_bytes()
+    let api = "https://open-vsx.org/api/pub/theme/1.0.0"
+    let extension = ThemeExtension { publisher: "pub", name: "theme", version: "1.0.0", title: "Theme", about: "" }
+    for (digest, works) in [(std.enc.hex_32(std.crypto.sha256(bytes.view_of())), true), ("00", false)] {
+        let pages: Map<str, str> = Map.new()
+        pages.insert(api.clone(), "{\"version\":\"1.0.0\",\"files\":{\"download\":\"$api/file/t.vsix\",\"sha256\":\"$api/file/t.sha256\"}}")
+        pages.insert("$api/file/t.sha256", digest.clone())
+        let server = web(pages).with_route(http.StubRoute.ok(.Get, .Url { url: "$api/file/t.vsix" }, 200u16, http.ClientHeaders.new(), bytes.clone()))
+        provide { std.sys.MemFs, http.Client.Stub(server) } {
+            let got = try fetch_themes(extension)
+            assert got.is_ok() == works
+            let .Ok(themes) = got else { continue }
+            assert themes.len() == 1 && list_at(themes[0].get("editorTheme")?, "tokenColors").len() == 2 && text_at(themes[0], ["dark", "background"]) == .Some("#123456")
+            let _ = save_themes(profile(), themes)?
+            assert save_themes(profile(), themes)?.custom_theme_presets.len() == 1
+            let id = text_at(themes[0], ["id"]) ?? ""
+            let _ = save_theme_mode(profile(), true)?
+            let used = save_theme_preset(profile(), id)?
+            // An imported theme brings its own brightness.
+            assert !used.light && used.tokens().primary == "#aabbcc"
+            let colors = used.tokens()
+            colors.card = "#010203"
+            let own = save_own_theme(profile(), "", "Mine", colors)?
+            assert own.theme_preset == "custom-1" && own.tokens() == colors && own.presets().len() == industrialis.core.builtin_presets().len() + 2
+            colors.card = "red"
+            assert (try save_own_theme(profile(), "custom-1", "Mine", colors)) is .Err(_) && (try save_own_theme(profile(), "", " ", own.tokens())) is .Err(_)
+            assert save_own_theme(profile(), "custom-1", "Ours", own.tokens())?.custom_theme_presets.len() == 2
+            let left = delete_theme(profile(), "custom-1")?
+            assert left.theme_preset == industrialis.core.DEFAULT_THEME_PRESET_ID && left.custom_theme_presets.len() == 1
+        }
+    }
+    for bad in ["../../x", "/x", "a\\b", "c:x"] { assert (try inside_extension("extension", bad)) is .Err(_) }
+}

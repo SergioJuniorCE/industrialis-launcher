@@ -1,0 +1,107 @@
+/// A disabled mod is a file renamed to `<name>.disabled`, remembered by a name without its version so that a pack
+/// update's new file stays disabled too.
+namespace industrialis.backend
+
+/// `AppleCore-1.12.2-3.4.0.jar` is `applecore`.
+pub fn mod_identity(filename: str) -> str {
+    let name = filename.lower()
+    for ending in [".jar", ".zip"] { if name.ends_with(ending) { name = name[0..name.len() - 4].clone(); break } }
+    for ending in ["-client", "-universal", "-dev", "-sources"] { if name.ends_with(ending) { name = name[0..name.len() - ending.len()].clone() } }
+    without_versions(name)
+}
+
+/// `opis-1.4.6-mapless` is `opis-mapless`.
+priv fn without_versions(name: str) -> str {
+    let parts = name.replace("_", "-").split("-")
+    let kept = parts.len()
+    // GTNH's own builds end in it: `ae2stuff-0.9.9-GTNH.jar`.
+    if kept > 2 && parts[kept - 1] == "gtnh" && is_version(parts[kept - 2]) { kept -= 1 }
+    while kept > 1 && is_version(parts[kept - 1]) { kept -= 1 }
+    let out = parts[0].clone()
+    let after_version = false
+    for i in 1..kept {
+        // A word such as `express` only looks like a prerelease, so in the middle those count only right after a number.
+        after_version = is_number(parts[i]) || (after_version && is_version(parts[i]))
+        if !after_version { out = "$out-${parts[i]}" }
+    }
+    out
+}
+
+/// Older launchers saved names such as `ae2stuff-0.9.9-gtnh` and `opis-1.4.6-mapless`, maybe one for each version.
+priv fn renew_identities(mut settings: industrialis.core.InstanceSettings) {
+    let kept: Vec<industrialis.core.DisabledMod> = []
+    for entry in settings.disabled_mods {
+        let identity = without_versions(entry.identity)
+        if ![other.identity.clone() for other in kept].contains(identity) { kept.push(industrialis.core.DisabledMod { identity, filename: entry.filename.clone() }) }
+    }
+    settings.disabled_mods = kept
+}
+
+priv fn is_digit(c: u8) -> bool { c >= 48 && c <= 57 }
+
+/// `1.4.6`, `v2` or `rv3`.
+priv fn is_number(part: str) -> bool {
+    for start in ["", "v", "rv"] { if part.starts_with(start) && part.len() > start.len() && is_digit(part.byte(start.len())) { return true } }
+    false
+}
+
+priv fn is_version(part: str) -> bool {
+    if is_number(part) { return true }
+    if part.len() > 2 && part.starts_with("rv") { return true }
+    part.contains("beta") || part.contains("alpha") || part.contains("snapshot") || part.contains("pre")
+}
+
+priv fn is_mod(name: str) -> bool { let lower = name.lower(); lower.ends_with(".jar") || lower.ends_with(".zip") }
+
+/// The name a `.disabled` file loads under.
+priv fn enabled_name(name: str) -> Option<str> {
+    if !name.lower().ends_with(".disabled") { return .None }
+    let base = name[0..name.len() - 9].clone()
+    if is_mod(base) { .Some(base) } else { .None }
+}
+
+priv fn mod_dirs(instance: str) -> [str; 2] { [std.path.join(instance, ".minecraft/mods"), std.path.join(instance, "persistent-minecraft/mods")] }
+
+/// The files in a folder that must be readable; none when it doesn't exist.
+priv fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { BackendError } {
+    let found: Vec<str> = []
+    let listed = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return found
+        std.sys.IoError { .. } => fail BackendError { message: "Could not read $dir." }
+    }
+    for entry in listed { if entry.kind == .File { found.push(entry.name.clone()) } }
+    found.sort()
+    found
+}
+
+/// Runs on every launch, so a mod a pack update brought back is disabled again.
+pub fn apply_disabled_mods(instance: str, disabled: Vec<industrialis.core.DisabledMod>) needs { std.sys.Fs } fails { BackendError } {
+    if disabled.is_empty() { return }
+    for dir in mod_dirs(instance) {
+        for name in files_in(dir)? {
+            if !is_mod(name) || !is_disabled(name, disabled) { continue }
+            let path = std.path.join(dir, name)
+            std.sys.Fs.rename(path, "$path.disabled") catch { std.sys.IoError { .. } => fail BackendError { message: "Could not disable $path." } }
+        }
+    }
+}
+
+priv fn is_disabled(name: str, disabled: Vec<industrialis.core.DisabledMod>) -> bool {
+    let identity = mod_identity(name)
+    for entry in disabled { if entry.identity == identity { return true } }
+    false
+}
+
+/// Remembers `.disabled` files the settings don't list, which a crash between the two steps leaves behind.
+pub fn recover_disabled_mods(paths: LauncherPaths, id: str) needs { std.sys.Fs } fails { BackendError } {
+    let found: Vec<industrialis.core.DisabledMod> = []
+    for dir in mod_dirs(paths.instance_dir(id)) {
+        for name in files_in(dir)? {
+            if enabled_name(name) is .Some(filename) { found.push(industrialis.core.DisabledMod { identity: mod_identity(filename), filename }) }
+        }
+    }
+    if found.is_empty() { return }
+    update_instance_settings(paths, id) { mut settings =>
+        for entry in found { if !is_disabled(entry.filename, settings.disabled_mods) { settings.disabled_mods.push(entry.clone()) } }
+    }?
+}

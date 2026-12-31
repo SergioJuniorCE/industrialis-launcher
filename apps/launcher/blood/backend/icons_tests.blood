@@ -1,0 +1,19 @@
+namespace industrialis.backend
+
+test "a new picture takes the place of the old one, and a bad one changes nothing" {
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs } {
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            put("/p/instances/a/instance-icon.png", "old")?
+            put("/a.PNG", "one")?
+            put("/b.txt", "two")?
+            for bad in ["/b.txt", "/gone.png"] { assert (try set_icon(profile(), "a", bad)) is .Err(_) }
+            assert load_instance(profile(), "a")?.icon_path == .Some("/p/instances/a/instance-icon.png")
+            set_icon(profile(), "a", "/a.PNG")?
+            let shown = load_instance(profile(), "a")?.icon_path ?? ""
+            assert text_of(shown) == "one" && !is_file("/p/instances/a/instance-icon.png")
+            set_icon(profile(), "a", "")?
+            assert load_instance(profile(), "a")?.icon_path is .None
+        }
+    }
+}

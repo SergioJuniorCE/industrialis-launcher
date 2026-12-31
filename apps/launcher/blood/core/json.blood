@@ -1,0 +1,38 @@
+/// Tolerant readers for saved documents: a missing or mistyped field leaves the default in place.
+namespace industrialis.core
+
+priv fn empty_object() -> std.json.Value { std.json.object().finish() }
+priv fn json_list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
+
+priv fn json_str(value: str) -> std.json.Value { .Str { value: value.clone() } }
+priv fn json_bool(value: bool) -> std.json.Value { .Bool { value } }
+priv fn json_opt(value: Option<str>) -> std.json.Value { if value is .Some(text) { json_str(text) } else { .Null } }
+
+priv fn read_str(doc: std.json.Value, key: str, mut out: str) {
+    if doc.get_view(key) is .Some(v) { if v.as_str() is .Some(text) { out = text } }
+}
+
+priv fn read_opt_str(doc: std.json.Value, key: str, mut out: Option<str>) {
+    if doc.get_view(key) is .Some(v) { if v.as_str() is .Some(text) { out = .Some(text) } }
+}
+
+priv fn read_bool(doc: std.json.Value, key: str, mut out: bool) {
+    if doc.get_view(key) is .Some(v) { if v.as_bool() is .Some(b) { out = b } }
+}
+
+priv fn read_u64(doc: std.json.Value, key: str, maximum: u64, mut out: u64) {
+    if doc.get_view(key) is .Some(v) { if v.as_u64() is .Some(n) { if n <= maximum { out = n } } }
+}
+
+/// Members of `doc` that `known` doesn't have. Other launcher versions wrote them, so they are saved back.
+priv fn unknown_fields(doc: std.json.Value, known: std.json.Value) -> std.json.Value {
+    let extra = std.json.object()
+    if doc is .Object { keys, values } {
+        for i in 0..keys.len() { if known.get_view(keys[i]) is .None { extra.push(keys[i], values[i]) } }
+    }
+    extra.finish()
+}
+
+priv fn push_fields(mut out: std.json.ObjectBuilder, fields: std.json.Value) {
+    if fields is .Object { keys, values } { for i in 0..keys.len() { out.push(keys[i], values[i]) } }
+}

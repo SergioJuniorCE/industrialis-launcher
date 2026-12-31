@@ -1,0 +1,145 @@
+/// The launcher's own settings, and importing from Prism.
+namespace industrialis.app
+
+fn row_box(t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().items_center().gap(12.0).px(14.0).h(.Px(54.0)).flex_shrink_0().rounded(8.0).bg(hex_color(t.card)).border(1.0).border_color(hex_color(t.border))
+}
+
+fn two_lines(first: str, second: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().flex_col().flex_1().gap(2.0).child(label(first, 14.0, .Semibold, hex_color(t.foreground))).child(label(second, 12.0, .Normal, hex_color(t.muted_foreground)))
+}
+
+fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(12.0).p(PAGE_PADDING)
+    if !state.preferences_note.is_empty() { page = page.child(message(state.preferences_note, hex_color(t.destructive), t)) }
+    let themes = panel("Theme", t).child(sentence("The button at the bottom left switches between dark and light.", muted))
+    let presets = state.settings.presets()
+    let chosen = state.settings.theme_preset.clone()
+    if ![preset.id.clone() for preset in presets].contains(chosen) { chosen = industrialis.core.DEFAULT_THEME_PRESET_ID.clone() }
+    for i in 0..presets.len() {
+        let preset = presets[i]
+        let colors = if state.settings.light { preset.light.clone() } else { preset.dark.clone() }
+        let swatch = bloodui.div().items_center().justify_center().size(.Px(34.0), .Px(34.0)).flex_shrink_0().rounded(6.0).bg(hex_color(colors.background)).border(1.0).border_color(hex_color(colors.border))
+            .child(bloodui.div().size(.Px(14.0), .Px(14.0)).rounded(7.0).bg(hex_color(colors.primary)))
+        let row = row_box(t).id(bloodui.ElementId.new("theme.use.$i")).cursor(.Pointer).hover(faded).child(swatch).child(two_lines(preset.name, preset.description, t))
+        if i >= industrialis.core.builtin_presets().len() {
+            if state.removing == preset.id {
+                themes = themes.child(row_box(t).child(two_lines(preset.name, "Delete this theme?", t)).child(button("theme.confirm.$i", "Delete", t).border_color(hex_color(t.destructive))).child(button("theme.keep", "Keep", t)))
+                continue
+            }
+            if preset.id == chosen { row = row.child(button("theme.edit.$i", "Edit", t)) }
+            row = row.child(button("theme.delete.$i", "Delete", t))
+        }
+        themes = themes.child(if preset.id == chosen { row.bg(tinted(hex_color(t.primary), hex_color(t.card))).border_color(hex_color(t.primary)) } else { row })
+    }
+    themes = themes.child(bloodui.div().items_center().gap(8.0).child(button("theme.new", "Make your own", t)).child(button("theme.browse", "Get more from Open VSX", t)))
+    let java = panel("Default Java", t).child(sentence("For instances that don't choose their own. When empty, the system's Java is used: JAVA_HOME, then PATH.", muted))
+        .child(bloodui.div().items_center().gap(8.0).child(text_field(state, LAUNCHER_JAVA, "Found by itself", std.num.clamp(width - 300.0, 160.0, 620.0), t)).child(button("java.save", "Save", t))
+            .child(button("java.find", "Look for Java", t)))
+    if !state.java_note.is_empty() { java = java.child(paragraph(state.java_note, muted)) }
+    let saved = state.settings.default_java_path.clone() ?? ""
+    for i in 0..state.javas.len() {
+        let found = state.javas[i]
+        let row = row_box(t).child(two_lines("Java ${found.version}   ${found.vendor}", found.path, t))
+        java = java.child(if found.path == saved { row.border_color(hex_color(t.primary)) } else { row.child(button("java.use.$i", "Use", t)) })
+    }
+    let keys = panel("Launch keys", t).child(sentence("They play the first nine instances of the library, in the order shown there. Click Change, then press the new keys.", muted))
+    for i in 0..state.settings.instance_shortcuts.len() {
+        let name = if i < state.library.instances.len() { state.library.instances[i].display_name() } else { "No instance yet" }
+        let combination = state.settings.instance_shortcuts[i]
+        let waiting = state.slot_waiting == .Some(i)
+        let row = bloodui.div().items_center().gap(12.0).child(two_lines("${i + 1}   $name", if waiting { "Press the keys, or Esc to stop" } else if combination is .Some(set) { keys_label(set) } else { "No keys" }, t))
+        if !waiting { row = row.child(button("slot.set.$i", "Change", t).h(.Px(28.0))) }
+        keys = keys.child(if combination.is_some() { row.child(button("slot.clear.$i", "Remove", t).h(.Px(28.0))) } else { row })
+    }
+    // shortcut: no "start maximized", which BloodUI can't do; add it once it can
+    let window = panel("Window", t).child(sentence("The size the launcher opens with, from its next start on.", muted))
+        .child(bloodui.div().items_end().gap(12.0).child(setting(state, WINDOW_W, "Width", "1100", 150.0, t)).child(setting(state, WINDOW_H, "Height", "750", 150.0, t)).child(button("window.save", "Save", t))
+            .child(button("launcher.folder", "Open the launcher's folder", t)))
+    page = page.child(themes)
+    if state.hex_on() { page = page.child(hex_controls(state, t)) }
+    page.child(java).child(window).child(keys.child(bloodui.div().child(button("slot.reset", "Back to the usual keys", t))))
+}
+
+fn find_themes(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING).child(label("Themes from Open VSX", 20.0, .Bold, hex_color(t.foreground)))
+        .child(sentence("Color themes made for VS Code. Added ones are listed in the launcher's settings.", muted))
+        .child(bloodui.div().items_center().gap(8.0).py(4.0).flex_shrink_0().child(text_field(state, FIND_THEMES, "Search themes", std.num.clamp(width - 200.0, 160.0, 520.0), t)).child(button("theme.search", "Search", t)).child(button("theme.cancel", "Back", t)))
+    if state.notes.lookup(THEMES_SEARCH) is .Some(note) { page = page.child(message(note, hex_color(t.border), t)) } else if state.extensions.is_empty() { page = page.child(sentence("Nothing found.", muted)) }
+    if !state.preferences_note.is_empty() { page = page.child(message(state.preferences_note, hex_color(t.destructive), t)) }
+    let presets = state.settings.presets()
+    for i in 0..state.extensions.len() {
+        let extension = state.extensions[i]
+        let row = row_box(t).child(two_lines("${extension.title}   by ${extension.publisher}", clipped(extension.about, std.num.max((width - 240.0) / 6.5, 20.0).to_u64()), t))
+        let added = [preset.id.clone() for preset in presets if preset.id.starts_with("openvsx:${extension.publisher}.${extension.name}:")]
+        page = page.child(if !added.is_empty() { row.child(label(if added.len() == 1 { "Added" } else { "${added.len()} added" }, 13.0, .Semibold, hex_color(t.primary))) } else if state.extension_busy { row } else { row.child(button("theme.get.$i", "Add", t)) })
+    }
+    page
+}
+
+fn edit_theme(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let mode = if state.settings.light { "light" } else { "dark" }
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING).child(label(if state.own_theme.is_empty() { "Your own theme" } else { "Change your theme" }, 20.0, .Bold, hex_color(t.foreground)))
+        .child(sentence("The launcher shows the colors as you type. These are the ones for $mode mode.", muted))
+        .child(bloodui.div().items_center().gap(8.0).py(4.0).flex_shrink_0().child(text_field(state, THEME_NAME, "Name of the theme", 320.0, t)).child(button("theme.save", "Save", t).border_color(hex_color(t.primary))).child(button("theme.cancel", "Cancel", t)))
+    if !state.preferences_note.is_empty() { page = page.child(message(state.preferences_note, hex_color(t.destructive), t)) }
+    let columns: u64 = if width > 1000.0 { 3 } else { 2 }
+    let row = bloodui.div().gap(16.0).flex_shrink_0()
+    let count: u64 = 0
+    for (key, value) in state.theme_colors().pairs() {
+        if key == "radius" { continue }
+        let good = industrialis.core.validate_hex_color(value)
+        let swatch = bloodui.div().size(.Px(36.0), .Px(36.0)).flex_shrink_0().rounded(6.0).bg(hex_color(if good { value } else { t.background })).border(1.0).border_color(hex_color(if good { t.border } else { t.destructive }))
+        let name = "${key[0..1].clone().upper()}${key[1..key.len()].clone().replace("_", " ")}"
+        row = row.child(bloodui.div().items_end().gap(8.0).w(.Px(260.0)).child(swatch).child(setting(state, "$COLOR$key", if good { name } else { "$name: not a color" }, "#f5a524", 200.0, t)))
+        count += 1
+        if count % columns == 0 { page = page.child(row); row = bloodui.div().gap(16.0).flex_shrink_0() }
+    }
+    page.child(row)
+}
+
+fn activity(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
+    if state.tasks.is_empty() { return page.child(sentence("Nothing yet. Installing, updating, copying, importing and deleting show up here until the launcher is closed.", muted)) }
+    page = page.child(bloodui.div().items_center().child(bloodui.div().flex_1().child(sentence("Click one for all its steps.", muted))).child(button("task.clear", "Clear finished", t)))
+    for back in 0..state.tasks.len() {
+        let i = state.tasks.len() - 1 - back
+        let task = state.tasks[i]
+        let until = task.ended_ns ?? std.perf.now_ns()
+        let status = if task.ended_ns.is_none() { "Running" } else if task.problem.is_some() { "Failed" } else { "Done" }
+        let last = if task.problem is .Some(problem) { problem.clone() } else if task.lines.is_empty() { "" } else { task.lines[task.lines.len() - 1].clone() }
+        let color = if task.ended_ns.is_none() { t.primary } else if task.problem.is_some() { t.destructive } else { t.border }
+        page = page.child(row_box(t).id(bloodui.ElementId.new("task.$i")).cursor(.Pointer).hover(faded).border_color(hex_color(color)).overflow_hidden().child(two_lines(task.title, clipped(last, 120), t))
+            .child(label("$status   ${time_label((until - task.started_ns) / 1000000000)}", 12.0, .Normal, muted)))
+        if state.task_open != .Some(i) { continue }
+        let box = panel("Steps", t).gap(3.0)
+        for line in task.lines { box = box.child(paragraph(line, muted)) }
+        if task.problem is .Some(problem) { box = box.child(paragraph(problem, hex_color(t.foreground))) }
+        page = page.child(box)
+    }
+    page
+}
+
+fn time_label(seconds: u64) -> str { if seconds < 60 { "$seconds s" } else if seconds < 3600 { "${seconds / 60} min ${seconds % 60} s" } else { "${seconds / 3600} h ${seconds / 60 % 60} min" } }
+
+fn prism(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
+        .child(label("Import from Prism Launcher", 20.0, .Bold, hex_color(t.foreground)))
+        .child(sentence("Copies an instance with its worlds, mods and settings. Prism's own stays as it is. Close the game there first.", muted))
+        .child(bloodui.div().items_center().gap(8.0).py(4.0).flex_shrink_0().child(text_field(state, PRISM_DIR, "Prism's folder, if it isn't in the usual place", std.num.clamp(width - 200.0, 160.0, 620.0), t)).child(button("prism.look", "Look", t)))
+    if !state.prism_note.is_empty() { page = page.child(message(state.prism_note, hex_color(t.destructive), t)) }
+    if state.notes.lookup(INSTALL) is .Some(note) { page = page.child(message(note, hex_color(if state.install_busy { t.primary } else { t.border }), t)) }
+    if state.prism.is_empty() && state.prism_note.is_empty() { page = page.child(sentence("No instances there.", muted)) }
+    for i in 0..state.prism.len() {
+        let item = state.prism[i]
+        let about = std.text.join([part.clone() for part in [if item.gtnh { "GTNH" } else { "Can be played, but not updated from here" }, "Minecraft ${if item.minecraft.is_empty() { "?" } else { item.minecraft }}", item.loader, item.group] if !part.is_empty()], "   ")
+        let row = row_box(t).child(two_lines(item.name, about, t))
+        page = page.child(if state.install_busy { row } else { row.child(button("prism.import.$i", "Import", t)) })
+    }
+    page
+}

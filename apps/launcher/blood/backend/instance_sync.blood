@@ -1,0 +1,542 @@
+/// Keeps keybinds and resource packs the same in every GTNH instance that takes part (`sync_options`).
+///
+/// One document holds the shared values, and each instance remembers the values it last agreed on. That tells an edit made
+/// in its game from a value that's merely out of date. All of it happens before a launch, so a crash can't lose an edit.
+/// Nothing is ever deleted, and a pack the player removed from an instance isn't copied back. The files are the Rust launcher's.
+namespace industrialis.backend
+
+const OPTIONS: str = "options.txt"
+/// NEI kept its binds here until it moved them to the Controls menu. Only binds already in the file are updated.
+const NEI_CONFIG: str = "config/NEI/client.cfg"
+const SYNC_STATE: str = "persistent-minecraft/.industrialis-content/sync.json"
+const PACKS_KEY: str = "resourcePacks"
+const RESOURCE_PACK_LIMIT: u64 = 512 * MB
+
+struct SharedValues {
+    keys: Map<str, str>
+    nei_keys: Map<str, str>
+    /// The packs turned on, in Minecraft's order, also those some instances don't have.
+    enabled_packs: Vec<str> = []
+    /// Every pack someone has turned on or left off.
+    known_packs: Vec<str> = []
+    /// The instance that started the sync. The first binds it saves win, even when others joined before that.
+    source: Option<str> = .None
+}
+
+/// What one instance last agreed on.
+struct SyncState {
+    keys: Map<str, str>
+    nei_keys: Map<str, str>
+    enabled_packs: Option<Vec<str>> = .None
+    /// Lowercase names of the packs it has ever had, so removing one sticks.
+    seen_packs: Vec<str> = []
+    /// Whether it has received the shared values before.
+    applied: bool = false
+}
+
+/// What's in an instance's files now.
+struct LocalValues {
+    keys: Map<str, str>
+    nei_keys: Map<str, str>
+    /// `.None` when the file has no such line.
+    enabled_packs: Option<Vec<str>> = .None
+    /// The line can't be understood, so it's left alone.
+    packs_unreadable: bool = false
+    /// `.None` when there is no resource pack folder.
+    available_packs: Option<Vec<str>> = .None
+    modified: i64 = std.i64.MIN
+}
+
+/// Keybinds are written differently by other Minecraft versions, so only GTNH takes part.
+priv fn supports_sync(settings: industrialis.core.InstanceSettings) -> bool { !settings.imported || settings.imported_gtnh }
+
+priv fn is_synced(settings: industrialis.core.InstanceSettings) -> bool { settings.sync_options == .Some(true) && supports_sync(settings) }
+
+pub fn InstanceInfo.can_sync(info: InstanceInfo) -> bool { supports_sync(info.settings) }
+pub fn InstanceInfo.syncs(info: InstanceInfo) -> bool { is_synced(info.settings) }
+
+/// The other instances that take part. A damaged one doesn't stop the rest.
+priv fn synced_peers(paths: LauncherPaths, id: str) -> Vec<InstanceInfo> needs { std.sys.Fs } fails { BackendError } {
+    let peers: Vec<InstanceInfo> = []
+    for peer in known_instance_ids(paths)? {
+        if peer == id { continue }
+        if (try load_instance(paths, peer)) is .Ok(info) { if is_synced(info.settings) { peers.push(info.clone()) } }
+    }
+    peers
+}
+
+/// Turns the sync on for the only GTNH instance, so it's the one the first values come from. With several, that's for the
+/// player to choose.
+pub fn sync_only_instance(paths: LauncherPaths) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    let only: Vec<InstanceInfo> = []
+    for id in known_instance_ids(paths)? { let info = load_instance(paths, id)?; if supports_sync(info.settings) { only.push(info) } }
+    if only.len() != 1 || only[0].settings.sync_options.is_some() { return }
+    // The game may be halfway through writing its options.
+    if running_game(paths, only[0].id)?.is_some() { return }
+    turn_on_sync(paths, only[0].id)?
+}
+
+/// Lets an instance that was just installed join the ones that sync. It has no binds to lose.
+pub fn sync_new_instance(paths: LauncherPaths, id: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    let settings = load_instance(paths, id)?.settings
+    if settings.sync_options.is_some() || !supports_sync(settings) || synced_peers(paths, id)?.is_empty() { sync_only_instance(paths)? } else { turn_on_sync(paths, id)? }
+}
+
+/// The first instance to join supplies the values; later ones only add binds and packs nobody has decided on.
+priv fn turn_on_sync(paths: LauncherPaths, id: str) needs { std.sys.Fs } fails { BackendError } {
+    let first = synced_peers(paths, id)?.is_empty()
+    join_sync(paths, id, first)?
+    update_instance_settings(paths, id) { mut settings => settings.sync_options = .Some(true) }?
+}
+
+priv fn join_sync(paths: LauncherPaths, id: str, first: bool) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let shared = if first { empty_shared() } else { load_shared(paths)? }
+    if first { shared.source = .Some(id.clone()) } else if shared.source == .Some(id.clone()) {
+        // It left and came back, so its binds may be out of date.
+        shared.source = .None
+    }
+    let state = empty_state()
+    collect(read_local(paths.instance_dir(id))?, mut state, mut shared, first)
+    write_if_different(paths.instance_sync_path(), shared.to_json())?
+    write_if_different(std.path.join(paths.instance_dir(id), SYNC_STATE), state.to_json())?
+}
+
+/// Brings an instance that's about to start up to date. What was saved for it is replayed right after this.
+priv fn sync_before_launch(paths: LauncherPaths, id: str, settings: industrialis.core.InstanceSettings) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, Kernel, LaunchLog } fails { BackendError } {
+    if !is_synced(settings) { return }
+    let peers: Vec<InstanceInfo> = []
+    // A running game may be halfway through writing its files. They are read next time.
+    for peer in synced_peers(paths, id)? { if running_game(paths, peer.id)?.is_none() { peers.push(peer.clone()) } }
+    // Before taking the lock, because packs can be large.
+    if (try add_missing_packs(paths, id, settings, peers)) is .Err(e) { LaunchLog.line("Sync skipped: resource packs: ${e.message}") }
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let changed = merge_and_apply(paths, id, peers)?
+    if changed > 0 { LaunchLog.line("Synced $changed keybind(s)") }
+}
+
+priv fn merge_and_apply(paths: LauncherPaths, id: str, peers: Vec<InstanceInfo>) -> u64 needs { std.sys.Fs, LaunchLog } fails { BackendError } {
+    let shared = load_shared(paths)?
+    let known: Vec<(str, LocalValues, SyncState)> = []
+    for peer in peers {
+        match (try read_both(paths.instance_dir(peer.id))) {
+            .Ok(both) => known.push((peer.id.clone(), both.0.clone(), both.1.clone()))
+            .Err(e) => LaunchLog.line("Sync skipped: ${peer.id}: ${e.message}")
+        }
+    }
+    let (local, state) = read_both(paths.instance_dir(id))?
+    known.push((id.clone(), local, state))
+    // Oldest first: when two instances changed the same bind, the latest wins.
+    known.sort_by_key(|entry| entry.1.modified)
+    for i in 0..known.len() {
+        let values = known[i].1.clone()
+        let source = shared.source == .Some(known[i].0.clone())
+        collect(values, mut known[i].2, mut shared, source)
+    }
+    write_if_different(paths.instance_sync_path(), shared.to_json())?
+    let changed: u64 = 0
+    for i in 0..known.len() {
+        let instance = paths.instance_dir(known[i].0)
+        if known[i].0 == id { changed = apply_shared(instance, shared, mut known[i].2)? }
+        write_if_different(std.path.join(instance, SYNC_STATE), known[i].2.to_json())?
+    }
+    changed
+}
+
+priv fn read_both(instance: str) -> (LocalValues, SyncState) needs { std.sys.Fs } fails { BackendError } { (read_local(instance)?, load_sync_state(instance)?) }
+
+/// Moves an instance's own edits into the shared values.
+priv fn collect(local: LocalValues, mut state: SyncState, mut shared: SharedValues, source: bool) {
+    collect_binds(local.keys, mut state.keys, mut shared.keys, source)
+    collect_binds(local.nei_keys, mut state.nei_keys, mut shared.nei_keys, source)
+    let .Some(available) = local.available_packs else { return }
+    for name in available { add_once(mut state.seen_packs, name.lower()) }
+    let .Some(selected) = local.enabled_packs else { return }
+    let now: Vec<str> = [name.clone() for name in selected if available.contains(name)]
+    if state.enabled_packs is .Some(last) {
+        if last != now {
+            shared.enabled_packs = [name.clone() for name in shared.enabled_packs if now.contains(name) || !last.contains(name)]
+            // Without the packs another instance turned off in the meantime.
+            let own: Vec<str> = [name.clone() for name in now if !last.contains(name) || shared.enabled_packs.contains(name) || !shared.known_packs.contains(name)]
+            shared.enabled_packs = weave(own, shared.enabled_packs, shared.enabled_packs)
+        }
+    } else {
+        let fresh: Vec<str> = [name.clone() for name in now if !shared.known_packs.contains(name)]
+        shared.enabled_packs = weave(shared.enabled_packs, now, fresh)
+    }
+    for name in available { add_once(mut shared.known_packs, name) }
+    state.enabled_packs = .Some(now)
+}
+
+priv fn add_once(mut names: Vec<str>, name: str) { if !names.contains(name) { names.push(name.clone()) } }
+
+priv fn collect_binds(local: Map<str, str>, mut last: Map<str, str>, mut shared: Map<str, str>, source: bool) {
+    for key in local.keys() {
+        let value = local.lookup(key) ?? ""
+        let edited = if last.lookup(key) is .Some(previous) { previous != value } else { source }
+        if edited || !shared.contains(key) { shared.insert(key.clone(), value.clone()) }
+        if shared.lookup(key) == .Some(value.clone()) { last.insert(key.clone(), value.clone()) }
+    }
+}
+
+/// `base` with `additions` put in, each after the closest one before it in `order`. The order decides which pack wins.
+priv fn weave(base: Vec<str>, order: Vec<str>, additions: Vec<str>) -> Vec<str> {
+    let result = base.clone()
+    for i in 0..order.len() {
+        if !additions.contains(order[i]) || result.contains(order[i]) { continue }
+        let at: u64 = 0
+        let before = i
+        while before > 0 && at == 0 {
+            before -= 1
+            for j in 0..result.len() { if result[j] == order[before] { at = j + 1 } }
+        }
+        let rest = result.slice(at, result.len())
+        result = result.slice(0, at)
+        result.push(order[i].clone())
+        for name in rest { result.push(name.clone()) }
+    }
+    result
+}
+
+/// Writes the shared values into an instance, and returns how many of its binds changed.
+priv fn apply_shared(instance: str, shared: SharedValues, mut state: SyncState) -> u64 needs { std.sys.Fs } fails { BackendError } {
+    let values: Map<str, str> = Map.new()
+    for key in shared.keys.keys() { values.insert("key_$key", shared.keys.lookup(key) ?? "") }
+    let local = read_local(instance)?
+    if local.available_packs is .Some(available) {
+        if !local.packs_unreadable {
+            let selection: Vec<str> = [name.clone() for name in shared.enabled_packs if available.contains(name)]
+            if local.enabled_packs.is_some() || !selection.is_empty() { values.insert(PACKS_KEY.clone(), encode_packs(selection)) }
+            state.enabled_packs = .Some(selection)
+        }
+    }
+    let changed = differing(local.nei_keys, shared.nei_keys)
+    let has_options = false
+    for root in [".minecraft", "persistent-minecraft"] {
+        let live = root == ".minecraft"
+        let options = unlinked(instance, "$root/$OPTIONS")?
+        let found = is_file(options)
+        if live { has_options = found }
+        // The saved copy only exists when the player changed something in the launcher.
+        if found || live {
+            let raw: Vec<u8> = if found { read_bytes(options)? } else { [] }
+            replace_synced(options, raw, set_options(raw, values), live && found && !state.applied)?
+        }
+        let nei = unlinked(instance, "$root/$NEI_CONFIG")?
+        if is_file(nei) {
+            let raw = read_bytes(nei)?
+            replace_synced(nei, raw, set_nei_binds(raw, shared.nei_keys), live && !state.applied)?
+        }
+    }
+    changed += if has_options { differing(local.keys, shared.keys) } else { shared.keys.len() }
+    state.keys = shared.keys.clone()
+    state.nei_keys = shared.nei_keys.clone()
+    state.applied = true
+    changed
+}
+
+/// Joining replaces the instance's own binds, so its file is kept that once.
+priv fn replace_synced(path: str, old: Vec<u8>, move next: Vec<u8>, keep: bool) needs { std.sys.Fs } fails { BackendError } {
+    if old == next { return }
+    if keep { write_if_changed("$path.before-sync", old.clone())? }
+    write_if_changed(path, next)?
+}
+
+priv fn differing(local: Map<str, str>, shared: Map<str, str>) -> u64 {
+    let count: u64 = 0
+    for key in local.keys() { if shared.lookup(key) is .Some(wanted) { if local.lookup(key) != .Some(wanted.clone()) { count += 1 } } }
+    count
+}
+
+/// `rel` inside the instance. Syncing through a link would change files somewhere else.
+priv fn unlinked(instance: str, rel: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    let path = instance.clone()
+    for part in rel.split("/") {
+        path = std.path.join(path, part)
+        if kind_of(path) == .Some(.Symlink) { fail BackendError { message: "$path is a link" } }
+    }
+    path
+}
+
+priv fn read_local(instance: str) -> LocalValues needs { std.sys.Fs } fails { BackendError } {
+    let local = LocalValues { keys: Map.new(), nei_keys: Map.new() }
+    // A linked pack folder mustn't stop the binds.
+    if (try list_packs(instance)) is .Ok(found) { local.available_packs = found.clone() }
+    let options = unlinked(instance, ".minecraft/$OPTIONS")?
+    if is_file(options) {
+        let raw = read_bytes(options)?
+        let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat(options)? }
+        if stat is .Some(found) { local.modified = found.modified.ns }
+        for (start, end) in line_spans(raw) {
+            let .Some((key, value)) = option_line(raw[start..end]) else { continue }
+            // `key_<name>:<code>`, and `:<modifier>` for a combination.
+            if key.starts_with("key_") && is_code(value.split(":")[0]) { local.keys.insert(key[4..key.len()].clone(), value.clone()) }
+            if key == PACKS_KEY && local.enabled_packs is .None && !local.packs_unreadable {
+                local.enabled_packs = parse_packs(value)
+                local.packs_unreadable = local.enabled_packs is .None
+            }
+        }
+    }
+    let nei = unlinked(instance, ".minecraft/$NEI_CONFIG")?
+    if is_file(nei) {
+        let raw = read_bytes(nei)?
+        for (key, start, end) in nei_values(raw) {
+            let value = (std.bytes.to_str(raw[start..end]) catch { std.Malformed => continue }).trim()
+            if is_code(value) { local.nei_keys.insert(key.clone(), value) }
+        }
+    }
+    local
+}
+
+/// The names of the pack files and folders in either copy of the instance, or `.None` when neither has the folder.
+priv fn list_packs(instance: str) -> Option<Vec<str>> needs { std.sys.Fs } fails { BackendError } {
+    let names: Vec<str> = []
+    let found = false
+    for root in [".minecraft", "persistent-minecraft"] {
+        let dir = unlinked(instance, "$root/resourcepacks")?
+        if kind_of(dir) != .Some(.Dir) { continue }
+        found = true
+        for entry in list_dir(dir)? {
+            if entry.name.starts_with(".") { continue }
+            if entry.kind == .Dir || (entry.kind == .File && entry.name.lower().ends_with(".zip")) { add_once(mut names, entry.name) }
+        }
+    }
+    names.sort()
+    if found { .Some(names) } else { .None }
+}
+
+/// Copies the packs this instance never had from the others.
+priv fn add_missing_packs(paths: LauncherPaths, id: str, settings: industrialis.core.InstanceSettings, peers: Vec<InstanceInfo>) needs { std.sys.Fs, std.sys.Clock, LaunchLog } fails { BackendError } {
+    let instance = paths.instance_dir(id)
+    let skip = load_sync_state(instance)?.seen_packs
+    for name in list_packs(instance)? ?? [] { skip.push(name.lower()) }
+    let added: Vec<str> = []
+    for peer in peers {
+        let from = paths.instance_dir(peer.id)
+        let shipped = shipped_packs(paths, peer.settings)
+        match (try list_packs(from)) {
+            .Err(e) => LaunchLog.line("Sync skipped: ${peer.id}: ${e.message}")
+            .Ok(packs) => for name in packs ?? [] {
+                let lower = name.lower()
+                if !lower.ends_with(".zip") || skip.contains(lower) || shipped.contains(lower) { continue }
+                match (try copy_pack(from, instance, name, settings.pack_version)) {
+                    .Ok(copied) => if copied { skip.push(lower); added.push(name.clone()) }
+                    .Err(e) => LaunchLog.line("Sync skipped: $name: ${e.message}")
+                }
+            }
+        }
+    }
+    if !added.is_empty() { LaunchLog.line("Added resource pack(s): ${std.text.join(added, ", ")}") }
+}
+
+/// Lowercase names of the packs that came with an instance's version, which belong to that version and not to the player.
+/// Nothing can be ruled out without a copy of it in the cache.
+priv fn shipped_packs(paths: LauncherPaths, settings: industrialis.core.InstanceSettings) -> Vec<str> needs { std.sys.Fs, std.sys.Clock } {
+    let entry = cache_entry(paths, settings.pack_version, settings.pack_java_type)
+    if !is_recent(cache_meta(entry)) { return [] }
+    let names: Vec<str> = []
+    for dir in ["pack/resourcepacks", "pack/.minecraft/resourcepacks"] { for found in entries(std.path.join(entry, dir)) { names.push(found.name.lower()) } }
+    names
+}
+
+/// Copies one pack to where the player's own content is kept; launching puts it in the game from there. Returns false for a
+/// pack made for other GTNH versions.
+priv fn copy_pack(from: str, to: str, name: str, version: str) -> bool needs { std.sys.Fs } fails { BackendError } {
+    let receipt = "persistent-minecraft/.industrialis-content/resourcepacks/$name.json"
+    let source = read_object(unlinked(from, receipt)?)?
+    if source is .Some(known) {
+        if text_at(known, ["pack_series"]) is .Some(series) { if version != series && !version.starts_with("$series.") { return false } }
+    }
+    let path = unlinked(from, ".minecraft/resourcepacks/$name")?
+    if !is_file(path) { path = unlinked(from, "persistent-minecraft/resourcepacks/$name")? }
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail BackendError { message: "could not read $path" } }
+    if stat.kind != .File { return false }
+    if stat.len > RESOURCE_PACK_LIMIT { fail BackendError { message: "the file is larger than 512 MB" } }
+    let raw = read_bytes(path)?
+    let options = zip.Options { max_entries: 1000000, max_archive_bytes: RESOURCE_PACK_LIMIT, max_entry_bytes: GB, max_inflated_bytes: 16 * GB, max_inflate_bytes: GB }
+    // Also turns away a download that's still being written.
+    let archive = zip.Archive.from_bytes_with(raw.view_of(), options) catch { _ => fail BackendError { message: "not a complete ZIP file" } }
+    if archive.find("pack.mcmeta") is .None { fail BackendError { message: "not a resource pack" } }
+    if source is .Some(known) { write_document(unlinked(to, receipt)?, known)? } else {
+        write_if_changed(unlinked(to, receipt)?, source_note("Synced from another instance", "Local file", name, raw, .None, "", "", ""))?
+    }
+    write_if_changed(unlinked(to, "persistent-minecraft/resourcepacks/$name")?, raw)?
+    true
+}
+
+/// `.None` for a line that isn't text. `options.txt` uses the system's own encoding, so those are kept as they are.
+priv fn option_line(line: [u8]) -> Option<(str, str)> {
+    let text = std.bytes.to_str(line) catch { std.Malformed => return .None }
+    let pair = std.text.split_once(text, ":") catch { std.NotFound => return .None }
+    .Some((pair.before.clone(), pair.after.clone()))
+}
+
+priv fn is_code(value: str) -> bool {
+    let n = std.text.parse_i64(value) catch { _ => return false }
+    n >= -2147483648 && n <= 2147483647
+}
+
+priv fn parse_packs(value: str) -> Option<Vec<str>> {
+    let doc = std.json.Value.parse(value) catch { _ => return .None }
+    let .List { items } = doc else { return .None }
+    let names: Vec<str> = []
+    for i in 0..items.len() { let .Some(name) = items[i].as_str() else { return .None }; names.push(name) }
+    .Some(names)
+}
+
+/// In ASCII only, because the game reads the file in the system's own encoding.
+priv fn encode_packs(packs: Vec<str>) -> str {
+    let out = ""
+    for c in std.text.chars(list_of(packs).encode()) {
+        let n: u32 = c
+        if n < 128 { std.text.push_char(mut out, c) } else if n < 0x10000 { out.push("\\u${hex4(n)}") } else {
+            let rest = n - 0x10000
+            out.push("\\u${hex4(0xD800 + (rest >> 10))}\\u${hex4(0xDC00 + (rest & 0x3FF))}")
+        }
+    }
+    out
+}
+
+priv fn hex4(n: u32) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_hex(n.to_u64(), 4, .Lower)
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// Replaces the lines there are and adds the others. Minecraft ignores binds of mods it doesn't have.
+priv fn set_options(raw: Vec<u8>, values: Map<str, str>) -> Vec<u8> {
+    let edits: Vec<Edit> = []
+    let present: Map<str, bool> = Map.new()
+    for (start, end) in line_spans(raw) {
+        let .Some((key, _)) = option_line(raw[start..end]) else { continue }
+        let .Some(value) = values.lookup(key) else { continue }
+        edits.push(Edit { start, end, text: bytes_of("$key:$value") })
+        present.insert(key, true)
+    }
+    let out = apply_edits(raw, mut edits)
+    let newline = if std.bytes.find_byte(raw, 0, raw.len(), 10) == raw.len() && std.os.windows() { "\r\n" } else { newline_of(raw) }
+    let keys = values.keys()
+    keys.sort()
+    for key in keys {
+        if present.contains(key) { continue }
+        end_line(mut out, newline)
+        out.push_str("$key:${values.lookup(key) ?? ""}$newline")
+    }
+    out.into_vec()
+}
+
+/// Where the values of `keys.*` are. A path may be written with dots, nested braces or both.
+priv fn nei_values(raw: Vec<u8>) -> Vec<(str, u64, u64)> {
+    let found: Vec<(str, u64, u64)> = []
+    let stack: Vec<str> = []
+    let last = ""
+    for (start, end) in line_spans(raw) {
+        let line = std.text.from_utf8_lossy(raw[start..end]).replace("\t", "")
+        if line.starts_with("#") { continue }
+        let equals = std.bytes.find_byte(raw, start, end, 61)
+        if equals < end {
+            let name = line.split("=")[0]
+            let path = if stack.is_empty() { name.clone() } else { "${std.text.join(stack, ".")}.$name" }
+            if path.starts_with("keys.") { found.push((path[5..path.len()].clone(), equals + 1, end)) }
+            last = name.clone()
+        } else if line == "{" { stack.push(last.clone()); last = "" } else if line == "}" { let _ = try stack.pop() } else { last = line }
+    }
+    found
+}
+
+priv fn set_nei_binds(raw: Vec<u8>, values: Map<str, str>) -> Vec<u8> {
+    let edits: Vec<Edit> = []
+    for (key, start, end) in nei_values(raw) { if values.lookup(key) is .Some(value) { edits.push(Edit { start, end, text: bytes_of(value) }) } }
+    apply_edits(raw, mut edits).into_vec()
+}
+
+priv fn bytes_of(value: str) -> Vec<u8> { std.bytes.of_str(value).view_of().to_vec() }
+
+priv fn empty_shared() -> SharedValues { SharedValues { keys: Map.new(), nei_keys: Map.new() } }
+priv fn empty_state() -> SyncState { SyncState { keys: Map.new(), nei_keys: Map.new() } }
+
+priv fn load_shared(paths: LauncherPaths) -> SharedValues needs { std.sys.Fs } fails { BackendError } {
+    let path = paths.instance_sync_path()
+    let .Some(doc) = read_object(path)? else { return empty_shared() }
+    SharedValues {
+        keys: saved_binds(doc, "keys", path)?, nei_keys: saved_binds(doc, "nei_keys", path)?, enabled_packs: saved_names(doc, "enabled_packs", path)? ?? [],
+        known_packs: saved_names(doc, "known_packs", path)? ?? [], source: if doc.get_view("source") is .Some(v) { v.as_str() } else { .None },
+    }
+}
+
+fn SharedValues.to_json(shared: SharedValues) -> std.json.Value {
+    let known = shared.known_packs.clone()
+    known.sort()
+    let o = std.json.object()
+    o.push("keys", binds_json(shared.keys))
+    o.push("nei_keys", binds_json(shared.nei_keys))
+    o.push("enabled_packs", list_of(shared.enabled_packs))
+    o.push("known_packs", list_of(known))
+    o.push("source", if shared.source is .Some(id) { text(id) } else { .Null })
+    o.finish()
+}
+
+priv fn load_sync_state(instance: str) -> SyncState needs { std.sys.Fs } fails { BackendError } {
+    let path = unlinked(instance, SYNC_STATE)?
+    let .Some(doc) = read_object(path)? else { return empty_state() }
+    SyncState {
+        keys: saved_binds(doc, "keys", path)?, nei_keys: saved_binds(doc, "nei_keys", path)?, enabled_packs: saved_names(doc, "enabled_packs", path)?,
+        seen_packs: saved_names(doc, "seen_packs", path)? ?? [], applied: if doc.get_view("applied") is .Some(v) { v.as_bool() == .Some(true) } else { false },
+    }
+}
+
+fn SyncState.to_json(state: SyncState) -> std.json.Value {
+    let seen = state.seen_packs.clone()
+    seen.sort()
+    let o = std.json.object()
+    o.push("keys", binds_json(state.keys))
+    o.push("nei_keys", binds_json(state.nei_keys))
+    o.push("enabled_packs", if state.enabled_packs is .Some(names) { list_of(names) } else { .Null })
+    o.push("seen_packs", list_of(seen))
+    o.push("applied", .Bool { value: state.applied })
+    o.finish()
+}
+
+priv fn damaged_sync(path: str) -> BackendError { BackendError { message: "Unexpected values in $path. The original file has been kept." } }
+
+/// Anything unexpected is an error: taking it for "no binds" would overwrite everyone's.
+priv fn saved_binds(doc: std.json.Value, key: str, path: str) -> Map<str, str> fails { BackendError } {
+    let binds: Map<str, str> = Map.new()
+    let .Some(saved) = doc.get_view(key) else { return binds }
+    let .Object { keys, values } = saved else { fail damaged_sync(path) }
+    for i in 0..keys.len() {
+        let .Some(value) = values[i].as_str() else { fail damaged_sync(path) }
+        binds.insert(keys[i].clone(), value)
+    }
+    binds
+}
+
+priv fn saved_names(doc: std.json.Value, key: str, path: str) -> Option<Vec<str>> fails { BackendError } {
+    let .Some(saved) = doc.get_view(key) else { return .None }
+    if saved is .Null { return .None }
+    let .List { items } = saved else { fail damaged_sync(path) }
+    let names: Vec<str> = []
+    for i in 0..items.len() { let .Some(name) = items[i].as_str() else { fail damaged_sync(path) }; names.push(name) }
+    .Some(names)
+}
+
+/// Sorted, so an unchanged document is the same file.
+priv fn binds_json(binds: Map<str, str>) -> std.json.Value {
+    let keys = binds.keys()
+    keys.sort()
+    let o = std.json.object()
+    for key in keys { o.push(key, text(binds.lookup(key) ?? "")) }
+    o.finish()
+}
+
+priv fn list_of(names: Vec<str>) -> std.json.Value {
+    let items: Vec<std.json.Value> = [text(name) for name in names]
+    .List { items: items.items }
+}
+
+priv fn write_if_different(path: str, doc: std.json.Value) needs { std.sys.Fs } fails { BackendError } {
+    if read_object(path)? is .Some(saved) { if saved == doc { return } }
+    write_document(path, doc)?
+}

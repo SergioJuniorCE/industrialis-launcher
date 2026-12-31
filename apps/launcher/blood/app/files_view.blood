@@ -1,0 +1,447 @@
+/// The Files screen: the game's folders, and a plain editor for one text file at a time.
+namespace industrialis.app
+
+/// The line of the open file that's being edited, as a field.
+const FILE_LINE: str = "file.line"
+const EDITOR_SIDE: f32 = 64.0
+/// Before the number of a setting in the open file, as a field.
+pub const FORGE: str = "forge."
+const SMALL_ROW: f32 = 17.0
+const LIST_SHOWN: u64 = 6
+/// More than anyone scrolls through; the search finds the rest.
+const FILES_SHOWN: u64 = 400
+
+pub struct OpenFile {
+    /// The instance's.
+    pub id: str
+    pub path: str
+    /// What the file on disk says.
+    pub saved: str
+    /// Without the line breaks, but with a `\r` where the file has one before them.
+    pub lines: Vec<str>
+    /// The line with the caret.
+    pub at: u64 = 0
+    /// What's in it when it's shown as settings instead of text.
+    pub settings: Option<Vec<industrialis.core.ForgeField>> = .None
+}
+
+pub fn OpenFile.new(id: str, path: str, text: str) -> OpenFile { OpenFile { id: id.clone(), path: path.clone(), saved: text.clone(), lines: text.split("\n") } }
+
+pub fn OpenFile.text(file: OpenFile) -> str { std.text.join(file.lines, "\n") }
+
+pub fn OpenFile.changed(file: OpenFile) -> bool { file.text() != file.saved }
+
+fn OpenFile.line(file: OpenFile, i: u64) -> str {
+    let line = file.lines[i]
+    if line.ends_with("\r") { line[0..line.len() - 1].clone() } else { line.clone() }
+}
+
+priv fn OpenFile.set_line(mut file: OpenFile, i: u64, text: str) { file.lines[i] = if file.lines[i].ends_with("\r") { "$text\r" } else { text.clone() } }
+
+/// Changes one of the settings the open file is shown as.
+fn LauncherState.set_forge(mut state: LauncherState, i: u64, value: str) {
+    let .Some(file) = state.file.clone() else { return }
+    match industrialis.core.update_forge_config(file.text(), i, value) {
+        .Ok(text) => {
+            file.lines = text.split("\n")
+            file.at = 0
+            file.settings = industrialis.core.parse_forge_config(text)
+            state.file = .Some(file)
+            state.bad_number = false
+            state.file_note = ""
+        }
+        // The last good value stays in the file.
+        .Err(problem) => { state.bad_number = true; state.file_note = problem.clone() }
+    }
+}
+
+/// The setting a field name stands for.
+fn LauncherState.forge_field(state: LauncherState, name: str) -> Option<(u64, industrialis.core.ForgeField)> {
+    if !name.starts_with(FORGE) { return .None }
+    let .Some(file) = state.file.clone() else { return .None }
+    let .Some(settings) = file.settings else { return .None }
+    let i = std.text.parse_i64(name[FORGE.len()..name.len()]) catch { _ => return .None }
+    if i < 0 || i.to_u64() >= settings.len() { return .None }
+    .Some((i.to_u64(), settings[i.to_u64()].clone()))
+}
+
+/// Puts the caret in line `i`, at most `at` bytes in.
+fn LauncherState.edit_line(mut state: LauncherState, i: u64, at: u64) {
+    let .Some(file) = state.file.clone() else { return }
+    let line = std.num.min(i, file.lines.len() - 1)
+    let text = file.line(line)
+    file.at = line
+    state.file = .Some(file)
+    state.focus = FILE_LINE.clone()
+    state.field.set(text)
+    let caret = std.text.floor_char_boundary(text, std.num.min(at, text.len()))
+    state.field.select(caret, caret)
+    // In sight, with a line to spare.
+    let top = line.to_f32() * LOG_ROW
+    let room = std.num.max(state.window_height - state.page_top() - state.band_heights().1 - LOG_HEAD - 3.0 * LOG_ROW, LOG_ROW)
+    state.scroll = std.num.max(0.0, std.num.clamp(state.scroll, top - room, std.num.max(top - LOG_ROW, 0.0)))
+}
+
+/// What's typed goes into the file.
+fn LauncherState.line_typed(mut state: LauncherState) {
+    let .Some(file) = state.file.clone() else { return }
+    file.set_line(file.at, state.field.value)
+    state.file = .Some(file)
+    state.file_note = ""
+}
+
+/// Replaces the selection by text that may have several lines.
+fn LauncherState.insert_lines(mut state: LauncherState, text: str) {
+    let .Some(file) = state.file.clone() else { return }
+    let line = state.field.value.clone()
+    let ending = if file.lines[file.at].ends_with("\r") { "\r" } else { "" }
+    let parts = text.replace("\r", "").split("\n")
+    let last = parts.len() - 1
+    let rest = line[state.field.selection.end()..line.len()].clone()
+    let caret = parts[last].len() + if last == 0 { state.field.selection.start() } else { 0 }
+    parts[0] = "${line[0..state.field.selection.start()]}${parts[0]}"
+    parts[last] = "${parts[last]}$rest"
+    let lines: Vec<str> = []
+    for i in 0..file.lines.len() {
+        if i != file.at { lines.push(file.lines[i].clone()); continue }
+        // Only the last one ends the way the line did: at the end of a file that's without a line break.
+        for k in 0..parts.len() { lines.push("${parts[k]}${if k < last && file.saved.contains("\r\n") { "\r" } else { ending }}") }
+    }
+    let to = file.at + last
+    file.lines = lines
+    state.file = .Some(file)
+    state.file_note = ""
+    state.edit_line(to, caret)
+}
+
+/// Makes line `i` and the one after it one line.
+priv fn LauncherState.join_lines(mut state: LauncherState, i: u64) {
+    let .Some(file) = state.file.clone() else { return }
+    if i + 1 >= file.lines.len() { return }
+    let first = file.line(i)
+    let lines: Vec<str> = []
+    for k in 0..file.lines.len() { if k == i { lines.push("$first${file.lines[i + 1]}") } else if k != i + 1 { lines.push(file.lines[k].clone()) } }
+    file.lines = lines
+    state.file = .Some(file)
+    state.edit_line(i, first.len())
+}
+
+/// Keys that leave the line. False for the ones its field takes care of.
+fn LauncherState.file_key(mut state: LauncherState, key: bloodui.Keystroke) -> bool {
+    let .Some(file) = state.file.clone() else { return false }
+    let at = state.field.selection
+    if key.modifiers.control || key.modifiers.platform {
+        if key.key == "s" { let _ = state.click("file.save"); return true }
+        if key.key != "home" && key.key != "end" { return false }
+        state.edit_line(if key.key == "home" { 0 } else { file.lines.len() - 1 }, if key.key == "home" { 0 } else { state.field.value.len() + 100000 })
+        return true
+    }
+    match key.key {
+        "enter" => state.insert_lines("\n")
+        "tab" => state.insert_lines(if key.modifiers.shift { "" } else { "    " })
+        "up" => { if file.at > 0 { state.edit_line(file.at - 1, at.caret) } }
+        "down" => state.edit_line(file.at + 1, at.caret)
+        "pageup" => state.edit_line(if file.at > 20 { file.at - 20 } else { 0 }, at.caret)
+        "pagedown" => state.edit_line(file.at + 20, at.caret)
+        "backspace" => { if at.caret != 0 || at.anchor != 0 || file.at == 0 { return false }; state.join_lines(file.at - 1) }
+        "delete" => { if at.caret != at.anchor || at.caret != state.field.value.len() { return false }; state.join_lines(file.at) }
+        _ => return false
+    }
+    true
+}
+
+/// Goes to the next line with the search's text, starting over at the end.
+priv fn LauncherState.find_next(mut state: LauncherState) {
+    let wanted = state.field_text(FILE_SEARCH).lower()
+    let .Some(file) = state.file.clone() else { return }
+    if wanted.is_empty() { return }
+    for step in 1..file.lines.len() + 1 {
+        let i = (file.at + step) % file.lines.len()
+        if file.lines[i].lower().contains(wanted) {
+            state.edit_line(i, 0)
+            // The search keeps the keyboard, so Enter goes on to the next.
+            let _ = state.enter_field(FILE_SEARCH)
+            state.file_note = ""
+            return
+        }
+    }
+    state.file_note = "Not found."
+}
+
+fn LauncherState.click_files(mut state: LauncherState, name: str) -> bool {
+    let id = state.editing.clone()
+    if state.file is .Some(file) {
+        let changed = file.changed()
+        match name {
+            "find" => { state.find_next(); return true }
+            "save" => {
+                if state.locked() || !changed { return false }
+                state.action = .Some(.SaveFile { id, path: file.path.clone() })
+                return true
+            }
+            "close" => {
+                if changed && state.removing != file.path { state.removing = file.path.clone(); return true }
+                state.removing = ""
+                state.file = .None
+                state.file_note = ""
+                state.scroll = 0.0
+                let _ = state.texts.remove(FILE_SEARCH)
+                state.action = .Some(.ListFiles { id, dir: state.files_dir.clone() })
+                return true
+            }
+            "keep" => { state.removing = ""; return true }
+            "mode" => {
+                let next = file.clone()
+                next.settings = if file.settings.is_some() { .None } else { industrialis.core.parse_forge_config(file.text()) }
+                state.file_note = if file.settings is .None && next.settings is .None { "Something in this file can only be edited as text." } else { "" }
+                state.file = .Some(next)
+                state.scroll = 0.0
+                return true
+            }
+            _ => {}
+        }
+        if name.starts_with("toggle.") && !state.locked() {
+            let .Some((i, found)) = state.forge_field("$FORGE${name[7..name.len()]}") else { return false }
+            state.set_forge(i, if found.value.lower() == "true" { "false" } else { "true" })
+            return true
+        }
+        if name.starts_with("list.") {
+            let .Some((_, found)) = state.forge_field("$FORGE${name[5..name.len()]}") else { return false }
+            let next = file.clone()
+            next.settings = .None
+            let line = next.text()[0..found.start].clone().split("\n").len() - 1
+            state.file = .Some(next)
+            state.edit_line(line, 100000)
+            return true
+        }
+        if !name.starts_with("line.") || state.locked() { return false }
+        let row = std.text.parse_i64(name[5..name.len()]) catch { _ => return false }
+        state.edit_line(row.to_u64(), 100000)
+        return true
+    }
+    match name {
+        "refresh" => { state.action = .Some(.ListFiles { id, dir: state.files_dir.clone() }); return true }
+        "folder" => { state.action = .Some(.OpenGameFolder { id, dir: state.files_dir.clone() }); return true }
+        "up" => {
+            if state.files_dir.is_empty() { return false }
+            let parts = state.files_dir.split("/")
+            state.show_dir(std.text.join(parts[0..parts.len() - 1].to_vec(), "/"))
+            return true
+        }
+        _ => {}
+    }
+    for i in 0..state.files.len() {
+        if name != "open.$i" { continue }
+        let entry = state.files[i].clone()
+        let path = if state.files_dir.is_empty() { entry.name.clone() } else { "${state.files_dir}/${entry.name}" }
+        if entry.folder { state.show_dir(path); return true }
+        if !entry.editable { return false }
+        state.action = .Some(.OpenGameFile { id, path })
+        return true
+    }
+    false
+}
+
+priv fn LauncherState.show_dir(mut state: LauncherState, dir: str) {
+    state.files_dir = dir.clone()
+    state.files = []
+    state.scroll = 0.0
+    let _ = state.texts.remove(FILE_SEARCH)
+    state.action = .Some(.ListFiles { id: state.editing.clone(), dir: dir.clone() })
+}
+
+/// Opens the screen for an instance. Text that isn't saved comes first, whichever instance it's from.
+fn LauncherState.open_files(mut state: LauncherState) {
+    if state.file is .Some(file) {
+        if file.changed() {
+            if file.id != state.editing { state.file_note = "This is still open and not saved." }
+            state.editing = file.id.clone()
+            return
+        }
+        state.file = .None
+    }
+    state.file_note = ""
+    state.show_dir("")
+}
+
+fn files(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(4.0).p(PAGE_PADDING)
+    let .Some(at) = state.edited() else { return page.child(sentence("This instance is gone.", muted)) }
+    page = page.child(label("Files of ${state.library.instances[at].display_name()}", 20.0, .Bold, hex_color(t.foreground)))
+    let bar = bloodui.div().items_center().gap(8.0).py(6.0).flex_shrink_0()
+    if !state.files_dir.is_empty() { bar = bar.child(button("file.up", "Up", t)) }
+    page = page.child(bar.child(text_field(state, FILE_SEARCH, "Search this folder", 260.0, t)).child(button("file.folder", "Open folder", t)).child(button("file.refresh", "Refresh", t)).child(button("profile.open", "Config profiles", t))
+        .child(sentence(if state.files_dir.is_empty() { ".minecraft" } else { ".minecraft/${state.files_dir}" }, muted)))
+    if !state.file_note.is_empty() { page = page.child(message(state.file_note, hex_color(t.destructive), t)) }
+    let wanted = state.field_text(FILE_SEARCH).trim().lower()
+    let shown: u64 = 0
+    for i in 0..state.files.len() {
+        let entry = state.files[i]
+        if !entry.name.lower().contains(wanted) { continue }
+        shown += 1
+        if shown > FILES_SHOWN { continue }
+        let usable = entry.folder || entry.editable
+        let row = bloodui.div().items_center().gap(10.0).px(12.0).h(.Px(32.0)).flex_shrink_0().rounded(6.0).bg(hex_color(t.card))
+            .child(glyph(if entry.folder { "folder" } else { "file-text" }, 15.0, if entry.folder { hex_color(t.primary) } else { muted }))
+            .child(label(entry.name, 13.0, .Normal, if usable { hex_color(t.foreground) } else { muted })).child(bloodui.div().flex_1())
+        if !entry.folder { row = row.child(label(format_bytes(entry.size_bytes), 12.0, .Normal, muted)) }
+        page = page.child(if usable { row.id(bloodui.ElementId.new("file.open.$i")).cursor(.Pointer).hover(faded) } else { row })
+    }
+    if shown == 0 { page = page.child(sentence(if state.files.is_empty() { "Nothing here." } else { "Nothing matches." }, muted)) }
+    if shown > FILES_SHOWN { page = page.child(sentence("And ${shown - FILES_SHOWN} more. Search to find them.", muted)) }
+    page
+}
+
+/// Changes to the profiles are saved at once. The list then shows what was really saved.
+fn LauncherState.click_profiles(mut state: LauncherState, name: str) -> bool {
+    let profiles = state.profiles.clone()
+    match name {
+        "open" => { state.go(.Profiles); state.profiles = []; state.profile = ""; state.profiles_note = ""; state.removing = ""; state.action = .Some(.ListProfiles); return true }
+        "keep" => { state.removing = ""; return true }
+        "new" => {
+            let wanted = state.field_text(PROFILE_NEW).trim()
+            if wanted.is_empty() { return false }
+            profiles.push(industrialis.backend.ConfigProfile { name: wanted.clone(), edits: [] })
+            state.action = .Some(.SaveProfiles { profiles })
+            state.profile = wanted
+            return true
+        }
+        _ => {}
+    }
+    for i in 0..profiles.len() {
+        let own = profiles[i].name.clone()
+        if name == "show.$i" { state.profile = if state.profile == own { "" } else { own }; return true }
+        if name == "apply.$i" {
+            if state.locked() { return false }
+            state.action = .Some(.ApplyProfile { id: state.editing.clone(), name: own })
+            return true
+        }
+        if name == "delete.$i" { state.removing = own; return true }
+        if name == "confirm.$i" && state.removing == own {
+            state.action = .Some(.SaveProfiles { profiles: [profile.clone() for profile in profiles if profile.name != own] })
+            return true
+        }
+        if own != state.profile { continue }
+        if name == "add" {
+            profiles[i].edits.push(industrialis.backend.ConfigEdit { file: state.field_text(EDIT_FILE).trim(), key: state.field_text(EDIT_KEY).trim(), value: state.field_text(EDIT_VALUE).trim() })
+            state.action = .Some(.SaveProfiles { profiles })
+            return true
+        }
+        let count = profiles[i].edits.len()
+        for k in 0..count {
+            if name != "drop.$k" { continue }
+            profiles[i].edits = [profiles[i].edits[n].clone() for n in 0..count if n != k]
+            state.action = .Some(.SaveProfiles { profiles })
+            return true
+        }
+    }
+    false
+}
+
+fn config_profiles(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
+    let .Some(at) = state.edited() else { return page.child(sentence("This instance is gone.", muted)) }
+    let info = state.library.instances[at]
+    page = page.child(label("Config profiles", 20.0, .Bold, hex_color(t.foreground)))
+        .child(sentence("A profile sets some values in the config files and leaves the rest alone. Every instance can use all of them. Apply it again after reinstalling.", muted))
+    if state.locked() { page = page.child(message("Profiles can't be applied while the instance is in use.", hex_color(t.border), t)) }
+    if !state.profiles_note.is_empty() { page = page.child(message(state.profiles_note, hex_color(t.border), t)) }
+    page = page.child(bloodui.div().items_center().gap(8.0).py(4.0).flex_shrink_0().child(text_field(state, PROFILE_NEW, "Name of a new profile", 320.0, t)).child(button("profile.new", "Create", t)))
+    let field = std.num.clamp((width - 180.0) / 3.0, 120.0, 340.0)
+    for i in 0..state.profiles.len() {
+        let profile = state.profiles[i]
+        let open = profile.name == state.profile
+        let used = if info.settings.config_profile == .Some(profile.name.clone()) { "   last applied here" } else { "" }
+        let row = row_box(t).child(two_lines(profile.name, "${profile.edits.len()} settings$used", t))
+        if state.removing == profile.name {
+            page = page.child(row.child(label("Delete this profile?", 12.0, .Normal, hex_color(t.foreground))).child(button("profile.confirm.$i", "Delete", t).border_color(hex_color(t.destructive))).child(button("profile.keep", "Keep", t)))
+            continue
+        }
+        if !state.locked() { row = row.child(button("profile.apply.$i", "Apply", t).border_color(hex_color(t.primary))) }
+        page = page.child(row.child(button("profile.show.$i", if open { "Close" } else { "Edit" }, t)).child(button("profile.delete.$i", "Delete", t)))
+        if !open { continue }
+        let box = panel("What it sets", t)
+        for k in 0..profile.edits.len() {
+            let edit = profile.edits[k]
+            box = box.child(bloodui.div().items_center().gap(12.0).child(two_lines("${edit.key} = ${edit.value}", edit.file, t)).child(button("profile.drop.$k", "Remove", t).h(.Px(28.0))))
+        }
+        page = page.child(box.child(bloodui.div().items_center().gap(8.0).child(text_field(state, EDIT_FILE, "config/GregTech/Pollution.cfg", field, t)).child(text_field(state, EDIT_KEY, "Activate Pollution", field, t))
+            .child(text_field(state, EDIT_VALUE, "false", field * 0.6, t)).child(button("profile.add", "Add", t))))
+    }
+    page
+}
+
+/// shortcut: a selection stays within one line, and lines aren't colored; use a real text view once BloodUI has one
+fn editor(state: LauncherState, file: OpenFile, width: f32, height: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let changed = file.changed()
+    let head = bloodui.div().items_center().gap(8.0).px(PAGE_PADDING).h(.Px(LOG_HEAD)).w_full().flex_shrink_0()
+    if state.removing == file.path {
+        head = head.child(sentence("Close without saving?", hex_color(t.foreground))).child(button("file.close", "Don't save", t).border_color(hex_color(t.destructive))).child(button("file.keep", "Go on editing", t))
+    } else {
+        head = head.child(button("file.close", "Close", t))
+        if changed && !state.locked() { head = head.child(button("file.save", "Save", t).border_color(hex_color(t.primary))) }
+        if industrialis.core.is_forge_file(file.path) { head = head.child(button("file.mode", if file.settings.is_some() { "As text" } else { "As settings" }, t)) }
+        head = head.child(text_field(state, FILE_SEARCH, "Find", 200.0, t))
+        if file.settings is .None { head = head.child(button("file.find", "Next", t)) }
+        head = head
+            .child(sentence(if !state.file_note.is_empty() { state.file_note } else if state.locked() { "The instance is in use, so this can't be changed." } else { file.path }, muted))
+    }
+    let room = std.num.max(height - LOG_HEAD, 1.0)
+    let body = bloodui.div().relative().w(.Px(width)).h(.Px(room)).overflow_hidden().bg(hex_color(t.card))
+    if file.settings is .Some(settings) { return bloodui.div().flex_col().w(.Px(width)).h(.Px(height)).child(head).child(forge_rows(state, settings, width, room, body, t)) }
+    let total = file.lines.len()
+    let first = std.num.min((state.scroll / LOG_ROW).to_u64(), total)
+    let ink = hex_color(t.foreground)
+    for i in first..std.num.min(first + (room / LOG_ROW).to_u64() + 2, total) {
+        let here = state.focus == FILE_LINE && i == file.at
+        let text = file.line(i)
+        let shift = if here { std.num.max(0.0, state.caret.caret - (width - EDITOR_SIDE - 24.0)) } else { 0.0 }
+        let line = bloodui.div().relative().w(.Px(std.num.max(width - EDITOR_SIDE, 1.0))).h(.Px(LOG_ROW)).overflow_hidden()
+        if here && state.caret.caret != state.caret.anchor {
+            let from = std.num.min(state.caret.caret, state.caret.anchor)
+            line = line.child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(from - shift)).w(.Px(std.num.max(state.caret.caret, state.caret.anchor) - from)).h(.Px(LOG_ROW)).bg(tinted(hex_color(t.primary), hex_color(t.background))))
+        }
+        line = line.child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0 - shift)).w(.Px(6000.0)).h(.Px(LOG_ROW)).items_center().child(label(text[0..shown_length(text)].clone().replace("\t", "    "), FIELD_SIZE, .Normal, ink)))
+        if here { line = line.child(bloodui.div().absolute().top(.Px(1.0)).left(.Px(state.caret.caret - shift)).w(.Px(1.5)).h(.Px(LOG_ROW - 2.0)).bg(ink)) }
+        let row = bloodui.div().id(bloodui.ElementId.new("file.line.$i")).absolute().top(.Px(8.0 + i.to_f32() * LOG_ROW - state.scroll)).left(.Px(0.0)).w(.Px(width)).h(.Px(LOG_ROW)).items_center().cursor(.Text)
+            .child(bloodui.div().w(.Px(EDITOR_SIDE)).flex_shrink_0().px(12.0).child(label("${i + 1}", 11.0, .Normal, muted))).child(line)
+        body = body.child(if here { row.bg(hex_color(t.background)) } else { row })
+    }
+    let end = bloodui.div().id(bloodui.ElementId.new("page.end")).absolute().top(.Px(8.0 + total.to_f32() * LOG_ROW - state.scroll)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT))
+    bloodui.div().flex_col().w(.Px(width)).h(.Px(height)).child(head).child(body.child(end))
+}
+
+/// The settings that match the search, with what they are for. Only the ones in sight are drawn: some files have thousands.
+priv fn forge_rows(state: LauncherState, settings: Vec<industrialis.core.ForgeField>, width: f32, room: f32, move body: bloodui.Div, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let wide = std.num.max(width - PAGE_PADDING * 2.0, 1.0)
+    let wanted = state.field_text(FILE_SEARCH).trim().lower()
+    let most = std.num.max(wide / 7.0, 20.0).to_u64()
+    let top: f32 = 12.0 - state.scroll
+    for i in 0..settings.len() {
+        let found = settings[i]
+        if !"${found.section} ${found.key} ${found.description}".lower().contains(wanted) { continue }
+        let about = if found.description.is_empty() { [] } else { wrapped(found.description.replace("\n", " "), most) }
+        let values = if found.multiline { found.value.lines() } else { [] }
+        let shown = std.num.min(values.len(), LIST_SHOWN)
+        let switch = found.kind == 'B' && !found.multiline
+        let height = 62.0 + about.len().to_f32() * SMALL_ROW + if switch { 0.0 } else if found.multiline { shown.to_f32() * SMALL_ROW + 46.0 } else { 44.0 }
+        if top + height > 0.0 && top < room {
+            let row = bloodui.div().absolute().top(.Px(top)).left(.Px(PAGE_PADDING)).w(.Px(wide)).h(.Px(height)).flex_col().overflow_hidden()
+                .child(label(found.section, 11.0, .Normal, muted).h(.Px(SMALL_ROW)))
+                .child(if switch { checkbox("file.toggle.$i", found.key, found.value.lower() == "true", !state.locked(), t) } else { bloodui.div().h(.Px(26.0)).child(label(found.key, 14.0, .Semibold, hex_color(t.foreground))) })
+            for line in about { row = row.child(label(line, 12.0, .Normal, muted).h(.Px(SMALL_ROW))) }
+            for value in values[0..shown].to_vec() { row = row.child(label(value, 12.0, .Normal, hex_color(t.foreground)).h(.Px(SMALL_ROW))) }
+            if found.multiline {
+                row = row.child(bloodui.div().pt(6.0).child(button("file.list.$i", if values.len() > shown { "Edit all ${values.len()} as text" } else { "Edit this list as text" }, t)))
+            } else if !switch { row = row.child(bloodui.div().pt(4.0).child(text_field(state, "$FORGE$i", "Empty", std.num.min(wide, 480.0), t))) }
+            body = body.child(row)
+        }
+        top += height
+    }
+    if top + state.scroll <= 12.0 { body = body.child(bloodui.div().p(PAGE_PADDING).child(sentence("Nothing matches.", muted))) }
+    body.child(bloodui.div().id(bloodui.ElementId.new("page.end")).absolute().top(.Px(top)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT)))
+}

@@ -1,0 +1,226 @@
+/// An instance's resource packs, and the ones the Modernity project publishes for GTNH every week. The player's own are kept
+/// in `persistent-minecraft/resourcepacks`, with a copy in the game.
+namespace industrialis.backend
+
+const MODERNITY: str = "https://github.com/ModernityGTNH/Modernity-GTNH"
+const MODERNITY_RELEASES: str = "https://api.github.com/repos/ModernityGTNH/Modernity-GTNH/releases?per_page=30"
+const OWN_PACKS: str = "persistent-minecraft/resourcepacks"
+const GAME_PACKS: str = ".minecraft/resourcepacks"
+const PACK_NOTES: str = "persistent-minecraft/.industrialis-content/resourcepacks"
+
+pub struct ResourcePack {
+    pub name: str
+    /// Nothing for a folder.
+    pub size_bytes: Option<u64>
+    /// Added by the player instead of the pack.
+    pub own: bool
+}
+
+/// A file of a release on GitHub.
+pub struct ReleaseFile {
+    pub name: str
+    pub title: str
+    pub about: str
+    pub size_bytes: u64
+    priv url: str
+    priv sha256: str
+}
+
+/// The mod that joins block textures. The others are resource packs.
+pub fn ReleaseFile.is_mod(file: ReleaseFile) -> bool { file.name.ends_with(".jar") }
+
+/// The newest release for an instance's GTNH version.
+pub struct Modernity {
+    pub tag: str = ""
+    pub files: Vec<ReleaseFile> = []
+    /// What the release has that can't be added from here.
+    pub left_out: Vec<str> = []
+}
+
+pub fn list_resource_packs(paths: LauncherPaths, id: str) -> Vec<ResourcePack> needs { std.sys.Fs } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    let instance = paths.instance_dir(id)
+    let found: Vec<ResourcePack> = []
+    for name in list_packs(instance)? ?? [] {
+        let path = unlinked(instance, "$OWN_PACKS/$name")?
+        let own = is_file(path)
+        if !own { path = unlinked(instance, "$GAME_PACKS/$name")? }
+        let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $path." } }
+        found.push(ResourcePack { name: name.clone(), size_bytes: if stat.kind == .File { .Some(stat.len) } else { .None }, own })
+    }
+    found
+}
+
+/// Copies a resource pack from a file. Returns its name.
+pub fn add_resource_pack(paths: LauncherPaths, id: str, source: str) -> str needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    refuse_running(paths, id)?
+    let (path, name) = picked_path(source)
+    if !name.lower().ends_with(".zip") { fail BackendError { message: "Resource packs are .zip files." } }
+    refuse_taken(paths.instance_dir(id), name)?
+    let raw = read_picked(path, name)?
+    place_files(paths.instance_dir(id), pack_files(name, raw, "Local import", "Local file", name, .None)?)?
+    name
+}
+
+/// Removes one of the player's own. A copy in the game that was changed since stays, and so does the other then.
+pub fn remove_resource_pack(paths: LauncherPaths, id: str, name: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    refuse_running(paths, id)?
+    let instance = paths.instance_dir(id)
+    if !files_in(unlinked(instance, OWN_PACKS)?)?.contains(name) { fail BackendError { message: "$name is not one of your own resource packs." } }
+    let own = unlinked(instance, "$OWN_PACKS/$name")?
+    let used = unlinked(instance, "$GAME_PACKS/$name")?
+    if is_file(used) && read_bytes(used)? != read_bytes(own)? { fail BackendError { message: "The game's copy of $name was changed since it was added, so nothing was removed." } }
+    // The listed one goes last, so a failure before it can be tried again.
+    for path in [used, unlinked(instance, "$PACK_NOTES/$name.json")?, own] {
+        if !is_file(path) { continue }
+        std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not delete $path. Another program may be using it." } }
+    }
+}
+
+pub fn open_packs_folder(paths: LauncherPaths, id: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } { show_folder(paths, id, GAME_PACKS)? }
+
+pub fn find_modernity(paths: LauncherPaths, id: str) -> Modernity needs { http.Client, std.sys.Fs } fails { BackendError } {
+    let series = pack_series(paths, id)?
+    let body = fetch(MODERNITY_RELEASES, 8 * MB)?
+    let doc = std.json.Value.parse(std.text.from_utf8_lossy(body.view_of())) catch { _ => fail BackendError { message: "GitHub gave an answer that makes no sense. Try again later." } }
+    parse_modernity(doc, series)?
+}
+
+/// Downloads a file of the newest release and adds it, the mod to the player's mods.
+pub fn add_modernity(paths: LauncherPaths, id: str, name: str) needs { http.Client, std.sys.Fs, std.sys.Process, Kernel, LaunchLog } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    refuse_running(paths, id)?
+    let release = find_modernity(paths, id)?
+    let instance = paths.instance_dir(id)
+    for file in release.files {
+        if file.name != name { continue }
+        if file.is_mod() {
+            for entry in list_mods(paths, id)? { if entry.identity == mod_identity(name) { fail BackendError { message: "${entry.name()} is already there. Remove it first to add another version." } } }
+        } else { refuse_taken(instance, name)? }
+        LaunchLog.line("Downloading ${file.title}…")
+        let raw = download_release(file)?
+        // The player may have started the game or changed the version meanwhile.
+        refuse_running(paths, id)?
+        let series = pack_series(paths, id)?
+        if !is_series_tag(release.tag, series) { fail BackendError { message: "The instance's GTNH version changed. Try again." } }
+        if file.is_mod() {
+            place_files(instance, [("persistent-minecraft/.industrialis-content/mods/$name.json", source_note(MODERNITY, release.tag, file.url, raw, .Some(series), "modernity", "", "")), ("persistent-minecraft/mods/$name", raw)])?
+        } else { place_files(instance, pack_files(name, raw, MODERNITY, release.tag, file.url, .Some(series))?)? }
+        return
+    }
+    fail BackendError { message: "$name isn't in the newest release any more." }
+}
+
+/// `2.9` of `2.9.0-beta-1`.
+priv fn pack_series(paths: LauncherPaths, id: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    let parts = load_instance(paths, id)?.settings.pack_version.split(".")
+    if parts.len() < 2 || parts[0] != "2" || parts[1].is_empty() { fail BackendError { message: "Modernity is only for GTNH, and it isn't known which version this instance is." } }
+    "2.${parts[1]}"
+}
+
+/// Tags say `weekly-29x-` since November 2026, and `weekly-2.9.x-` before that.
+priv fn is_series_tag(tag: str, series: str) -> bool { tag.starts_with("weekly-$series.x-") || tag.starts_with("weekly-${series.replace(".", "")}x-") }
+
+priv fn parse_modernity(doc: std.json.Value, series: str) -> Modernity fails { BackendError } {
+    let newest: Option<(str, std.json.Value)> = .None
+    if doc is .List { items } {
+        for i in 0..items.len() {
+            let tag = text_at(items[i], ["tag_name"]) ?? ""
+            let published = text_at(items[i], ["published_at"]) ?? ""
+            if published.is_empty() || !is_series_tag(tag, series) || !valid_key(tag.replace(".", "-")) { continue }
+            if newest is .Some(known) { if published <= known.0 { continue } }
+            newest = .Some((published, items[i].clone()))
+        }
+    }
+    let .Some((_, release)) = newest else { fail BackendError { message: "There is no Modernity release for GTNH $series." } }
+    let out = Modernity { tag: text_at(release, ["tag_name"]) ?? "" }
+    for asset in list_at(release, "assets") {
+        let name = text_at(asset, ["name"]) ?? ""
+        let known = (name.starts_with("Modernity-") && name.ends_with(".zip")) || (name.lower().starts_with("myctmlib-") && name.ends_with(".jar"))
+        let found = release_file(asset, MODERNITY, out.tag)
+        if !known || found is .None { if !name.is_empty() { out.left_out.push(name) }; continue }
+        if found is .Some(file) {
+            let (title, about) = described(name)
+            out.files.push(ReleaseFile { name: name.clone(), title, about, size_bytes: file.size_bytes, url: file.url.clone(), sha256: file.sha256.clone() })
+        }
+    }
+    out
+}
+
+/// `.None` for a file from elsewhere, or without a checksum, since there's no telling then what was downloaded.
+priv fn release_file(asset: std.json.Value, project: str, tag: str) -> Option<ReleaseFile> {
+    let name = text_at(asset, ["name"]) ?? ""
+    let url = text_at(asset, ["browser_download_url"]) ?? ""
+    let digest = text_at(asset, ["digest"]) ?? ""
+    let size = number_at(asset, "size") ?? 0
+    if !valid_key(name.replace(".", "-")) || url != "$project/releases/download/$tag/$name" || digest.len() != 71 || !digest.starts_with("sha256:") || size == 0 || size > RESOURCE_PACK_LIMIT { return .None }
+    .Some(ReleaseFile { name: name.clone(), title: name, about: "", size_bytes: size, url, sha256: digest[7..71].clone().lower() })
+}
+
+priv fn download_release(file: ReleaseFile) -> Vec<u8> needs { http.Client } fails { BackendError } {
+    let raw = fetch(file.url, file.size_bytes)?
+    if raw.len() != file.size_bytes || std.enc.hex_32(std.crypto.sha256(raw.view_of())) != file.sha256 { fail BackendError { message: "${file.name} was damaged on the way. Nothing was added." } }
+    raw
+}
+
+/// A readable name for a release file, and what it does.
+priv fn described(name: str) -> (str, str) {
+    if name.lower().starts_with("myctmlib-") { return ("MyCTMLib", "Mod that joins block textures.") }
+    let stem = name[10..name.len() - 4].clone()
+    for (known, title, about) in [
+        ("GTNH-UI", "Modernity UI", "AE2-style screens, inspired by Minecraft 1.21. Turn on only one UI pack."),
+        ("GTNH-Dark-UI", "Modernity Dark UI", "Dark AE2-style screens. Turn on only one UI pack."),
+        ("GTNHAddon-Just-Productive-Bees", "Productive Bees", "Modern bees inspired by Productive Bees. Turn on only one bee pack."),
+        ("GTNHAddon-Just-Forestry-Bees", "Forestry Bees", "Classic Forestry bees instead of 3D models. Turn on only one bee pack."),
+        ("GTNHAddon-OutlinedOres", "Outlined Ores", "Clearer border colors that make ores stand out."),
+        ("GTNHAddon-GTNHColorComponent", "GTNH Component Colors", "Component colors that match GTNH instead of GTM."),
+        ("GTNHAddon-NoMixinColorGCHeavyMaterial", "Solid Heavy Duty Plates", "Flat colors for GalaxySpace plates and ingots."),
+        ("GTNHAddon-GTNLResonaticCircuit", "GTNL Resonatic Circuits", "Alternative circuits for the GT Not Leisure mod."),
+        ("GTNHAddon-Medium-Large-Turbine", "Medium Large Turbine", "Improved large turbines that can share walls."),
+    ] { if stem == known { return (title.clone(), about.clone()) } }
+    let main = stem.replace("GTNH-", "")
+    if !main.is_empty() && is_digit(main.byte(0)) { return ("Modernity", "Modern blocks, items and effects.") }
+    (stem.replace("GTNHAddon-", "").replace("-", " "), name.clone())
+}
+
+priv fn refuse_unknown(paths: LauncherPaths, id: str) needs { std.sys.Fs } fails { BackendError } {
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+}
+
+/// Windows and macOS don't tell capitals apart in names.
+priv fn refuse_taken(instance: str, name: str) needs { std.sys.Fs } fails { BackendError } {
+    for there in list_packs(instance)? ?? [] { if there.lower() == name.lower() { fail BackendError { message: "$there is already there. Remove it first." } } }
+}
+
+/// What to write for a pack: the player's copy, the game's, and where it came from.
+priv fn pack_files(name: str, raw: Vec<u8>, project: str, release: str, url: str, series: Option<str>) -> Vec<(str, Vec<u8>)> fails { BackendError } {
+    let content = unwrapped(raw)?
+    let provider = if series.is_some() { "modernity" } else { "" }
+    [("$PACK_NOTES/$name.json", source_note(project, release, url, raw, series, provider, "", "")), ("$GAME_PACKS/$name", content.clone()), ("$OWN_PACKS/$name", content)]
+}
+
+/// Checks that it's a pack for Minecraft 1.7.10, and takes away a folder around it, with which the game wouldn't see it.
+priv fn unwrapped(raw: Vec<u8>) -> Vec<u8> fails { BackendError } {
+    let options = zip.Options { max_entries: 100000, max_archive_bytes: RESOURCE_PACK_LIMIT, max_entry_bytes: 64 * MB, max_inflated_bytes: GB, max_inflate_bytes: 64 * MB }
+    let archive = zip.Archive.from_bytes_with(raw.view_of(), options) catch { _ => fail BackendError { message: "This is not a complete ZIP file." } }
+    let roots: Vec<str> = []
+    for item in archive.entries() { if item.path == "pack.mcmeta" || item.path.ends_with("/pack.mcmeta") { roots.push(item.path[0..item.path.len() - 11].clone()) } }
+    if roots.len() != 1 || roots[0].split("/").len() > 2 { fail BackendError { message: "This is not a resource pack: it needs one pack.mcmeta, at the top or inside one folder." } }
+    let root = roots[0].clone()
+    let about = archive.bytes("${root}pack.mcmeta", options) catch { _ => fail BackendError { message: "This resource pack is damaged." } }
+    let doc: Option<std.json.Value> = try { std.json.Value.parse(std.text.from_utf8_lossy(about.view_of()).replace("\u{feff}", ""))? }
+    let format: Option<u64> = if (doc ?? .Null).get_view("pack") is .Some(pack) { number_at(pack.to_owned(), "pack_format") } else { .None }
+    if format != .Some(1) { fail BackendError { message: "This resource pack is for another Minecraft version. GTNH needs one for 1.7.10 (pack_format 1)." } }
+    if root.is_empty() { return raw.clone() }
+    let out = zip.Archive.new()
+    for item in archive.entries() {
+        if !item.path.starts_with(root) { fail BackendError { message: "This resource pack has files outside its folder." } }
+        if item.path == root { continue }
+        let moved = item.clone()
+        moved.path = item.path[root.len()..item.path.len()].clone()
+        out.put_entry(move moved) catch { _ => fail BackendError { message: "This resource pack is damaged." } }
+    }
+    out.to_bytes()
+}

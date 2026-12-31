@@ -1,0 +1,79 @@
+/// Games started by a launcher, so the next one to open knows they're running.
+namespace industrialis.backend
+
+pub struct GameSession {
+    /// Names the folder holding the game's output.
+    pub capture_id: str
+    pub started_at_ms: u64
+    pub record_time: bool
+    /// How much of the output is already in the instance's log.
+    pub stdout_offset: u64 = 0
+    pub stderr_offset: u64 = 0
+}
+
+pub struct RunningGame {
+    pub id: str
+    pub pid: u32
+    pub creation_id: str
+    /// `.None` for games started by the oldest launchers.
+    pub session: Option<GameSession>
+}
+
+priv fn number_at(doc: std.json.Value, key: str) -> Option<u64> { if doc.get_view(key) is .Some(v) { v.as_u64() } else { .None } }
+
+priv fn parse_session(doc: std.json.Value) -> Option<GameSession> {
+    let .Some(capture_id) = text_at(doc, ["capture_id"]) else { return .None }
+    let .Some(started_at_ms) = number_at(doc, "started_at_ms") else { return .None }
+    let .Some(stdout_offset) = number_at(doc, "stdout_offset") else { return .None }
+    let .Some(stderr_offset) = number_at(doc, "stderr_offset") else { return .None }
+    let record: Option<bool> = if doc.get_view("record_time") is .Some(v) { v.as_bool() } else { .None }
+    let .Some(record_time) = record else { return .None }
+    .Some(GameSession { capture_id, started_at_ms, record_time, stdout_offset, stderr_offset })
+}
+
+pub fn load_running_games(paths: LauncherPaths) -> Vec<RunningGame> needs { std.sys.Fs } fails { BackendError } {
+    let games: Vec<RunningGame> = []
+    let .Some(doc) = read_object(paths.running_games_path())? else { return games }
+    let .Object { keys, values } = doc else { return games }
+    for i in 0..keys.len() {
+        let .Some(pid) = number_at(values[i], "pid") else { continue }
+        let created = (text_at(values[i], ["creation_id"]) ?? "").trim()
+        if pid == 0 || pid > 4294967295 || created.is_empty() { continue }
+        let session: Option<GameSession> = .None
+        for key in ["launcher_session", "gpui_session"] {
+            if session is .None { if values[i].get_view(key) is .Some(found) { session = parse_session(found.to_owned()) } }
+        }
+        games.push(RunningGame { id: keys[i].clone(), pid: pid.to_u32(), creation_id: created, session })
+    }
+    games
+}
+
+/// Rows this version can't read are kept.
+priv fn save_running_game(paths: LauncherPaths, id: str, game: Option<RunningGame>) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let path = paths.running_games_path()
+    let out = std.json.object()
+    let count: u64 = 0
+    if read_object(path)? is .Some(doc) {
+        if doc is .Object { keys, values } { for i in 0..keys.len() { if keys[i] != id { out.push(keys[i], values[i]); count += 1 } } }
+    }
+    if game is .Some(running) {
+        let row = std.json.object()
+        row.push("pid", std.json.Value.from_u64(running.pid.to_u64()))
+        row.push("creation_id", .Str { value: running.creation_id.clone() })
+        if running.session is .Some(session) {
+            let o = std.json.object()
+            o.push("capture_id", .Str { value: session.capture_id.clone() })
+            o.push("started_at_ms", std.json.Value.from_u64(session.started_at_ms))
+            o.push("record_time", .Bool { value: session.record_time })
+            o.push("stdout_offset", std.json.Value.from_u64(session.stdout_offset))
+            o.push("stderr_offset", std.json.Value.from_u64(session.stderr_offset))
+            row.push("launcher_session", o.finish())
+        }
+        out.push(id, row.finish())
+        count += 1
+    }
+    if count > 0 { return write_document(path, out.finish())? }
+    if is_file(path) { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not remove $path." } } }
+}

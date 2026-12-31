@@ -1,0 +1,86 @@
+namespace industrialis.core
+
+priv const MARKER: str = "──────── Launch ────────"
+
+priv fn out(text: str) -> LaunchLogLine { LaunchLogLine { stream: .Stdout, line: text.clone() } }
+priv fn sys(text: str) -> LaunchLogLine { LaunchLogLine { stream: .System, line: text.clone() } }
+
+test "log lines get the level a reader expects" {
+    let cases: Vec<(str, LaunchLogLevel)> = [
+        ("[23:14:55] [Client thread/ERROR] [IC2]: signature mismatch", .Error),
+        ("[23:14:54] [Client thread/WARN] [mixin]: Error loading class", .Warn),
+        ("[23:14:55] [Client thread/INFO] [FML]: Forge Mod Loader", .Info),
+        ("java.lang.NullPointerException: Cannot invoke", .Error),
+        ("\tat net.minecraft.Main.run(Main.java:1)", .Error),
+        ("at home", .Info),
+        ("Caused by: x", .Error),
+        ("[FATAL] stop", .Error),
+        ("terror] x", .Info),
+        ("finished without exception, no FooException", .Info),
+        ("Exceptional", .Info),
+        ("it Failed to load", .Error),
+        ("[warn] low", .Warn),
+        ("INFO: Your platform does not provide complete low-level API", .Info),
+        ("WARNING: package sun.lwawt.macosx not in java.desktop", .Warn),
+    ]
+    for (text, level) in cases { assert classify_launch_log_line(out(text)) == level }
+    assert classify_launch_log_line(sys(MARKER)) == .System
+    assert classify_launch_log_line(sys("Process exited with code -1")) == .Error
+    assert classify_launch_log_line(sys("Process exited with code unknown")) == .Error
+    assert classify_launch_log_line(sys("Process exited with code 0")) == .System
+}
+
+test "the latest launch starts at the last marker" {
+    let log = [sys(MARKER), out("old crash"), sys(MARKER), sys("Java: C:/java.exe"), out("new crash")]
+    assert latest_launch(log).to_vec() == [sys(MARKER), sys("Java: C:/java.exe"), out("new crash")]
+    assert latest_launch([out("one"), out("two")]).len() == 2
+    assert !is_launch_start_line("Launch args saved to C:/instance/launch.arg")
+}
+
+test "a crash excerpt keeps the exception ahead of a long mod table" {
+    assert extract_latest_crash_lines([], 400).is_empty()
+    let log: Vec<LaunchLogLine> = [sys(MARKER)]
+    for i in 0..1000 { log.push(out("loading $i")) }
+    log.push(out("---- Minecraft Crash Report ----"))
+    log.push(out("java.awt.HeadlessException: no window libraries"))
+    for i in 0..1000 { log.push(out("| UCHIJ | mod$i |")) }
+    log.push(sys("Process exited with code 255"))
+    let excerpt = extract_latest_crash_lines(log, CRASH_EXCERPT_MAX_LINES)
+    assert excerpt.len() == CRASH_EXCERPT_MAX_LINES
+    assert excerpt[0].line == MARKER
+    assert excerpt[16].line == "---- Minecraft Crash Report ----"
+    assert excerpt[17].line.contains("HeadlessException")
+    assert excerpt[399].line == "Process exited with code 255"
+    // Every line is either shown or counted by one of the two markers.
+    let hidden: u64 = 0
+    for entry in excerpt {
+        if entry.line.starts_with("... [truncated ") { hidden += std.num.parse_u64(entry.line.split(" ")[2])? }
+    }
+    assert hidden + excerpt.len() - 2 == log.len()
+}
+
+test "a crash excerpt fits the limit wherever the report starts" {
+    for total in [11u64, 12, 20, 60] {
+        for start in 0..total {
+            for limit in 2..=10u64 {
+                let log = [out(if i == start { "---- Minecraft Crash Report ----" } else { "line $i" }) for i in 0..total]
+                let excerpt = extract_latest_crash_lines(log, limit)
+                assert excerpt.len() == limit
+                assert excerpt[limit - 1] == log[total - 1]
+            }
+        }
+    }
+}
+
+test "the headless Java warning follows the latest launch" {
+    let line = "$HEADLESS_JAVA_WARNING_PREFIX install the full package"
+    let warning: Option<str> = .None
+    assert classify_launch_log_line(sys(line)) == .Warn
+    // Game output cannot imitate the launcher's warning.
+    update_headless_java_warning(mut warning, out(line))
+    assert warning is .None
+    for entry in [sys(MARKER), sys(line), sys("Process exited with code 1")] { update_headless_java_warning(mut warning, entry) }
+    assert warning == .Some("install the full package")
+    update_headless_java_warning(mut warning, sys(MARKER))
+    assert warning is .None
+}
