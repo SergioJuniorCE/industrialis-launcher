@@ -1,0 +1,25 @@
+namespace industrialis.backend
+
+test "offline accounts are added, starred and removed without touching the other rows" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        let paths = LauncherPaths { base: "/p" }
+        put("/p/launcher-settings.json", r#"{"active_account_id":"ms","later":1}"#)?
+        put("/p/accounts.json", r#"[{"format_version":9,"id":"newer"},{"format_version":3,"account_type":"msa","id":"ms","msa_token":{"refresh_token":"secret"}}]"#)?
+        for bad in ["", "a b", "seventeen_letters", "é"] { assert (try create_offline_account(paths, bad)) is .Err(_) }
+        create_offline_account(paths, " Notch ")?
+        assert (try create_offline_account(paths, "nOTCH")) is .Err(_)
+        let accounts = load_accounts(paths)?
+        // The id a Minecraft server gives this name in offline mode.
+        assert accounts.len() == 2 && accounts[1].offline && accounts[1].username == "Notch" && accounts[1].uuid == "b50ad385-829d-3141-a216-7e7d7539ba7f"
+        let settings = load_launcher_settings(paths)?
+        assert settings.default_account_id == .Some(accounts[1].id.clone()) && settings.active_account_id is .None
+        set_default_account(paths, "ms")?
+        assert load_launcher_settings(paths)?.account_id() == .Some("ms")
+        assert std.sys.Fs.read_text("/p/accounts.json")?.contains("secret")
+        remove_account(paths, "ms")?
+        let left = std.sys.Fs.read_text("/p/accounts.json")?
+        assert left.contains("newer") && left.contains("Notch") && !left.contains("secret")
+        assert load_launcher_settings(paths)?.account_id() is .None
+        assert std.sys.Fs.read_text("/p/launcher-settings.json")?.contains("\"later\": 1")
+    }
+}

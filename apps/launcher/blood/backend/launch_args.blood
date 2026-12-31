@@ -1,0 +1,137 @@
+namespace industrialis.backend
+
+/// Splits on spaces outside double quotes.
+pub fn split_command_args(command: str) -> Vec<str> {
+    let args: Vec<str> = []
+    let current = ""
+    let quoted = false
+    let start: u64 = 0
+    for i in 0..command.len() {
+        let c = command.byte(i)
+        let space = c == 32 || (c >= 9 && c <= 13)
+        if c != 34 && (quoted || !space) { continue }
+        current = "$current${command[start..i]}"
+        start = i + 1
+        if c == 34 { quoted = !quoted } else if !current.is_empty() { args.push(current.clone()); current = "" }
+    }
+    current = "$current${command[start..command.len()]}"
+    if !current.is_empty() { args.push(current) }
+    args
+}
+
+/// Fills in `$${name}` parts. An unknown name becomes empty text, and its argument stays.
+priv fn expand_template(template: str, values: Map<str, str>) -> Vec<str> {
+    let args: Vec<str> = []
+    for word in std.text.split_whitespace(template) {
+        let out = ""
+        let rest = word.clone()
+        while true {
+            let open = rest.find("$${") catch { std.NotFound => break }
+            let close = rest.find_from("}", open) catch { std.NotFound => break }
+            let value = values.lookup(rest[open + 2..close].clone()) ?? ""
+            out = "$out${rest[0..open]}$value"
+            rest = rest[close + 1..rest.len()].clone()
+        }
+        args.push("$out$rest")
+    }
+    args
+}
+
+struct CommandVars {
+    id: str
+    name: str
+    instance: str
+    java: str
+}
+
+/// Fills in `$$INST_DIR` and the like in the user's own commands.
+fn CommandVars.fill(v: CommandVars, command: str) -> str {
+    // No name is the start of another, so the order doesn't matter.
+    command.trim().replace("$$INST_NAME", v.name).replace("$$INST_ID", v.id).replace("$$INST_DIR", v.instance)
+        .replace("$$INST_MC_DIR", native_path("${v.instance}/.minecraft")).replace("$$INST_JAVA", v.java)
+}
+
+/// Minecraft 1.7.10 wants the host and port apart, and Forge wants IPv6 in brackets.
+priv fn server_args(settings: industrialis.core.InstanceSettings) -> Vec<str> fails { BackendError } {
+    let address = settings.join_server_address.trim()
+    if !settings.join_server_on_launch || address.is_empty() { return [] }
+    let host = address.clone()
+    let port: Option<str> = .None
+    let colons = address.split(":").len() - 1
+    if address.starts_with("[") {
+        let close = address.find("]") catch { std.NotFound => fail BackendError { message: "Auto-join IPv6 address is missing its closing bracket" } }
+        host = address[1..close].clone()
+        let rest = address[close + 1..address.len()].clone()
+        if !rest.is_empty() {
+            if !rest.starts_with(":") { fail BackendError { message: "Auto-join IPv6 address must use [address]:port" } }
+            port = .Some(rest[1..rest.len()].clone())
+        }
+    } else if colons == 1 {
+        let parts = address.split(":")
+        host = parts[0].clone()
+        port = .Some(parts[1].clone())
+    }
+    if address.starts_with("[") || colons > 1 {
+        let parsed = std.sys.IpAddr.parse(host) catch { std.Malformed { .. } => fail BackendError { message: "Auto-join address contains an invalid IPv6 address" } }
+        if !(parsed is .V6(_)) { fail BackendError { message: "Auto-join address contains an invalid IPv6 address" } }
+    }
+    if host.is_empty() { fail BackendError { message: "Auto-join address must contain a hostname or IP address" } }
+    for i in 0..host.len() {
+        let c = host.byte(i)
+        if c <= 32 || c == 127 || c == 47 || c == 92 || c == 91 || c == 93 || c == 63 || c == 35 { fail BackendError { message: "Auto-join address must contain a hostname or IP address" } }
+    }
+    let args: Vec<str> = ["--server", if host.contains(":") { "[$host]" } else { host.clone() }]
+    if port is .Some(text) {
+        let n: u64 = 0
+        for i in 0..text.len() { let c = text.byte(i); n = if c < 48 || c > 57 || n > 65535 { 65536 } else { n * 10 + (c - 48).to_u64() } }
+        if n == 0 || n > 65535 { fail BackendError { message: "Auto-join server port must be a number from 1 to 65535" } }
+        args.push("--port")
+        args.push("$n")
+    }
+    args
+}
+
+pub fn build_classpath(libraries: Vec<str>) -> str {
+    let out = ""
+    for library in libraries { out = if out.is_empty() { library.clone() } else if std.os.windows() { "$out;$library" } else { "$out:$library" } }
+    out
+}
+
+/// Everything after `java`. Only offline accounts, so no sign-in token is ever in here.
+pub fn launch_args(config: LaunchConfig, settings: industrialis.core.InstanceSettings, account: Account) -> Vec<str> fails { BackendError } {
+    if !account.offline { fail BackendError { message: "Microsoft accounts can't start the game from this version yet. Use the Rust launcher, or choose an offline account." } }
+    if account.username.is_empty() || account.uuid.is_empty() { fail BackendError { message: "Offline account is missing a username." } }
+    let memory = settings.override_memory
+    let args: Vec<str> = ["-Xms${if memory { settings.min_ram_mb } else { 4096 }}M", "-Xmx${if memory { settings.max_ram_mb } else { 6144 }}M"]
+    if memory && settings.perm_gen_mb > 0 {
+        args.push("-XX:PermSize=${settings.perm_gen_mb}M")
+        args.push("-XX:MaxPermSize=${settings.perm_gen_mb}M")
+    }
+    if settings.override_java_args { for arg in split_command_args(settings.jvm_args) { args.push(arg.clone()) } }
+    args.push("-cp")
+    args.push(build_classpath(config.libraries))
+    for arg in config.jvm_args { args.push(arg.clone()) }
+    args.push(config.main_class.clone())
+    for arg in config.program_args { args.push(arg.clone()) }
+    if settings.override_window && !settings.launch_maximized {
+        for arg in ["--width", "${settings.window_width}", "--height", "${settings.window_height}"] { args.push(arg.clone()) }
+    }
+    for arg in server_args(settings)? { args.push(arg.clone()) }
+    let version = config.minecraft_version.clone()
+    let index = version.clone()
+    if config.asset_index is .Some(doc) { index = text_at(doc, ["id"]) ?? version.clone() }
+    if config.minecraft_arguments is .Some(template) {
+        let values: Map<str, str> = Map.new()
+        let pairs: Vec<(str, str)> = [
+            ("auth_player_name", account.username.clone()), ("version_name", version), ("game_directory", config.game_dir.clone()),
+            ("assets_root", config.assets_dir.clone()), ("assets_index_name", index), ("auth_uuid", account.uuid.clone()),
+            ("auth_access_token", "0"), ("user_properties", "{}"), ("user_type", "legacy"),
+        ]
+        for (key, value) in pairs { values.insert(key.clone(), value.clone()) }
+        for arg in expand_template(template, values) { args.push(arg.clone()) }
+    } else {
+        let rest: Vec<str> = ["--username", account.username.clone(), "--version", version, "--gameDir", config.game_dir.clone(), "--assetsDir", config.assets_dir.clone(), "--accessToken", "0", "--uuid", account.uuid.clone(), "--userType", "legacy"]
+        for arg in rest { args.push(arg.clone()) }
+    }
+    args
+}

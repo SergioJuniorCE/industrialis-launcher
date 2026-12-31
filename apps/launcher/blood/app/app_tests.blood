@@ -1,0 +1,606 @@
+namespace industrialis.app
+
+fn sample(count: u64) -> LauncherState {
+    let library = industrialis.backend.Library { groups: ["Main", ""] }
+    for i in 0..count {
+        let settings = industrialis.core.InstanceSettings { name: "Pack $i", pack_version: "2.8.$i" }
+        library.instances.push(industrialis.backend.InstanceInfo { id: "pack-$i", settings, group: if i < 2 { "Main" } else { "" }, icon_path: .None })
+    }
+    LauncherState { library, settings: industrialis.core.LauncherSettings {}, accounts: [industrialis.backend.Account { id: "a", offline: true, username: "Steve", uuid: "u" }] }
+}
+
+priv fn click_at(mut cx: bloodui.TestAppContext, window: bloodui.WindowId, mut state: LauncherState, x: f32, y: f32) fails { bloodui.WindowError, bloodui.LayoutError, bloodui.ElementError } {
+    let _ = cx.render_window(window, state.view(1280.0, 800.0))?
+    let (_, up) = cx.simulate_click(window, bloodui.point(bloodui.px(x), bloodui.px(y)))?
+    if up.element is .Some(id) { let _ = state.click(id.value) }
+}
+
+test "clicks reach the navigation, the cards and the theme button" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1280.0), bloodui.px(800.0)))
+    let window = cx.open_window(bloodui.WindowOptions { bounds: .Windowed(bounds), title: "" })?
+    let state = sample(3)
+    // The strip's last card.
+    click_at(mut cx, window, mut state, 1100.0, 720.0)?
+    assert state.selected == 2
+    // Sidebar: Instances, then the theme button at the bottom.
+    click_at(mut cx, window, mut state, 41.0, 165.0)?
+    assert state.tab == .Instances
+    // New instance, then the first version's Install button.
+    click_at(mut cx, window, mut state, 160.0, 90.0)?
+    assert state.action == .Some(.ListVersions)
+    let many: Vec<industrialis.backend.PackVersion> = [version("2.9.0-beta-1", false), version("2.8.4", true)]
+    for i in 0..40 { many.push(version("2.7.$i", true)) }
+    state.hear(TaskEvent { id: INSTALL, news: .Versions { found: many } })
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    // Scrolling stops at the last version, wherever it was thrown to.
+    state.scroll = 2300.0
+    let paint = cx.render_window(window, state.view(1280.0, 800.0))?
+    let .Some(settled) = state.settle_scroll(paint.hitboxes, 800.0) else { assert false; return }
+    state.scroll = settled
+    let again = cx.render_window(window, state.view(1280.0, 800.0))?
+    assert settled > 1500.0 && settled < 2300.0 && state.settle_scroll(again.hitboxes, 800.0) is .None
+    // One version doesn't fill the screen, so there's nowhere to scroll to.
+    let all = state.versions.clone()
+    state.versions = [version("2.8.4", true)]
+    state.scroll = 400.0
+    let short = cx.render_window(window, state.view(1280.0, 800.0))?
+    assert state.settle_scroll(short.hitboxes, 800.0) == .Some(0.0)
+    state.versions = all
+    state.scroll = settled
+    click_at(mut cx, window, mut state, 1210.0, 745.0)?
+    assert state.action == .Some(.Install { version: "2.7.39", name: "", group: "" })
+    click_at(mut cx, window, mut state, 41.0, 768.0)?
+    assert state.save_theme == .Some(true)
+}
+
+priv fn keys(mut state: LauncherState, specs: Vec<str>) fails { bloodui.KeystrokeError } { for spec in specs { let _ = state.press(bloodui.Keystroke.parse(spec)?, 1) } }
+
+test "Play without an account leads to Accounts, where one can be typed in" {
+    let state = sample(1)
+    state.accounts = []
+    assert state.click("home.play") && state.tab == .Accounts && state.games.len() == 0 && !state.account_note.is_empty()
+    assert !state.click("account.add") && state.click("field.account")
+    keys(mut state, ["a", "l", "x", "left", "e", "end", "_", "backspace"])?
+    assert state.field_text(ACCOUNT_NAME) == "alex"
+    keys(mut state, ["enter"])?
+    assert state.action == .Some(.AddAccount { name: "alex" }) && state.focus.is_empty()
+}
+
+test "settings are typed, checked and held back while the game runs" {
+    let state = sample(2)
+    assert state.click("home.settings") && state.tab == .Settings
+    // Off until its switch is on.
+    assert !state.click("field.max_ram_mb") && state.click("set.override_memory") && state.click("field.max_ram_mb")
+    // Everything is selected, so typing replaces it.
+    keys(mut state, ["8", "x"])?
+    assert state.library.instances[0].settings.max_ram_mb == 8 && state.bad_number && state.edits.len() == 2
+    // Leaving puts the last good number back.
+    assert state.click("nav.home") && !state.bad_number && state.settings_note.is_empty()
+    state.edits_saved("pack-0", .Err(industrialis.backend.BackendError { message: "too low" }))
+    assert state.edits.len() == 2 && state.edits_refused && state.settings_note == "too low"
+    state.edits_saved("pack-0", .Ok(industrialis.core.InstanceSettings { name: "Saved" }))
+    assert state.edits.is_empty() && state.library.instances[0].settings.name == "Saved"
+    state.games.insert("pack-0", .Running)
+    assert state.click("home.settings") && !state.click("set.sync_options") && !state.click("field.name")
+}
+
+priv fn installed(filename: str, own: bool) -> industrialis.backend.InstalledMod {
+    industrialis.backend.InstalledMod { filename: filename.clone(), identity: industrialis.backend.mod_identity(filename), size_bytes: 1, enabled: !filename.ends_with(".disabled"), own }
+}
+
+test "mods are found, switched and removed after a second click, but not while the game runs" {
+    let state = sample(1)
+    assert state.click("home.mods") && state.action == .Some(.ListMods { id: "pack-0" })
+    state.mods = [installed("Mine-1.jar", true), installed("Bad-1.jar", false)]
+    assert state.click("mod.toggle.1") && state.action == .Some(.SetMod { id: "pack-0", identity: "bad", enabled: false })
+    assert !state.click("mod.confirm.0") && !state.click("mod.remove.1") && state.click("mod.remove.0") && state.click("mod.keep") && !state.click("mod.confirm.0")
+    assert state.click("mod.remove.0") && state.click("mod.confirm.0") && state.action == .Some(.RemoveMod { id: "pack-0", filename: "Mine-1.jar" })
+    assert !state.click("mod.add") && state.click("field.mod_path")
+    keys(mut state, ["x", "enter"])?
+    assert state.action == .Some(.AddMod { id: "pack-0", path: "x" })
+    assert state.click("field.mod_search")
+    keys(mut state, ["B", "a"])?
+    assert !state.finds(state.mods[0]) && state.finds(state.mods[1])
+    state.games.insert("pack-0", .Running)
+    assert !state.click("mod.toggle.1") && !state.click("mod.add") && state.click("mod.refresh")
+    // What the launch did to the mods is shown once it's over.
+    state.action = .None
+    state.hear(TaskEvent { id: "pack-0", news: .Ended { problem: .None } })
+    assert state.action == .Some(.ListMods { id: "pack-0" })
+}
+
+test "a crash leads to its log, but not when the player stopped the game or is typing" {
+    let state = sample(2)
+    let crash = TaskEvent { id: "pack-0", news: .Ended { problem: .Some("game exited with code 1") } }
+    state.games.insert("pack-0", .Running)
+    assert state.click("home.play") && !state.click("home.play") && state.games.lookup("pack-0") == .Some(.Stopping)
+    state.hear(crash)
+    assert state.tab == .Home && state.notes.lookup("pack-0") is .None && state.games.len() == 0
+    let _ = state.click("nav.accounts")
+    let _ = state.click("field.account")
+    state.hear(crash)
+    assert state.tab == .Accounts && state.notes.lookup("pack-0") is .Some(_)
+    let _ = state.click("nav.home")
+    state.hear(crash)
+    assert state.tab == .Log && state.editing == "pack-0" && state.click("log.crash") && state.action == .Some(.CopyLog { id: "pack-0", crash: true })
+    state.games.insert("pack-0", .Running)
+    assert !state.click("log.clear")
+    state.library.instances[0].settings.override_console = true
+    state.library.instances[0].settings.auto_close_console = true
+    state.library.instances[0].settings.show_console_on_error = false
+    state.hear(TaskEvent { id: "pack-0", news: .Ended { problem: .None } })
+    assert state.tab == .Home
+    state.hear(crash)
+    assert state.tab == .Home
+}
+
+test "long log lines are cut between characters" {
+    assert shown_length("short") == 5
+    assert shown_length("a${"é".repeat(400)}") == LOG_LINE_LIMIT - 1
+}
+
+test "stepping wraps and ignores an empty library" {
+    let state = sample(3)
+    assert state.click("home.previous") && state.selected == 2
+    assert state.click("home.next") && state.selected == 0
+    assert !state.click("instance.3") && !state.click("unknown")
+    let empty = sample(0)
+    assert !empty.click("home.next")
+}
+
+test "the strip stays inside the library" {
+    let cases: Vec<(u64, u64, u64, u64)> = [(0, 3, 5, 0), (0, 9, 5, 0), (4, 9, 5, 2), (8, 9, 5, 4)]
+    for (selected, total, count, start) in cases { assert strip_start(selected, total, count) == start }
+}
+
+test "sizes and colors" {
+    let sizes: Vec<(u64, str)> = [(0, "0 B"), (1023, "1023 B"), (1536, "1.5 KB"), (1048576, "1.0 MB"), (5368709120, "5.00 GB"), (std.u64.MAX, "17179869184.00 GB")]
+    for (bytes, text) in sizes { assert format_bytes(bytes) == text }
+    assert hex_color("#fff") == bloodui.rgb(0xFFFFFF) && hex_color("#0A1b2C") == bloodui.rgb(0x0A1B2C)
+    assert hex_color("#11223344") == bloodui.rgba(0x11223344) && hex_color("red") == bloodui.rgb(0)
+}
+
+test "the Play button follows its game" {
+    let state = sample(2)
+    assert state.click("home.play") && state.action == .Some(.Play { id: "pack-0" })
+    // A second click while it's starting must not start it twice.
+    assert !state.click("home.play")
+    state.hear(TaskEvent { id: "pack-0", news: .Line { text: "Downloading" } })
+    assert state.notes.lookup("pack-0") == .Some("Downloading")
+    state.hear(TaskEvent { id: "pack-0", news: .Started })
+    assert state.notes.lookup("pack-0") is .None
+    assert state.click("home.play") && state.action == .Some(.Stop { id: "pack-0" })
+    // As when it couldn't be stopped.
+    state.hear(TaskEvent { id: "pack-0", news: .Started })
+    state.hear(TaskEvent { id: "pack-0", news: .Ended { problem: .Some("broken") } })
+    assert state.games.len() == 0 && state.notes.lookup("pack-0") == .Some("broken")
+    let empty = sample(0)
+    assert !empty.click("home.play")
+}
+
+priv fn version(name: str, stable: bool) -> industrialis.backend.PackVersion {
+    industrialis.backend.PackVersion { version: name.clone(), stable, release_date: "2025/12/23", java8_url: "", java17_url: "" }
+}
+
+test "one install runs at a time, and the new instance doesn't move the selection" {
+    let state = sample(2)
+    state.selected = 1
+    assert state.click("install.open") && state.action == .Some(.ListVersions)
+    state.hear(TaskEvent { id: INSTALL, news: .Versions { found: [version("2.8.4", true)] } })
+    // Still busy until the task has ended.
+    assert !state.click("version.0")
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    for (field, text) in [(INSTALL_NAME, "Mine"), (INSTALL_GROUP, "Tech")] {
+        assert state.click("field.$field")
+        state.texts.insert(field.clone(), text.clone())
+        state.leave_field()
+    }
+    assert state.click("version.0") && state.action == .Some(.Install { version: "2.8.4", name: "Mine", group: "Tech" })
+    assert !state.click("version.0") && !state.click("version.1")
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .Some("no space") } })
+    assert state.notes.lookup(INSTALL) == .Some("no space") && !state.install_busy
+    let library = sample(3).library
+    library.instances.swap(0, 1)
+    state.show_library(library)
+    assert state.selected == 0 && state.library.instances[state.selected].id == "pack-1"
+    state.show_library(industrialis.backend.Library {})
+    assert state.selected == 0
+}
+
+test "asking what a version changes keeps the mods to leave behind" {
+    let state = sample(2)
+    state.versions = [version("2.8.9", true), version("2.8.0", false)]
+    assert state.click("install.open") && !state.click("version.compare.0")
+    assert state.click("nav.home") && state.click("home.update")
+    state.mods = [installed("Mine-1.jar", true)]
+    let mine = state.mods[0].identity.clone()
+    assert state.click("install.keep.$mine") && state.click("version.compare.0")
+    assert state.action == .Some(.Compare { id: "pack-0", version: "2.8.9" }) && state.doing == "Comparing" && !state.click("version.0") && !state.click("home.play")
+    state.action = .None
+    state.hear(TaskEvent { id: INSTALL, news: .Line { text: "Unpacking" } })
+    state.hear(TaskEvent { id: INSTALL, news: .Compared { preview: industrialis.backend.UpdatePreview { current: "2.8.0", version: "2.8.9", added: 3, changed: 40, removed: 2, disabled: 1 } } })
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    assert state.compared.lookup("2.8.9") == .Some("Mods: 3 new, 40 changed, 2 removed, 1 kept off") && state.dropped == [mine] && state.notes.len() == 0 && state.games.len() == 0
+    assert !state.click("version.compare.0") && state.click("version.0")
+    state.action = .None
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    assert state.compared.len() == 0 && state.dropped.is_empty()
+}
+
+test "an instance being updated can't be played, and a game that runs isn't updated" {
+    let state = sample(2)
+    state.versions = [version("2.9.0-beta-1", false), version("2.8.9", true), version("2.8.0", false), version("2.7.4", true)]
+    assert state.click("home.update") && state.tab == .Install && state.target == "pack-0"
+    assert !state.offers(0) && state.offers(2) && !state.click("version.0")
+    assert state.change_name(1) == "Update" && state.change_name(2) == "Reinstall" && state.change_name(3) == "Downgrade"
+    // Beside the old one there's nothing to reinstall.
+    assert state.click("install.beside") && state.beside && !state.click("version.2") && state.click("install.beside") && !state.beside
+    // Only the player's own mods can be left behind.
+    assert state.action == .Some(.ListMods { id: "pack-0" })
+    state.mods = [installed("Mine-1.jar", true), installed("Pack-1.jar", false)]
+    let mine = "install.keep.${state.mods[0].identity}"
+    let pack = "install.keep.${state.mods[1].identity}"
+    assert !state.click(pack) && state.click(mine) && state.click(mine) && state.dropped.is_empty() && state.click(mine)
+    state.games.insert("pack-0", .Running)
+    assert !state.click("version.1") && !state.click("home.update")
+    let _ = state.games.remove("pack-0")
+    assert state.click("version.2") && state.action == .Some(.Change { id: "pack-0", version: "2.8.0", reinstall: true, beside: false, dropped: [state.mods[0].identity.clone()] })
+    assert !state.click("home.play") && !state.click("version.1")
+    // Another screen can't take over what's running.
+    assert state.click("install.open") && state.target == "pack-0"
+    state.hear(TaskEvent { id: INSTALL, news: .Line { text: "Copying" } })
+    assert state.notes.lookup("pack-0") == .Some("Copying")
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .Some("no space") } })
+    assert state.games.len() == 0 && state.notes.lookup("pack-0") == .Some("no space") && state.notes.lookup(INSTALL) == .Some("no space")
+    assert state.click("home.play")
+    state.library.instances[1].settings.imported = true
+    state.selected = 1
+    assert !state.click("home.update")
+}
+
+test "copying and deleting take a confirmation, keep the instance busy and say what went wrong" {
+    let state = sample(3)
+    assert state.click("home.settings") && state.field_text(COPY_NAME) == "Pack 0 (copy)"
+    assert !state.click("instance.confirm") && state.click("instance.delete") && state.click("instance.keep") && !state.click("instance.confirm")
+    assert state.click("instance.copy") && state.action == .Some(.CopyInstance { id: "pack-0", name: "Pack 0 (copy)" }) && state.tab == .Home
+    assert state.doing == "Copying" && !state.click("home.play") && state.click("home.settings") && !state.click("instance.delete")
+    state.hear(TaskEvent { id: INSTALL, news: .Line { text: "Copying… 50%" } })
+    assert state.notes.lookup("pack-0") == .Some("Copying… 50%")
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .Some("disk full") } })
+    assert state.notes.lookup("pack-0") == .Some("disk full") && !state.locked()
+    assert state.click("instance.delete")
+    // Another instance's settings ask again.
+    state.selected = 1
+    assert state.click("home.settings") && !state.click("instance.confirm") && state.click("instance.delete") && state.click("instance.confirm")
+    assert state.action == .Some(.DeleteInstance { id: "pack-1" }) && state.doing == "Deleting"
+}
+
+test "groups are renamed, deleted, folded and joined from the library and the settings" {
+    let state = sample(3)
+    assert state.click("nav.instances") && state.click("group.rename.0") && state.field_text(GROUP_NAME) == "Main"
+    keys(mut state, ["x", "enter"])?
+    assert state.action == .Some(.Group { change: .Rename { old: "Main", name: "x" } })
+    state.group_changed(.Some("taken"))
+    assert state.group_note == "taken" && state.group_step == (.Rename { group: "Main" })
+    state.group_changed(.None)
+    assert state.group_step == .None && !state.click("group.save") && !state.click("group.delete.1") && !state.click("group.confirm")
+    assert state.click("group.delete.0") && state.click("group.confirm") && state.action == .Some(.Group { change: .Delete { group: "Main" } })
+    assert state.click("group.fold.1") && state.action == .Some(.Group { change: .Fold { group: "", folded: true } })
+    assert state.click("instance.1") && state.click("group.up") && state.action == .Some(.Group { change: .Move { id: "pack-1", up: true } })
+    assert state.click("home.settings") && state.click("group.put.1") && state.action == .Some(.Group { change: .Assign { id: "pack-1", group: "" } })
+    assert !state.click("group.new") && state.click("field.group_new")
+    keys(mut state, ["g", "enter"])?
+    assert state.action == .Some(.Group { change: .Assign { id: "pack-1", group: "g" } })
+}
+
+test "reading the library again keeps what isn't saved yet" {
+    let state = sample(1)
+    assert state.click("home.settings") && state.click("set.join_server_on_launch")
+    state.show_library(sample(1).library)
+    assert state.is_on("join_server_on_launch")
+}
+
+test "long texts are broken at spaces, and words that don't fit anywhere" {
+    let cases: Vec<(str, Vec<str>)> = [("", [""]), ("ab cd", ["ab cd"]), ("ab cd ef", ["ab cd", "ef"]), ("a bcdefghij k", ["a", "bcdef", "ghij", "k"]), ("éééééé", ["ééééé", "é"])]
+    for (text, lines) in cases { assert wrapped(text, 5) == lines }
+}
+
+test "Tab goes through the fields that can be edited and wraps around" {
+    let state = sample(1)
+    assert state.click("home.settings")
+    keys(mut state, ["tab"])?
+    assert state.focus == "name" && state.reveal == "name"
+    // The memory fields are off, and so is everything else up to the copy's name.
+    keys(mut state, ["tab", "tab", "tab"])?
+    assert state.focus == COPY_NAME
+    keys(mut state, ["tab"])?
+    assert state.focus == "name"
+    keys(mut state, ["shift-tab", "shift-tab"])?
+    assert state.focus == GROUP_NEW
+    assert state.click("nav.home")
+    keys(mut state, ["tab"])?
+    assert state.focus.is_empty()
+}
+
+test "environment variables are added, replaced and removed" {
+    let state = sample(1)
+    assert state.click("home.settings") && !state.click("field.env_new") && !state.click("env.add") && state.click("set.override_env")
+    for typed in ["B=1", " A = x=y ", "B=2"] { state.texts.insert(ENV_NEW.clone(), typed.clone()); assert state.click("env.add") && state.settings_note.is_empty() }
+    assert state.variables() == [("A", " x=y "), ("B", "2")] && state.field_text(ENV_NEW).is_empty()
+    for bad in ["A", "=x", ""] { state.texts.insert(ENV_NEW.clone(), bad.clone()); assert state.click("env.add") && !state.settings_note.is_empty() && state.variables().len() == 2 }
+    assert state.click("env.remove.0") && state.variables() == [("B", "2")]
+}
+
+test "a mod is searched for, added once at a time, and late answers are dropped" {
+    let state = sample(1)
+    assert state.click("home.mods") && state.click("mod.find") && state.action == .Some(.SearchMods { id: "pack-0", query: "" })
+    let catalog = industrialis.backend.ModCatalog { projects: [industrialis.backend.ModProject { id: "abc", name: "A", author: "b", description: "c", downloads: 1 }] }
+    assert state.click("field.find_mods")
+    keys(mut state, ["x", "enter"])?
+    assert state.action == .Some(.SearchMods { id: "pack-0", query: "x" })
+    state.hear(TaskEvent { id: MODS_SEARCH, news: .Mods { id: "pack-0", query: "", found: catalog.clone() } })
+    assert !state.click("mod.get.abc")
+    state.hear(TaskEvent { id: MODS_SEARCH, news: .Mods { id: "pack-0", query: "x", found: catalog } })
+    assert state.click("mod.get.abc") && state.action == .Some(.GetMod { id: "pack-0", project: "abc" }) && state.locked() && !state.click("mod.get.abc")
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    assert !state.locked() && state.action == .Some(.SearchMods { id: "pack-0", query: "x" })
+}
+
+test "resource packs are removed after asking, and Modernity's are added" {
+    let state = sample(1)
+    assert state.click("home.mods") && state.click("mod.packs") && state.action == .Some(.ListPacks { id: "pack-0" })
+    state.packs = [industrialis.backend.ResourcePack { name: "a.zip", size_bytes: .None, own: false }, industrialis.backend.ResourcePack { name: "b.zip", size_bytes: .Some(1), own: true }]
+    assert !state.click("pack.remove.0") && !state.click("pack.confirm.1") && state.click("pack.remove.1") && state.click("pack.confirm.1") && state.action == .Some(.RemovePack { id: "pack-0", name: "b.zip" })
+    assert state.click("pack.modernity") && state.action == .Some(.FindModernity { id: "pack-0" }) && !state.click("pack.get.0") && !state.click("pack.add")
+    state.games.insert("pack-0", .Running)
+    assert !state.click("pack.confirm.1")
+}
+
+test "a newer finished version is pointed out" {
+    let state = sample(1)
+    let found = [industrialis.backend.PackVersion { version: version.clone(), stable, release_date: "", java8_url: "", java17_url: "" } for (version, stable) in [("3.0-beta", false), ("2.9", true), ("2.8.0", true)]]
+    state.hear(TaskEvent { id: VERSIONS_CHECK, news: .Versions { found } })
+    assert state.newer_for(state.library.instances[0]) == .Some("2.9")
+    for version in ["2.9", "3.0-beta", "1.0", ""] { state.library.instances[0].settings.pack_version = version.clone(); assert state.newer_for(state.library.instances[0]) is .None }
+}
+
+test "the launcher closes after the last game when asked to" {
+    let state = sample(2)
+    state.library.instances[0].settings.quit_after_game_stop = true
+    let over = TaskEvent { id: "pack-0", news: .Ended { problem: .None } }
+    state.hear(over)
+    assert !state.quit
+    state.library.instances[0].settings.override_window = true
+    state.games.insert("pack-1", .Running)
+    state.hear(over)
+    assert !state.quit
+    let _ = state.games.remove("pack-1")
+    state.hear(over)
+    assert state.quit
+}
+
+test "a file is edited line by line, and kept until it's saved or dropped" {
+    let state = sample(2)
+    assert state.click("home.files") && state.action == .Some(.ListFiles { id: "pack-0", dir: "" })
+    state.files = [industrialis.backend.GameFile { name: "config", folder: true, size_bytes: 0, editable: false }, industrialis.backend.GameFile { name: "a.jar", folder: false, size_bytes: 0, editable: false }]
+    assert !state.click("file.open.1") && state.click("file.open.0") && state.files_dir == "config" && state.click("file.up") && state.files_dir.is_empty()
+    let original = "one\r\ntwo\r\nthree"
+    state.file = .Some(OpenFile.new("pack-0", "x.cfg", original))
+    assert !state.click("file.save") && state.click("file.line.0")
+    // Splits a line, joins it again, and goes over the end of the file.
+    keys(mut state, ["left", "enter"])?
+    assert (state.file ?? OpenFile.new("", "", "")).text() == "on\r\ne\r\ntwo\r\nthree"
+    keys(mut state, ["backspace"])?
+    assert (state.file ?? OpenFile.new("", "", "")).text() == original && !state.click("file.save")
+    assert state.click("file.line.0")
+    keys(mut state, ["delete", "down", "down", "end"])?
+    state.insert("!\nfour")
+    assert (state.file ?? OpenFile.new("", "", "")).text() == "onetwo\r\nthree!\r\nfour"
+    keys(mut state, ["x", "ctrl-s"])?
+    assert state.action == .Some(.SaveFile { id: "pack-0", path: "x.cfg" }) && (state.file ?? OpenFile.new("", "", "")).text().ends_with("fourx")
+    state.texts.insert(FILE_SEARCH.clone(), "ONET")
+    assert state.click("file.find") && (state.file ?? OpenFile.new("", "", "")).at == 0
+    // Another instance's files wait for it.
+    assert state.click("nav.home") && state.click("home.next") && state.click("home.files") && state.editing == "pack-0" && state.file.is_some()
+    assert state.click("file.close") && state.file.is_some() && state.click("file.close") && state.file is .None
+}
+
+priv fn open_text(state: LauncherState) -> str { (state.file ?? OpenFile.new("", "", "")).text() }
+
+test "a Forge config is edited as settings" {
+    let state = sample(1)
+    assert state.click("home.files")
+    let original = "general {\r\n    # Whether it runs\r\n    B:on=true\r\n    I:count=5\r\n    S:names <\r\n        a\r\n     >\r\n}\r\n"
+    state.file = .Some(OpenFile.new("pack-0", "x.cfg", original))
+    assert !state.click("file.toggle.0") && state.click("file.mode") && state.click("file.toggle.0")
+    assert open_text(state) == original.replace("on=true", "on=false") && state.click("field.forge.1") && state.field_text("forge.1") == "5"
+    keys(mut state, ["7", "x"])?
+    // Not a number, so the last good one stays.
+    assert open_text(state).contains("I:count=7\r\n") && state.file_note == "Enter a whole number"
+    keys(mut state, ["escape"])?
+    assert state.field_text("forge.1") == "7" && state.file_note.is_empty()
+    assert state.click("file.list.2") && (state.file ?? OpenFile.new("", "", "")).at == 5 && state.field.value == "        a"
+    state.games.insert("pack-0", .Running)
+    assert state.click("file.mode") && !state.click("file.toggle.0") && !state.click("field.forge.1")
+    state.file = .Some(OpenFile.new("pack-0", "x.cfg", "no settings"))
+    assert state.click("file.mode") && state.file_note.contains("as text")
+}
+
+test "a key combination plays an instance, or shows its log" {
+    let state = sample(2)
+    keys(mut state, ["2", "ctrl-3"])?
+    assert state.games.len() == 0
+    keys(mut state, ["ctrl-2"])?
+    assert state.action == .Some(.Play { id: "pack-1" }) && state.selected == 1
+    keys(mut state, ["ctrl-2"])?
+    assert state.tab == .Log && state.editing == "pack-1"
+}
+
+test "what is done to an instance is kept with its steps" {
+    let state = sample(1)
+    state.library.instances[0].settings.pack_version = "2.8.4"
+    state.versions = [version("2.8.4", true)]
+    assert state.click("home.update") && state.click("version.0") && state.tasks[0].title.starts_with("Reinstalling ")
+    for text in ["Downloading 1%", "Downloading 50%", "Unpacking"] { state.hear(TaskEvent { id: INSTALL, news: .Line { text: text.clone() } }) }
+    assert state.tasks[0].lines.len() == 2 && state.tasks[0].lines[0] == "Downloading 50%"
+    assert state.click("nav.tasks") && state.click("task.clear") && state.tasks.len() == 1 && state.click("task.0") && state.task_open == .Some(0)
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .Some("No space") } })
+    assert state.tasks[0].problem == .Some("No space") && state.click("task.clear") && state.tasks.is_empty()
+}
+
+test "launch keys are changed, unless they are taken" {
+    let state = sample(2)
+    assert state.click("nav.preferences")
+    let usual = state.settings.instance_shortcuts.clone()
+    for (typed, works) in [("ctrl-c", false), ("shift-a", false), ("p", false), ("alt-tab", false), ("ctrl-2", usual[1] != .Some("ctrl-2")), ("ctrl-shift-p", true), ("alt-f5", true)] {
+        assert state.click("slot.set.0")
+        state.action = .None
+        let _ = state.press(bloodui.Keystroke.parse("control")?, 0)
+        assert state.slot_waiting.is_some()
+        let _ = state.press(bloodui.Keystroke.parse(typed)?, 0)
+        assert state.action.is_some() == works && state.preferences_note.is_empty() == works && state.slot_waiting.is_none()
+        if !works { continue }
+        let wanted = usual.clone()
+        wanted[0] = .Some(typed.clone())
+        assert state.action == .Some(.UseSlots { slots: wanted })
+    }
+    assert state.click("slot.clear.1") && state.click("slot.reset") && state.action == .Some(.UseSlots { slots: usual })
+}
+
+test "a theme is made with a live preview, and others are fetched one at a time" {
+    let state = sample(1)
+    assert state.click("nav.preferences") && state.click("theme.new") && state.tab == .EditTheme && state.click("theme.save")
+    assert state.action == .Some(.SaveTheme { id: "", name: "", colors: state.settings.tokens() })
+    for (typed, shown) in [("#010203", "#010203"), ("#01", state.settings.tokens().card)] {
+        state.texts.insert("color.card", typed.clone())
+        assert state.tokens().card == shown && state.theme_colors().card == typed
+    }
+    assert state.click("theme.cancel") && state.tokens() == state.settings.tokens() && state.click("theme.browse") && state.action == .Some(.SearchThemes { query: "" })
+    let extension = industrialis.backend.ThemeExtension { publisher: "a", name: "b", version: "1", title: "B", about: "" }
+    state.hear(TaskEvent { id: THEMES_SEARCH, news: .Themes { query: "late", found: [] } })
+    state.hear(TaskEvent { id: THEMES_SEARCH, news: .Themes { query: "", found: [extension.clone()] } })
+    assert state.click("theme.get.0") && state.action == .Some(.GetThemes { extension }) && !state.click("theme.get.0")
+    state.hear(TaskEvent { id: THEMES_SEARCH, news: .GotThemes { themes: [.Null] } })
+    state.hear(TaskEvent { id: THEMES_SEARCH, news: .Ended { problem: .None } })
+    assert state.new_themes.len() == 1 && state.click("theme.get.0") && !state.click("theme.edit.0") && !state.click("theme.delete.0")
+}
+
+test "the launcher's window gets a size it can have" {
+    let state = sample(1)
+    assert state.click("nav.preferences") && state.field_text(WINDOW_W) == "1100"
+    for (typed, works) in [("10", false), ("wide", false), ("1280", true)] {
+        state.action = .None
+        state.texts.insert(WINDOW_W.clone(), typed.clone())
+        assert state.click("window.save") && state.action.is_some() == works && state.preferences_note.is_empty() == works
+        state.preferences_note = ""
+    }
+    assert state.action == .Some(.SaveWindow { window: industrialis.core.LauncherWindowSettings { window_width: 1280 } })
+}
+
+test "config profiles are made, changed, applied and deleted" {
+    let state = sample(1)
+    assert state.click("home.files") && state.click("profile.open") && state.action == .Some(.ListProfiles) && !state.click("profile.new") && !state.click("profile.add")
+    state.profiles = [industrialis.backend.ConfigProfile { name: "A", edits: [] }]
+    assert state.click("profile.show.0")
+    for (field, typed) in [(EDIT_FILE, "f"), (EDIT_KEY, "k"), (EDIT_VALUE, "v")] { state.texts.insert(field.clone(), typed.clone()) }
+    let filled: Vec<industrialis.backend.ConfigProfile> = [industrialis.backend.ConfigProfile { name: "A", edits: [industrialis.backend.ConfigEdit { file: "f", key: "k", value: "v" }] }]
+    assert state.click("profile.add") && state.action == .Some(.SaveProfiles { profiles: filled.clone() }) && state.profiles[0].edits.is_empty()
+    state.profiles = filled.clone()
+    assert state.click("profile.drop.0") && state.action == .Some(.SaveProfiles { profiles: [industrialis.backend.ConfigProfile { name: "A", edits: [] }] })
+    assert state.click("profile.apply.0") && state.action == .Some(.ApplyProfile { id: "pack-0", name: "A" }) && !state.click("profile.confirm.0")
+    assert state.click("profile.delete.0") && state.click("profile.confirm.0") && state.action == .Some(.SaveProfiles { profiles: [] })
+}
+
+test "the launcher's settings and an import are asked for" {
+    let state = sample(1)
+    state.settings.default_java_path = .Some("/java")
+    assert state.click("nav.preferences") && state.field_text(LAUNCHER_JAVA) == "/java" && state.click("theme.use.0") && state.action == .Some(.UseTheme { id: "monochrome" })
+    assert state.click("java.find") && state.action == .Some(.FindJava) && !state.click("java.use.0")
+    state.hear(TaskEvent { id: JAVA_SEARCH, news: .Javas { found: [industrialis.backend.JavaInfo { path: "/j", version: "21", major_version: 21, architecture: "", vendor: "" }] } })
+    assert state.java_note.is_empty() && state.click("java.use.0") && state.action == .Some(.UseJava { path: "/j" })
+    state.texts.insert(PRISM_DIR.clone(), "/prism")
+    assert state.click("nav.instances") && state.click("prism.open") && state.action == .Some(.ListPrism { dir: "/prism" }) && !state.click("prism.import.0")
+    state.prism_dir = "/prism"
+    state.prism = [industrialis.backend.PrismInstance { folder: "a", name: "A", group: "", minecraft: "1.7.10", loader: "", gtnh: true }]
+    assert state.click("prism.import.0") && state.action == .Some(.ImportPrism { dir: "/prism", folder: "a" }) && state.install_busy && !state.click("prism.import.0")
+}
+
+test "the Evangelion field glows, answers the mouse and only paints what changed" {
+    let look = industrialis.core.HexSettings {}
+    assert glow_level(look, 0.5, 0.43, 0.0, .None, []) == UNLIT && glow_level(look, 0.1, 0.9, 0.0, .None, []) == UNLIT
+    assert glow_level(look, 0.1, 0.9, 0.0, .Some((0.1, 0.9)), []) == 0 && glow_level(look, 0.1, 0.9, 0.0, .None, [Ripple { x: 0.1, y: 0.9, age: 0.0 }]) == 0
+    look.mode = .Breach
+    assert glow_level(look, 0.43, 0.48, 0.0, .None, []) == 0 && glow_level(look, 0.95, 0.05, 0.0, .None, []) == UNLIT
+
+    let state = sample(1)
+    state.settings.theme_preset = "evangelion"
+    state.settings.hex_field.style = .Mono
+    let field = HexField {}
+    // Home shows its photograph, between the stripes.
+    field.step(state, 800.0, 600.0, 1000000000)
+    assert field.bands_new && !field.stage_new && state.page_top() == TOOLBAR_HEIGHT + BAND_TOP
+    // The stripes repeat, or they would jump once a second.
+    for i in 0..200 { assert field.bands[0][BMP_HEAD + i * 4] == field.bands[0][BMP_HEAD + (i + 10) * 4] }
+    state.tab = .Mods
+    field.step(state, 800.0, 600.0, 1000000000)
+    assert field.stage_new && field.stage.len() == BMP_HEAD + 718 * 488 * 4
+    field.stage_new = false
+    field.step(state, 800.0, 600.0, 1000000000)
+    assert !field.stage_new
+    let resting = field.levels.clone()
+    let place = bloodui.point(bloodui.px(SIDEBAR_WIDTH + 60.0), bloodui.px(TOOLBAR_HEIGHT + BAND_TOP + 400.0))
+    field.hear(state, .Mouse(.Move(bloodui.MouseMoveEvent { position: place })), 1000000000)
+    field.step(state, 800.0, 600.0, 1000000000)
+    assert field.stage_new && field.levels != resting
+    // Away again, every pixel is what it was.
+    let before = HexField {}
+    before.step(state, 800.0, 600.0, 1000000000)
+    field.hear(state, .Mouse(.Move(bloodui.MouseMoveEvent { position: bloodui.point(bloodui.px(-1.0), bloodui.px(-1.0)) })), 1000000000)
+    field.step(state, 800.0, 600.0, 1000000000)
+    assert field.levels == resting && field.stage == before.stage
+    assert field.moves(state)
+    field.hear(state, .Focus(false), 1000000000)
+    assert !field.moves(state)
+
+    // The spread covers more and more, and then all of it.
+    state.settings.hex_field.mode = .Spread
+    state.settings.hex_field.spread_loop = false
+    let lit: Vec<u64> = []
+    for seconds in [2u64, 5, 20] {
+        field.step(state, 800.0, 600.0, seconds * 1000000000)
+        lit.push([level for level in field.levels if level != UNLIT].len())
+    }
+    assert lit[0] < lit[1] && lit[1] < lit[2] && lit[2] == field.levels.len()
+    assert spread_progress(look, 9.0, false) == 1.0 && spread_progress(look, 9.7, false) < 0.1 && spread_progress(look, 0.0, true) == 0.5
+    state.still = true
+    field.step(state, 800.0, 600.0, 30000000000)
+    field.stage_new = false
+    field.step(state, 800.0, 600.0, 40000000000)
+    assert !field.stage_new && !field.moves(state)
+    state.settings.theme_preset = "default"
+    field.step(state, 800.0, 600.0, 50000000000)
+    assert field.stage.is_empty() && state.page_top() == TOOLBAR_HEIGHT
+}
+
+test "the field's settings are only there with its theme" {
+    let state = sample(1)
+    assert state.click("nav.preferences") && !state.click("hex.mode.breach")
+    state.settings.theme_preset = "evangelion"
+    for (button, wanted) in [("hex.mode.spread", industrialis.core.HexSettings { mode: .Spread }), ("hex.style.mono", industrialis.core.HexSettings { style: .Mono }), ("hex.bands.none", industrialis.core.HexSettings { bands: .Off }), ("hex.curve.ease_out", industrialis.core.HexSettings { spread_curve: .EaseOut }), ("hex.intensity.-10", industrialis.core.HexSettings { intensity: 64 }), ("hex.seconds.1", industrialis.core.HexSettings { spread_seconds: 9 }), ("hex.frame", industrialis.core.HexSettings { frame: false }), ("hex.motion", industrialis.core.HexSettings { reduce_motion: true })] {
+        assert state.click(button) && state.action == .Some(.SaveHex { hex: wanted.clone() })
+    }
+    state.settings.hex_field.labels = true
+    state.settings.hex_field.intensity = 95
+    assert state.click("field.hex_title")
+    let long = ""
+    for _ in 0..50 { long = "${long}é" }
+    state.insert(long)
+    assert state.click("hex.text")
+    let .Some(.SaveHex { hex }) = state.action.clone() else { assert false; return }
+    assert hex.title.char_count() == 40 && plate_lines(hex)[0] == "KESTREL-04" && plate_lines(hex)[2] == "LOAD AT 95% OF LIMIT"
+    assert state.click("hex.intensity.10")
+    let .Some(.SaveHex { hex: hotter }) = state.action.clone() else { assert false; return }
+    assert hotter.intensity == 100
+}

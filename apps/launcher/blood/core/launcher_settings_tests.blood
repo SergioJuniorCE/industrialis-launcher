@@ -1,0 +1,80 @@
+namespace industrialis.core
+
+test "defaults match the shipped launcher" {
+    let s = LauncherSettings {}
+    assert !s.light && s.theme_preset == DEFAULT_THEME_PRESET_ID && s.backup_retention_limit == 10
+    assert s.account_id() is .None && s.instance_shortcuts.len() == LAUNCH_SLOT_COUNT
+    let first = s.instance_shortcuts[0].clone() ?? ""
+    assert first == (if std.os.windows() || std.os.linux() { "ctrl-1" } else { "cmd-1" })
+    for raw in ["nope", "[]", "{}"] { assert parse_launcher_settings_json(raw) == LauncherSettings {} }
+    // The channel stays out of the file until someone picks one.
+    assert !s.to_json().encode().contains("update_channel")
+}
+
+test "the current default account wins over the old field" {
+    let s = parse_launcher_settings_json(r#"{"active_account_id":"legacy"}"#)
+    assert s.account_id() == .Some("legacy")
+    s.default_account_id = .Some("current")
+    assert s.account_id() == .Some("current")
+}
+
+test "shortcuts replace slots by position" {
+    let s = parse_launcher_settings_json(r#"{"instance_shortcuts":["ctrl-shift-l",null,"",7,"alt-f5"]}"#)
+    assert s.instance_shortcuts[0] == .Some("ctrl-shift-l") && s.instance_shortcuts[4] == .Some("alt-f5")
+    for i in 1..4u64 { assert s.instance_shortcuts[i] is .None }
+    assert s.instance_shortcuts[8] == LauncherSettings {}.instance_shortcuts[8]
+    assert parse_launcher_settings_json(s.to_json().encode()) == s
+    assert parse_launcher_settings_json(r#"{"instance_shortcuts":"ctrl-1"}"#) == LauncherSettings {}
+}
+
+test "bad values fall back one field at a time" {
+    let s = parse_launcher_settings_json(r#"{"window_width":1,"window_height":"large","window_material":"unknown","window_tint_opacity":101,"update_channel":"beta","hex_field":{"intensity":200,"spread_seconds":0,"mode":"breach","bands":"none"}}"#)
+    assert s.window == LauncherWindowSettings {} && s.window_material == .Opaque && s.window_tint_opacity == 60
+    assert s.update_channel is .None && s.extra_fields == LauncherSettings {}.extra_fields
+    assert s.hex_field.intensity == 100 && s.hex_field.spread_seconds == 1
+    assert s.hex_field.mode == .Breach && s.hex_field.bands == .Off
+    assert parse_launcher_settings_json(r#"{"hex_field":{"title":"éééééééééééééééééééééééééééééééééééééééééé"}}"#).hex_field.title.len() == HEX_TEXT_LIMIT * 2
+}
+
+test "a full document round trips and keeps unknown fields once" {
+    let s = parse_launcher_settings_json(r##"{"theme_mode":"light","window_material":"mica","window_tint_opacity":40,"update_channel":"nightly","prism_import_prompted":true,"launch_maximized":true,"window_width":1440,"window_height":900,"theme_overrides":{"primary":"#123456","future":{"nested":true}},"custom_theme_presets":[{"id":"x"}],"future_preferences":[1,2]}"##)
+    assert s.light && s.window_material == .Mica && s.update_channel == .Some(.Nightly)
+    assert s.window == LauncherWindowSettings { launch_maximized: true, window_width: 1440, window_height: 900 }
+    assert s.extra_fields.encode() == r#"{"future_preferences":[1,2]}"#
+    let raw = s.to_json().encode()
+    assert parse_launcher_settings_json(raw) == s
+    assert raw.split("\"window_width\"").len() == 2
+}
+
+test "builtin themes are valid and the default is the fallback" {
+    for preset in builtin_presets() { assert preset.dark.is_valid() && preset.light.is_valid() }
+    let fallback = resolve_preset_or_default("nope")
+    assert fallback.id == DEFAULT_THEME_PRESET_ID && fallback.dark.primary == "#f5a524" && fallback.dark.ring == "#f5a524"
+    let tokens = resolve_preset_or_default("monochrome").dark.clone()
+    tokens.apply_overrides(std.json.Value.parse(r##"{"background":"#ffffff","accent":"","future":"#111111","card":7}"##)?)
+    assert tokens.background == "#ffffff" && tokens.accent == "#262626" && tokens.card == "#141414"
+}
+
+test "colors and radii are checked in full" {
+    for good in ["#abc", "#0a0a0a", "#0a0a0aff"] { assert validate_hex_color(good) }
+    for bad in ["red", "#12", "#12345", "#gggggg", ""] { assert !validate_hex_color(bad) }
+    for good in ["0.375rem", "12px", "0px"] { assert validate_radius(good) }
+    for bad in ["bad", "rem", ".5px", "1.2.3px", "1em"] { assert !validate_radius(bad) }
+}
+
+test "VS Code colors map to opaque tokens" {
+    let doc = std.json.Value.parse(r##"{"colors":{"editor.background":"#282a36","editor.foreground":"#f8f8f2","button.background":"#bd93f9","list.activeSelectionBackground":"#ffffff20"}}"##)?
+    let t = convert_vscode_theme(doc, true)
+    assert t.background == "#282a36" && t.primary == "#bd93f9" && t.primary_foreground == "#000000"
+    assert t.is_valid()
+    assert opaque_color("#abc", "#000000") == .Some("#aabbcc")
+    assert opaque_color("#💩", "#000000") is .None
+    assert convert_vscode_theme(std.json.Value.parse("{}")?, false).is_valid()
+    assert is_dark_ui_theme("vs-dark") && !is_dark_ui_theme("hc-light")
+}
+
+test "the player's own themes are used, and choosing another drops only the colors" {
+    let s = parse_launcher_settings_json(r##"{"theme_preset":"mine","custom_theme_presets":[{"id":"bad","dark":{"card":"red"}},{"id":"mine","name":"Mine","dark":{"primary":"#123456","future":1},"light":{}}],"theme_overrides":{"card":"#010203","future":{"a":1}}}"##)
+    assert s.presets().len() == builtin_presets().len() + 1 && s.tokens().primary == "#123456" && s.tokens().card == "#010203"
+    assert without_tokens(s.theme_overrides).encode() == r#"{"future":{"a":1}}"#
+}

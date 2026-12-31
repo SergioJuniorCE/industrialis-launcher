@@ -1,0 +1,122 @@
+/// The account list. Offline accounts are made here; signing in with Microsoft stays with the Rust launcher.
+namespace industrialis.backend
+
+pub struct Account {
+    pub id: str
+    pub offline: bool
+    pub username: str
+    pub uuid: str
+}
+
+/// `.None` for a row this version doesn't understand.
+priv fn parse_account(row: std.json.Value) -> Option<Account> {
+    let .Some(id) = text_at(row, ["id"]) else { return .None }
+    if row.get_view("format_version") is .Some(version) {
+        let kind = text_at(row, ["account_type"]) ?? ""
+        if version.as_u64() != .Some(3u64) || (kind != "msa" && kind != "offline") { return .None }
+        return .Some(Account {
+            id, offline: kind == "offline"
+            username: text_at(row, ["minecraft_profile", "name"]) ?? "", uuid: text_at(row, ["minecraft_profile", "id"]) ?? ""
+        })
+    }
+    // Launchers before version 3 only had Microsoft accounts.
+    if row.get_view("refresh_token") is .None { return .None }
+    .Some(Account { id, offline: false, username: text_at(row, ["username"]) ?? "", uuid: text_at(row, ["uuid"]) ?? "" })
+}
+
+pub fn load_accounts(paths: LauncherPaths) -> Vec<Account> needs { std.sys.Fs } fails { BackendError } {
+    let found: Vec<Account> = []
+    for row in account_rows(paths)? { if parse_account(row) is .Some(account) { found.push(account) } }
+    found
+}
+
+priv fn accounts_path(paths: LauncherPaths) -> str { std.path.join(paths.base, "accounts.json") }
+
+/// As saved, with the rows and fields this version doesn't know.
+pub fn account_rows(paths: LauncherPaths) -> Vec<std.json.Value> needs { std.sys.Fs } fails { BackendError } {
+    let path = accounts_path(paths)
+    let found: Vec<std.json.Value> = []
+    if !is_file(path) { return found }
+    let raw = std.sys.Fs.read_text(path) catch { _ => fail BackendError { message: "Could not read $path. The original file has been kept." } }
+    let doc = std.json.Value.parse(raw) catch { _ => fail BackendError { message: "Invalid JSON in $path. The original file has been kept." } }
+    let .List { items } = doc else { fail BackendError { message: "Expected an array in $path. The original file has been kept." } }
+    for i in 0..items.len() { found.push(items[i].clone()) }
+    found
+}
+
+/// The id Minecraft itself gives an offline player, so worlds recognise them.
+priv fn offline_uuid(name: str) -> str {
+    let digest = std.crypto.md5(std.bytes.of_str("OfflinePlayer:$name").view_of())
+    digest[6] = (digest[6] & 0x0f) | 0x30
+    digest[8] = (digest[8] & 0x3f) | 0x80
+    let hex = std.enc.hex_str(digest)
+    "${hex[0..8]}-${hex[8..12]}-${hex[12..16]}-${hex[16..20]}-${hex[20..32]}"
+}
+
+priv fn valid_username(name: str) -> bool {
+    if name.is_empty() || name.len() > 16 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(is_digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95) { return false }
+    }
+    true
+}
+
+/// Adds an offline account and makes it the default.
+pub fn create_offline_account(paths: LauncherPaths, username: str) needs { std.sys.Fs, std.sys.Random } fails { BackendError } {
+    let name = username.trim()
+    if !valid_username(name) { fail BackendError { message: "A username has 1 to 16 characters: letters, numbers and underscores." } }
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = account_rows(paths)?
+    for row in rows {
+        if parse_account(row) is .Some(account) { if account.offline && account.username.lower() == name.lower() { fail BackendError { message: "There is already an offline account named ${account.username}." } } }
+    }
+    let id = std.Uuid.v4() catch { std.os.Errno { .. } => fail BackendError { message: "The system has no random numbers." } }
+    let profile = std.json.object()
+    profile.push("id", .Str { value: offline_uuid(name) })
+    profile.push("name", .Str { value: name })
+    let row = std.json.object()
+    row.push("format_version", std.json.Value.from_u64(3))
+    row.push("account_type", .Str { value: "offline" })
+    row.push("id", .Str { value: id.text() })
+    row.push("minecraft_profile", profile.finish())
+    rows.push(row.finish())
+    write_document(accounts_path(paths), .List { items: rows.items })?
+    let _ = change_launcher_settings(paths) { mut settings => settings.default_account_id = .Some(id.text()); settings.active_account_id = .None }?
+}
+
+pub fn set_default_account(paths: LauncherPaths, id: str) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let _ = change_launcher_settings(paths) { mut settings => settings.default_account_id = .Some(id.clone()); settings.active_account_id = .None }?
+}
+
+/// Forgets an account, with its sign-in if it has one.
+pub fn remove_account(paths: LauncherPaths, id: str) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let kept: Vec<std.json.Value> = []
+    for row in account_rows(paths)? { if parse_account(row) is .Some(account) { if account.id == id { continue } }; kept.push(row.clone()) }
+    // The default goes first: failing in between leaves no default instead of one that points nowhere.
+    let _ = change_launcher_settings(paths) { mut settings =>
+        // A removed default must not bring back the one under the old name.
+        if settings.default_account_id == .Some(id.clone()) { settings.default_account_id = .None; settings.active_account_id = .None }
+        if settings.active_account_id == .Some(id.clone()) { settings.active_account_id = .None }
+    }?
+    write_document(accounts_path(paths), .List { items: kept.items })?
+}
+
+/// The instance's own account, then the launcher's default, then the only one there is.
+pub fn choose_account(settings: industrialis.core.InstanceSettings, launcher: industrialis.core.LauncherSettings, accounts: Vec<Account>) -> Account fails { BackendError } {
+    if accounts.is_empty() { fail BackendError { message: "Add an account in Accounts before launching." } }
+    if settings.override_account {
+        if settings.account_id is .Some(wanted) {
+            for account in accounts { if account.id == wanted { return account.clone() } }
+            fail BackendError { message: "The account selected in instance settings was not found." }
+        }
+    }
+    if launcher.account_id() is .Some(wanted) { for account in accounts { if account.id == wanted { return account.clone() } } }
+    if accounts.len() == 1 { return accounts[0].clone() }
+    fail BackendError { message: "Set a default account in Accounts before launching." }
+}

@@ -1,0 +1,37 @@
+namespace industrialis.backend
+
+pub struct LauncherPaths { pub base: str }
+
+/// `INDUSTRIALIS_DATA_DIR`, else the folder the OS keeps app settings in.
+pub fn LauncherPaths.system() -> LauncherPaths needs { std.sys.Env } {
+    if env_dir("INDUSTRIALIS_DATA_DIR") is .Some(dir) { return LauncherPaths { base: dir } }
+    let config: Option<str> = if std.os.windows() {
+        env_dir("APPDATA")
+    } else if std.os.linux() {
+        if env_dir("XDG_CONFIG_HOME") is .Some(dir) { .Some(dir) } else { home_dir(".config") }
+    } else { home_dir("Library/Application Support") }
+    let base = if config is .Some(dir) { std.path.join(dir, "industrialis-launcher") } else { "industrialis-launcher" }
+    LauncherPaths { base }
+}
+
+priv fn env_dir(name: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(dir) = std.sys.Env.var(name) else { return .None }
+    if dir.is_empty() { .None } else { .Some(dir) }
+}
+
+priv fn home_dir(child: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(home) = env_dir("HOME") else { return .None }
+    .Some(std.path.join(home, child))
+}
+
+pub fn LauncherPaths.instances_dir(p: LauncherPaths) -> str { std.path.join(p.base, "instances") }
+/// `id` must be a folder name from [[known_instance_ids]], never text a user or a document supplied.
+pub fn LauncherPaths.instance_dir(p: LauncherPaths, id: str) -> str { std.path.join(p.instances_dir(), id) }
+pub fn LauncherPaths.settings_path(p: LauncherPaths, id: str) -> str { std.path.join(p.instance_dir(id), "instance.json") }
+pub fn LauncherPaths.groups_path(p: LauncherPaths) -> str { std.path.join(p.instances_dir(), "instgroups.json") }
+pub fn LauncherPaths.launcher_settings_path(p: LauncherPaths) -> str { std.path.join(p.base, "launcher-settings.json") }
+pub fn LauncherPaths.instance_sync_path(p: LauncherPaths) -> str { std.path.join(p.base, "instance-sync.json") }
+pub fn LauncherPaths.config_profiles_path(p: LauncherPaths) -> str { std.path.join(p.base, "config-profiles.json") }
+pub fn LauncherPaths.pack_cache_dir(p: LauncherPaths) -> str { std.path.join(p.base, "pack-cache") }
+pub fn LauncherPaths.running_games_path(p: LauncherPaths) -> str { std.path.join(p.base, "running-game-pids.json") }
+pub fn LauncherPaths.console_log_path(p: LauncherPaths, id: str) -> str { std.path.join(p.instance_dir(id), "console.log") }

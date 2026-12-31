@@ -1,0 +1,11 @@
+/// The Rust CLI's commands, for checking the backend without the launcher window.
+Package {
+    name: "industrialis.cli"
+    version: "0.1.0"
+    entry: "industrialis.cli.main"
+    deps: [
+        Dep { name: "industrialis.core", source: .Path { path: "../core" } },
+        Dep { name: "industrialis.backend", source: .Path { path: "../backend" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+    ]
+}

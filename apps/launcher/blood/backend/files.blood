@@ -1,0 +1,72 @@
+/// Looking through the game's folder of an instance, and reading and writing its text files.
+namespace industrialis.backend
+
+const TEXT_LIMIT: u64 = 2 * MB
+
+pub struct GameFile {
+    pub name: str
+    pub folder: bool
+    pub size_bytes: u64
+    /// The launcher can show it as text and change it.
+    pub editable: bool
+}
+
+/// The folders, then the files, of `.minecraft/dir`. Links are left out.
+pub fn list_game_files(paths: LauncherPaths, id: str, dir: str) -> Vec<GameFile> needs { std.sys.Fs } fails { BackendError } {
+    let path = game_path(paths, id, dir)?
+    let found: Vec<GameFile> = []
+    // A new instance has no such folder until it's first played.
+    if kind_of(path) is .None { return found }
+    for entry in list_dir(path)? {
+        if entry.kind != .Dir && entry.kind != .File { continue }
+        let rel = if dir.is_empty() { entry.name.clone() } else { "$dir/${entry.name}" }
+        let stat: Option<std.sys.Stat> = try { std.sys.Fs.lstat(std.path.join(path, entry.name))? }
+        let size = if stat is .Some(known) { known.len } else { 0 }
+        found.push(GameFile { name: entry.name.clone(), folder: entry.kind == .Dir, size_bytes: size, editable: entry.kind == .File && size <= TEXT_LIMIT && is_text(rel) })
+    }
+    found.sort_by_key(|file| (!file.folder, file.name.lower(), file.name.clone()))
+    found
+}
+
+pub fn read_game_file(paths: LauncherPaths, id: str, rel: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    if !is_text(rel) { fail BackendError { message: "This file can't be edited here." } }
+    let path = game_path(paths, id, rel)?
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail BackendError { message: "$rel is gone." } }
+    if stat.kind != .File || stat.len > TEXT_LIMIT { fail BackendError { message: "This file is too large to edit here." } }
+    let raw = read_bytes(path)?
+    let text = std.bytes.to_str(raw.view_of()) catch { std.Malformed => fail BackendError { message: "This file isn't text, or not in UTF-8." } }
+    text.clone()
+}
+
+/// Saves unless the file no longer says `before`, which it said when it was opened.
+pub fn write_game_file(paths: LauncherPaths, id: str, rel: str, before: str, content: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    refuse_running(paths, id)?
+    if content.len() > TEXT_LIMIT { fail BackendError { message: "This is too large to save from here." } }
+    if read_game_file(paths, id, rel)? != before { fail BackendError { message: "Something else changed this file since you opened it. Your text is still here, but nothing was saved." } }
+    let raw = std.bytes.of_str(content)
+    // Launching puts the player's saved copy back over the game's, so that has to change too, and first.
+    let kept = unlinked(paths.instance_dir(id), "persistent-minecraft/$rel")?
+    if is_file(kept) { write_if_changed(kept, raw)? }
+    write_if_changed(game_path(paths, id, rel)?, raw)?
+}
+
+/// Shows `.minecraft/dir` in the system's file manager.
+pub fn open_game_folder(paths: LauncherPaths, id: str, dir: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } {
+    let _ = game_path(paths, id, dir)?
+    show_folder(paths, id, if dir.is_empty() { ".minecraft" } else { ".minecraft/$dir" })?
+}
+
+priv fn game_path(paths: LauncherPaths, id: str, rel: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    if escapes(rel) { fail BackendError { message: "$rel is outside the game's folder." } }
+    unlinked(paths.instance_dir(id), if rel.is_empty() { ".minecraft" } else { ".minecraft/$rel" })?
+}
+
+/// Worlds and mods aren't text, and the pack puts its version back anyway.
+priv fn is_text(rel: str) -> bool {
+    let name = rel.lower()
+    for dir in ["saves", "assets", "logs", "crash-reports", "mods"] { if name == dir || name.starts_with("$dir/") { return false } }
+    for ending in [".jar", ".zip", ".png", ".jpg", ".dat", ".gz", ".ogg", ".class"] { if name.ends_with(ending) { return false } }
+    name != "config/$VERSION_LABEL"
+}

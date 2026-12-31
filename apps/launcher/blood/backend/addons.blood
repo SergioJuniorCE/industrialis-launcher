@@ -1,0 +1,60 @@
+/// Mods made for GTNH that the pack doesn't ship. They aren't on Modrinth, so each version that fits is named here, as in
+/// the Rust launcher.
+namespace industrialis.backend
+
+pub struct Addon {
+    pub name: str
+    pub about: str
+    /// The mod, then the libraries it needs: the project on GitHub, how its files are named, and the release.
+    priv files: Vec<(str, str, str)>
+}
+
+priv fn rates(tag: str) -> Addon { Addon { name: "GTNHRates", about: "Shows machine and recipe rates in tooltips.", files: [("Sladki/GTNHRates", "gtnhrates", tag.clone())] } }
+
+/// What's offered for an instance's GTNH version.
+pub fn addons_for(pack_version: str) -> Vec<Addon> {
+    if pack_version.starts_with("2.9.") {
+        let libraries: Vec<(str, str, str)> = [("GTNotLeisure/GT-Not-Leisure", "sciencenotleisure", "0.2.7"), ("GTNotLeisure/GTNLLib", "gtnllib", "1.1.8"), ("GTNotLeisure/BetterQuestingAPI", "bqapi", "1.1.4")]
+        return [Addon { name: "GTNotLeisure", about: "Adds machines and multiblocks.", files: libraries }, rates("1.12.0-2.9")]
+    }
+    if pack_version.starts_with("2.8.") { return [rates("1.11.0-2.8.4"), Addon { name: "Bandit", about: "Mines a whole ore vein with one key.", files: [("ElytraServers/Bandit-Legacy", "bandit", "1.1.15")] }] }
+    []
+}
+
+/// Whether some version of it is among the instance's mods.
+pub fn Addon.is_among(addon: Addon, mods: Vec<InstalledMod>) -> bool {
+    for entry in mods { if project_of(entry.name()) == addon.files[0].1 { return true } }
+    false
+}
+
+/// Adds the mod and those of its libraries that aren't there, all or none.
+pub fn add_addon(paths: LauncherPaths, id: str, name: str) needs { http.Client, std.sys.Fs, std.sys.Process, Kernel, LaunchLog } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    refuse_running(paths, id)?
+    let version = load_instance(paths, id)?.settings.pack_version
+    let there = list_mods(paths, id)?
+    let writes: Vec<(str, Vec<u8>)> = []
+    for addon in addons_for(version) {
+        if addon.name != name { continue }
+        if addon.is_among(there) { fail BackendError { message: "$name is already there. Remove it first to add another version." } }
+        for (repo, prefix, tag) in addon.files {
+            if [project_of(entry.name()) for entry in there].contains(prefix) { continue }
+            let wanted = "$prefix-$tag.jar"
+            LaunchLog.line("Downloading $wanted…")
+            let body = fetch("https://api.github.com/repos/$repo/releases/tags/$tag", 8 * MB)?
+            let doc: Option<std.json.Value> = try { std.json.Value.parse(std.text.from_utf8_lossy(body.view_of()))? }
+            let found: Option<ReleaseFile> = .None
+            for asset in list_at(doc ?? .Null, "assets") { if text_at(asset, ["name"]) == .Some(wanted.clone()) { found = release_file(asset, "https://github.com/$repo", tag) } }
+            let .Some(file) = found else { fail BackendError { message: "$wanted can't be downloaded any more, or has no checksum. Nothing was added." } }
+            let raw = download_release(file)?
+            writes.push(("persistent-minecraft/.industrialis-content/mods/$wanted.json", source_note("https://github.com/$repo", tag, file.url, raw, .None, "", "", "")))
+            writes.push(("persistent-minecraft/mods/$wanted", raw))
+        }
+    }
+    if writes.is_empty() { fail BackendError { message: "$name isn't offered for GTNH $version." } }
+    refuse_running(paths, id)?
+    place_files(paths.instance_dir(id), writes)?
+}
+
+/// `gtnhrates` of `gtnhrates-1.11.0-2.9-daily523.jar`. Builds are named too freely for [[mod_identity]].
+priv fn project_of(filename: str) -> str { filename.lower().replace("_", "-").split("-")[0].clone() }

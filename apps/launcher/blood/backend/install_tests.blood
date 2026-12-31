@@ -1,0 +1,125 @@
+namespace industrialis.backend
+
+/// Lets a stub answer each range of an address differently: `url` with `range` sent becomes `url?range`.
+priv fn by_range(req: http.ClientRequest) -> http.ClientRequest {
+    let out = req.clone()
+    if req.headers.get("range") is .Some(range) { out.url = "${req.url}?$range" }
+    out
+}
+
+layer ByRange: http.Client needs { http.Client } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } { http.Client.open(by_range(req))? }
+    fn read_body(mut handle: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } { http.Client.read_body(mut handle, max_bytes)? }
+    fn close_body(move handle: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move handle)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse, http.ClientError>> {
+        let asked: Vec<http.ClientRequest> = []
+        for req in reqs { asked.push(by_range(req)) }
+        http.Client.execute_all(asked.view_of(), max_in_flight)
+    }
+}
+
+const PACK_URL: str = "https://x.test/pack.zip"
+
+/// Serves the catalog, and the pack from `from` to its end as it says in `total` bytes.
+priv fn pack_server(pack: Vec<u8>, total: u64) -> http.ClientStubConfig fails { http.InvalidHeader } {
+    let catalog = r#"{"2.8.4":{"title":"Stable release","releaseDate":"2025/12/23","mmc":{"java8Url":"","java17_2XUrl":"https://x.test/pack.zip"}},"2.9.0-beta-1":{"title":"Beta release"}}"#
+    let config = web(Map.new()).with_route(http.StubRoute.text(.Get, .Url { url: VERSIONS_URL }, 200u16, catalog))
+    let parts: Vec<(u64, u64)> = [(0, 1), (0, pack.len())]
+    for (from, to) in parts {
+        let headers = http.ClientHeaders.new()
+        headers.set("content-range", "bytes $from-${to - 1}/$total")?
+        config = config.with_route(http.StubRoute.ok(.Get, .Url { url: "$PACK_URL?bytes=$from-${to - 1}" }, 206u16, headers, pack[from..to].to_vec()))
+    }
+    config
+}
+
+priv fn zipped(files: Vec<(str, str)>) -> Vec<u8> fails { zip.Error } {
+    let archive = zip.Archive.new()
+    for (path, content) in files { archive.put(path, std.bytes.of_str(content).view_of(), .Deflated)? }
+    archive.to_bytes()
+}
+
+priv fn sample_pack() -> Vec<u8> fails { zip.Error } {
+    zipped([("GTNH/mmc-pack.json", "{}"), ("GTNH/config/$VERSION_LABEL", "GTNH 2.8.4"), ("GTNH/config/$VERSION_CONFIG", "general {\n    B:Other=1\n    S:ModPackVersion=2.8.4\n}\n"), ("GTNH/.minecraft/mods/A-1.jar", "mod")])?
+}
+
+test "a pack becomes an instance, and the next install uses the copy kept" {
+    let pack = sample_pack()?
+    let paths = LauncherPaths { base: "/p" }
+    let entry = "/p/pack-cache/2.8.4__java17+"
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent } {
+        put("/p/pack-cache/2.0__java8/meta.json", "{}")?
+        put("/p/pack-cache/notes/mine.txt", "keep")?
+        provide { http.Client.Stub(pack_server(pack, pack.len())?), ByRange } { install_pack(paths, "GT NH", "2.8.4", "java21", "", "")? }
+        // An unreadable old copy goes; a folder that isn't the cache's own stays.
+        assert kind_of("/p/pack-cache/2.0__java8") is .None && is_file("/p/pack-cache/notes/mine.txt")
+        assert known_instance_ids(paths)? == ["GT_NH"]
+        let info = load_instance(paths, "GT_NH")?
+        assert info.settings.name == "GTNH 2.8.4" && info.settings.pack_version == "2.8.4" && info.settings.pack_java_type == "java17+"
+        assert info.settings.cached_size_bytes > 0
+        let dir = paths.instance_dir("GT_NH")
+        assert std.sys.Fs.read_text("$dir/.minecraft/mods/A-1.jar")? == "mod"
+        assert std.sys.Fs.read_text("$dir/.minecraft/config/$VERSION_LABEL")? == "GTNH 2.8.4"
+        let markers = load_markers(dir)
+        assert merged(markers.label) == "GTNH 2.8.4" && merged(markers.config) == "general {\n    S:ModPackVersion=2.8.4\n}\n" && markers.coremod.is_empty()
+        assert kind_of("/p/pack-cache/.tmp") is .None && is_file("$entry/pack/mmc-pack.json")
+
+        assert new_instance_id(paths, "2.8.4") == "GTNH-2.8.4"
+        // Asking for the pack itself would now be a 404.
+        provide { http.Client.Stub(pack_server([0u8], 1)?) } {
+            install_pack(paths, "GTNH-2.8.4", "2.8.4", "java17+", " Mine ", "Tech")?
+            let named = load_instance(paths, "GTNH-2.8.4")?
+            assert named.settings.name == "Mine" && load_groups(paths, known_instance_ids(paths)?)?.group_of("GTNH-2.8.4") == "Tech"
+            assert new_instance_id(paths, "2.8.4") == "GTNH-2.8.4-2"
+            for (id, version, java) in [("GT NH", "2.8.4", "java17+"), ("..", "2.8.4", "java17+"), (" ", "2.8.4", "java17+"), ("b", "9.9", "java17+"), ("b", "2.8.4", "java8"), ("b", "2.8.4", "cobol")] {
+                assert (try install_pack(paths, id, version, java, "", "")) is .Err(_)
+            }
+        }
+        assert known_instance_ids(paths)?.len() == 2
+    }
+}
+
+test "a bad download leaves nothing behind" {
+    let good = sample_pack()?
+    let broken = good.clone()
+    for i in 40..80 { broken[i] = 0u8 }
+    let cases: Vec<(Vec<u8>, u64, str)> = [
+        (zipped([("mmc-pack.json", "{}"), ("a/../../evil.txt", "x")])?, 0, "unsafe path"), (zipped([("mmc-pack.json", "{}"), ("C:/evil.txt", "x")])?, 0, "unsafe path"),
+        (zipped([("readme.txt", "no manifest")])?, 0, "no mmc-pack.json"), (broken, 0, "damaged"), (good, 5 * GB, "unexpected size"),
+    ]
+    for (pack, claimed, problem) in cases {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(pack_server(pack, if claimed == 0 { pack.len() } else { claimed })?), ByRange } {
+            let ran = try install_pack(LauncherPaths { base: "/p" }, "a", "2.8.4", "java17+", "", "")
+            let .Err(e) = ran else { assert false; return }
+            assert e.message.contains(problem)
+            assert kind_of("/p/instances/a") is .None && kind_of("/p/pack-cache/.tmp") is .None && kind_of("/p/pack-cache/2.8.4__java17+") is .None
+            assert kind_of("/evil.txt") is .None && kind_of("/p/evil.txt") is .None && kind_of("/p/pack-cache/evil.txt") is .None
+        }
+    }
+}
+
+test "a pack is unpacked in parts" {
+    let files: Vec<(str, str)> = []
+    for i in 0..PART_ENTRIES + 500 { files.push(("dir${i % 7}/file$i.txt", "content $i")) }
+    let whole = zipped(files)?
+    provide { std.sys.MemFs, std.tasks.PoolTasks, LaunchLog.Silent } {
+        std.sys.Fs.make_dir_all("/w/out")?
+        std.sys.Fs.write("/w/pack.zip", whole.clone())?
+        unpack("/w/pack.zip", "/w/out")?
+        let found: Vec<str> = []
+        tree_files("/w/out", "", mut found)?
+        assert found.len() == PART_ENTRIES + 500
+        for i in [0u64, PART_ENTRIES - 1, PART_ENTRIES, PART_ENTRIES + 499] { assert text_of("/w/out/dir${i % 7}/file$i.txt") == "content $i" }
+        // Cut off, and with a byte changed in the second part.
+        for cut in [true, false] {
+            let bad = if cut { whole[0..whole.len() - 30].to_vec() } else { whole.clone() }
+            if !cut { let at = whole.len() * 6 / 10; bad[at] = bad[at] ^ 0xFF }
+            std.sys.Fs.write("/w/bad.zip", bad)?
+            assert (try unpack("/w/bad.zip", "/w/out")) is .Err(_)
+        }
+    }
+    // Sizes decide too: 10 MB files come two at most, and a bigger one alone.
+    let sized: Vec<TableEntry> = [TableEntry { from: 0, to: 0, offset: 0 }, TableEntry { from: 0, to: 0, offset: 7 * MB }, TableEntry { from: 0, to: 0, offset: 14 * MB }, TableEntry { from: 0, to: 0, offset: 60 * MB }]
+    let parts = parts_of(sized, 61 * MB)
+    assert parts.len() == 3 && parts[0].last == 2 && parts[1].from == 14 * MB && parts[1].to == 60 * MB && parts[2].to == 61 * MB
+}

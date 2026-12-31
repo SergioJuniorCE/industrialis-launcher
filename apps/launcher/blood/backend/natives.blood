@@ -1,0 +1,40 @@
+namespace industrialis.backend
+
+const NATIVE_LIMIT: u64 = 64 * MB
+
+/// Unpacks a jar of platform libraries into `directory`, leaving out signatures and `excludes`.
+/// Every name is checked before anything is written: a jar must not be able to place files elsewhere.
+priv fn extract_natives(jar: str, directory: str, excludes: Vec<str>) needs { std.sys.Fs } fails { BackendError } {
+    let bytes = std.sys.Fs.read(jar) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $jar." } }
+    let options = zip.Options { max_entry_bytes: NATIVE_LIMIT, max_inflated_bytes: NATIVE_LIMIT, max_inflate_bytes: NATIVE_LIMIT }
+    let archive = zip.Archive.from_bytes_with(bytes.view_of(), options) catch { _ => fail BackendError { message: "$jar is not a readable jar." } }
+    let wanted: Vec<(u64, str)> = []
+    let listed = archive.entries()
+    for i in 0..listed.len() {
+        let name = listed[i].path.replace("\\", "/")
+        if escapes(name) { fail BackendError { message: "Native archive contains an unsafe path" } }
+        // The Unix file type, for archives made on Unix.
+        if (listed[i].external_attrs >> 28) == 10 { fail BackendError { message: "Native archive contains a symlink" } }
+        let skip = name.ends_with("/") || name.starts_with("META-INF/")
+        for prefix in excludes { if name.starts_with(prefix) { skip = true } }
+        if !skip { wanted.push((i, name)) }
+    }
+    for (index, name) in wanted {
+        let path = directory.clone()
+        for part in name.split("/") {
+            path = std.path.join(path, part)
+            // Writing through a link would leave the folder.
+            let stat: Option<std.sys.Stat> = try { std.sys.Fs.lstat(path)? }
+            if stat is .Some(found) && found.kind == .Symlink { fail BackendError { message: "Native destination contains a symlink" } }
+        }
+        let content = archive.bytes_at(index, options) catch { _ => fail BackendError { message: "Could not unpack $name from $jar." } }
+        let same: Option<bool> = try { std.sys.Fs.read(path)? == content }
+        // A running game keeps its libraries open, so don't replace what is already right.
+        if same == .Some(true) { continue }
+        let wrote: Option<()> = try {
+            std.sys.Fs.make_dir_all(std.path.parent_in(.Posix, path)?)?
+            std.sys.Fs.write_atomic(path, content.view_of())?
+        }
+        if wrote is .None { fail BackendError { message: "Could not write $path." } }
+    }
+}

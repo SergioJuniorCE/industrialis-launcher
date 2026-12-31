@@ -1,0 +1,375 @@
+/// Moves an instance to another pack version, or puts a fresh copy of its own in place. The new version is built beside
+/// the old one, which stays as it was until the two are swapped. The folders used for that are the Rust launcher's.
+namespace industrialis.backend
+
+const KEPT_BACKUPS: u64 = 2
+/// What an instance keeps from its `.minecraft`.
+const PLAYER_FILES: [str; 19] = ["backups", "ESM", "journeymap", "resourcepacks", "saves", "schematics", "screenshots", "shaderpacks", "TCNodeTracker", "visualprospecting", "serverutilities",
+    "shaders.properties", "BotaniaVars.dat", "localconfig.cfg", "options.txt", "optionsnf.txt", "optionsof.txt", "optionsshaders.txt", "servers.dat"]
+/// The configs that also survive a reinstall, which resets the others.
+const PLAYER_CONFIGS: [str; 6] = ["vendingmachine/favourites", "GregTech/Pollution.cfg", "txloader/load/minecraft/sounds/music/menu", "gtnhintergalactic.cfg", "lwjgl3ify.cfg", "tectech.cfg"]
+const TEXT_FILES: Vec<str> = ["cfg", "properties", "txt", "json", "zs", "ini", "toml", "yml", "yaml", "csv", "lang", "xml", "conf"]
+
+/// Moves `id` to `version`. An update keeps the configs and scripts the player changed; a reinstall resets them.
+/// An empty `java_type` keeps the instance's. The caller holds the profile's claim and runs one install at a time.
+/// With `beside` the old version stays an instance of its own, and the new one goes next to it with a copy of the worlds.
+/// The new version does without the player's own mods in `dropped`, named by their identities.
+pub fn change_pack(paths: LauncherPaths, id: str, version: str, java_type: str, reinstall: bool, beside: bool, dropped: Vec<str>)
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, Kernel, LaunchLog } fails { BackendError } {
+    let info = changeable_instance(paths, id)?
+    let old = paths.instance_dir(id)
+    let root = pack_root(old) ?? old
+    let own = [entry.identity.clone() for entry in mods_in(mod_dirs(old)[1], true)? if entry.enabled]
+    for name in dropped { if !own.contains(name) { fail BackendError { message: "None of your own mods that are on is named $name." } } }
+    refuse_links(old, "an update would lose")?
+    let old_java = installed_java(info.settings, paths, id, root)?
+    let java = wanted_java(java_type, old_java)?
+
+    let work = std.path.join(paths.pack_cache_dir(), ".tmp")
+    clear_dir(work)?
+    defer { let _ = try clear_dir(work) }
+    let baseline: Option<str> = if reinstall { .None } else { installed_pack(paths, work, info.settings.pack_version, old_java)? }
+    let pack = cached_pack(paths, work, version, java, baseline.clone() ?? "")?
+    let built = std.path.join(work, "instance")
+    let files: Vec<(str, str)> = []
+    plan_copy(pack, built, mut files)?
+    copy_all(files, false, "Setting up pack $version…")?
+    prepare_configs(built, true)?
+    save_markers(built)?
+
+    let kept: Vec<(str, str)> = []
+    for name in ["instance.json", "persistent-minecraft"] { plan_kept(old, built, name, mut kept)? }
+    for entry in entries(old) { if entry.name.starts_with("instance-icon") { plan_kept(old, built, entry.name, mut kept)? } }
+    let old_game = std.path.join(root, ".minecraft")
+    let game = std.path.join(built, ".minecraft")
+    for name in PLAYER_FILES { plan_kept(old_game, game, name, mut kept)? }
+    if reinstall { for name in PLAYER_CONFIGS { plan_kept(old_game, game, "config/$name", mut kept)? } }
+    copy_all(kept, true, "Copying your worlds and settings…")?
+    if !reinstall { for tree in ["config", "scripts"] { merge_tree(old_game, game, baseline, tree)? } }
+
+    drop_mods(built, dropped)?
+    restore_custom_mods(built, info.settings.disabled_mods)?
+    // An old saved label would show the old version in the game.
+    let label = std.path.join(built, "persistent-minecraft/config/$VERSION_LABEL")
+    if is_file(label) { std.sys.Fs.remove(label) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not remove $label." } } }
+    let microblocks: Option<Vec<u8>> = if baseline is .Some(dir) { shipped_file(dir, "config", MICROBLOCKS)? } else { .None }
+    restore_saved_files(built, microblocks ?? [])?
+    apply_disabled_mods(built, info.settings.disabled_mods)?
+    let size = folder_size(built)
+    change_settings_file(std.path.join(built, "instance.json")) { mut settings =>
+        settings.pack_version = version.clone()
+        settings.pack_java_type = java.clone()
+        settings.cached_size_bytes = size
+        if beside { settings.name = beside_name(info, version) }
+    }?
+
+    stop_if_closing()?
+    if beside {
+        let made = unused_id(paths, valid_id(beside_name(info, version))?)
+        move_path(built, paths.instance_dir(made))?
+        LaunchLog.line("Installed $made")
+        join_group(paths, made, id)
+        return
+    }
+    refuse_running(paths, id)?
+    swap_in(paths, id, built)?
+    finish_swap(paths, id, info.settings.pack_version, version)
+    LaunchLog.line("$id is now on pack $version")
+}
+
+/// The instance, with whatever an earlier update left unfinished put right first.
+priv fn changeable_instance(paths: LauncherPaths, id: str) -> InstanceInfo needs { std.sys.Fs, std.sys.Clock, std.sys.Process, Kernel, LaunchLog } fails { BackendError } {
+    // Only a listed id, so it can't name a folder outside the profile.
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    refuse_running(paths, id)?
+    recover_update(paths, id)?
+    let old = paths.instance_dir(id)
+    if pack_root(old) is .None { fail BackendError { message: "instance not installed" } }
+    let unfinished = std.path.join(old, ".reinstall-preserve")
+    if kind_of(unfinished) is .Some(_) { fail BackendError { message: "Recovery data from an earlier reinstall exists: $unfinished" } }
+    recover_disabled_mods(paths, id)?
+    let info = load_instance(paths, id)?
+    if info.imported_frozen() { fail BackendError { message: "This imported pack can't be updated." } }
+    info
+}
+
+/// The installed variant unless another one is asked for.
+priv fn wanted_java(asked: str, installed: Option<str>) -> str fails { BackendError } {
+    if asked.is_empty() { return installed.clone() ?? "java17+" }
+    let .Some(java) = canonical_java_type(asked) else { fail BackendError { message: "Unknown Java type $asked." } }
+    java
+}
+
+/// What moving an instance to `version` does to the pack's mods. The player's own ones aren't counted.
+pub struct UpdatePreview {
+    pub current: str
+    pub version: str
+    /// The player's own mods that are on.
+    pub own: Vec<InstalledMod> = []
+    pub added: u64 = 0
+    /// In both versions, as another file.
+    pub changed: u64 = 0
+    /// In both versions, as another file or the same one.
+    pub shared: u64 = 0
+    pub removed: u64 = 0
+    /// In the new version, but kept off.
+    pub disabled: u64 = 0
+}
+
+/// Changes nothing. The pack is downloaded for it, and the update then uses that copy. The caller holds the profile's
+/// claim and runs one install at a time.
+pub fn preview_update(paths: LauncherPaths, id: str, version: str, java_type: str) -> UpdatePreview
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, Kernel, LaunchLog } fails { BackendError } {
+    let info = changeable_instance(paths, id)?
+    let old = paths.instance_dir(id)
+    let old_java = installed_java(info.settings, paths, id, pack_root(old) ?? old)?
+    let java = wanted_java(java_type, old_java)?
+    let work = std.path.join(paths.pack_cache_dir(), ".tmp")
+    clear_dir(work)?
+    defer { let _ = try clear_dir(work) }
+    let baseline = std.path.join(cache_entry(paths, info.settings.pack_version, old_java ?? java), "pack")
+    let pack = cached_pack(paths, work, version, java, baseline)?
+
+    let preview = UpdatePreview { current: info.settings.pack_version.clone(), version: version.clone() }
+    let skipped: Map<str, bool> = Map.new()
+    for entry in mods_in(mod_dirs(old)[1], true)? {
+        skipped.insert(entry.identity.clone(), true)
+        if entry.enabled { preview.own.push(entry.clone()) }
+    }
+    // The mods the new version hasn't got yet, and every file name.
+    let left: Map<str, bool> = Map.new()
+    let names: Map<str, bool> = Map.new()
+    for entry in mods_in(live_mod_dirs(paths, id)?[0], false)? {
+        if !entry.enabled || skipped.lookup(entry.identity).is_some() { continue }
+        left.insert(entry.identity.clone(), true)
+        names.insert(entry.filename.lower(), true)
+    }
+    let had = left.len()
+    let seen: Map<str, bool> = Map.new()
+    for entry in mods_in(mod_dirs(pack)[0], false)? {
+        if skipped.lookup(entry.identity).is_some() || seen.lookup(entry.identity).is_some() { continue }
+        seen.insert(entry.identity.clone(), true)
+        if is_disabled(entry.filename, info.settings.disabled_mods) { preview.disabled += 1; continue }
+        if left.remove(entry.identity) is .None { preview.added += 1; continue }
+        if names.lookup(entry.filename.lower()) is .None { preview.changed += 1 }
+    }
+    preview.removed = left.len()
+    preview.shared = had - left.len()
+    preview
+}
+
+priv fn drop_mods(built: str, dropped: Vec<str>) needs { std.sys.Fs, LaunchLog } fails { BackendError } {
+    let dir = mod_dirs(built)[1]
+    for entry in mods_in(dir, true)? {
+        if !entry.enabled || !dropped.contains(entry.identity) { continue }
+        for path in [std.path.join(dir, entry.filename), std.path.join(built, "persistent-minecraft/.industrialis-content/mods/${entry.filename}.json")] {
+            if kind_of(path) is .None { continue }
+            std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not remove $path." } }
+        }
+        LaunchLog.line("Left out ${entry.filename}")
+    }
+}
+
+priv fn beside_name(info: InstanceInfo, version: str) -> str {
+    let name = info.display_name()
+    let old = info.settings.pack_version
+    if !old.is_empty() && name.contains(old) { name.replace(old, version) } else { "$name $version" }
+}
+
+priv fn refuse_running(paths: LauncherPaths, id: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    if running_game(paths, id)?.is_some() { fail BackendError { message: "Close the game first." } }
+}
+
+/// A link would be left out of what's copied, and whatever it leads to would seem to have disappeared.
+priv fn refuse_links(dir: str, risk: str) needs { std.sys.Fs } fails { BackendError } {
+    for entry in list_dir(dir)? {
+        let path = std.path.join(dir, entry.name)
+        if entry.kind == .Symlink { fail BackendError { message: "$path is a link to another folder, which $risk. Remove the link first." } }
+        if entry.kind == .Dir { refuse_links(path, risk)? }
+    }
+}
+
+/// `.None` when nothing tells which variant of the pack is installed.
+priv fn installed_java(settings: industrialis.core.InstanceSettings, paths: LauncherPaths, id: str, root: str) -> Option<str> needs { std.sys.Fs } fails { BackendError } {
+    let found = infer_java_type(root)
+    if settings.imported && found.is_some() { return found }
+    if read_object(paths.settings_path(id))? is .Some(doc) {
+        if canonical_java_type(text_at(doc, ["pack_java_type"]) ?? "") is .Some(saved) { return .Some(saved) }
+    }
+    found
+}
+
+/// The unpacked pack the instance is on, to tell which configs and scripts the player changed. `.None` when it can't be
+/// had any more; every file then counts as changed.
+priv fn installed_pack(paths: LauncherPaths, work: str, version: str, java: Option<str>) -> Option<str> needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    let .Some(variant) = java else { LaunchLog.line("The installed pack isn't known, so all configs are kept"); return .None }
+    let kept = std.path.join(cache_entry(paths, version, variant), "pack")
+    if has_manifest(kept) { return .Some(kept) }
+    match (try cached_pack(paths, work, version, variant, "")) {
+        .Ok(found) => .Some(found.clone())
+        .Err(e) => { stop_if_closing()?; LaunchLog.line("Pack $version can't be compared with, so all configs are kept: ${e.message}"); .None }
+    }
+}
+
+/// A file of `pack` as installing it leaves it, or `.None` when it has no such file.
+priv fn shipped_file(pack: str, tree: str, rel: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { BackendError } {
+    // Configs in this folder win over the ones already in `.minecraft`.
+    if tree == "config" && is_file("$pack/config/$rel") { return .Some(with_fixes(rel, read_bytes("$pack/config/$rel")?)) }
+    let path = "$pack/.minecraft/$tree/$rel"
+    if is_file(path) { .Some(if tree == "config" { with_fixes(rel, read_bytes(path)?) } else { read_bytes(path)? }) } else { .None }
+}
+
+priv fn with_fixes(rel: str, raw: Vec<u8>) -> Vec<u8> { if same_path(rel, "gadomancy.cfg") { with_stone_recipes(raw) } else { raw.clone() } }
+
+/// Adds the copies that put `name` from `source` in place of the one in `target`. Does nothing when there's none.
+priv fn plan_kept(source: str, target: str, name: str, mut files: Vec<(str, str)>) needs { std.sys.Fs } fails { BackendError } {
+    let from = std.path.join(source, name)
+    let to = std.path.join(target, name)
+    match kind_of(from) {
+        .Some(.Dir) => { clear_dir(to)?; plan_copy(from, to, mut files)? }
+        .Some(.File) => {
+            std.sys.Fs.make_dir_all(folder_above(to)) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create ${folder_above(to)}." } }
+            files.push((from, to))
+        }
+        _ => {}
+    }
+}
+
+/// Brings the player's changes under `tree` over to the new version.
+priv fn merge_tree(old_game: str, game: str, baseline: Option<str>, tree: str) needs { std.sys.Fs, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    let source = std.path.join(old_game, tree)
+    if kind_of(source) != .Some(.Dir) { return }
+    let files: Vec<str> = []
+    tree_files(source, "", mut files)?
+    let done: u64 = 0
+    while done < files.len() {
+        let batch = next_batch(done, files.len())?
+        let results = std.tasks.par_map_dynamic(batch, 8, |i| try merge_file(source, std.path.join(game, tree), baseline, tree, files[i]))
+        done += batch.len()
+        finish_batch(results, "Keeping your changes to $tree… ${done * 100 / files.len()}%")?
+    }
+}
+
+priv fn merge_file(source: str, target: str, baseline: Option<str>, tree: str, rel: str) needs { std.sys.Fs } fails { BackendError } {
+    let config = tree == "config"
+    if config && same_path(rel, VERSION_LABEL) { return }
+    let versions = config && same_path(rel, VERSION_CONFIG)
+    let coremod = config && same_path(rel, COREMOD_PROPERTIES)
+    let user = read_bytes(std.path.join(source, rel))?
+    let path = std.path.join(target, rel)
+    let old_microblocks: Vec<u8> = []
+    if baseline is .Some(pack) {
+        if shipped_file(pack, tree, rel)? is .Some(base) {
+            // The game writes its version into these two, which isn't a change of the player's.
+            let compared = if versions { merge_pack_version_config(user, base) } else if coremod { merge_coremod_version(user, base) } else { user.clone() }
+            if same_content(rel, user, base) || same_content(rel, compared, base) { return }
+            old_microblocks = base.clone()
+        }
+    }
+    if versions || coremod {
+        // The new pack no longer has the file, so there's no version to show.
+        if !is_file(path) { return }
+        let pack = read_bytes(path)?
+        write_if_changed(path, if versions { merge_pack_version_config(user, pack) } else { merge_coremod_version(user, pack) })?
+    } else if config && same_path(rel, MICROBLOCKS) && is_file(path) {
+        write_if_changed(path, merge_microblocks(user, read_bytes(path)?, old_microblocks))?
+    } else { write_if_changed(path, user)? }
+}
+
+/// Whether two versions of a file are the same. Editors and mods change line endings of text on their own.
+priv fn same_content(name: str, a: Vec<u8>, b: Vec<u8>) -> bool {
+    if a == b { return true }
+    let parts = name.lower().split(".")
+    if !TEXT_FILES.contains(parts[parts.len() - 1]) { return false }
+    unix_lines(a) == unix_lines(b)
+}
+
+priv fn unix_lines(raw: Vec<u8>) -> Vec<u8> { replace_text(replace_text(raw, "\r\n", "\n"), "\r", "\n") }
+
+priv fn rollback_dir(paths: LauncherPaths) -> str { std.path.join(paths.base, "maintenance-rollback") }
+
+/// Puts `built` in the place of the instance. The old one stays in the rollback folder; it's the one that counts until
+/// the `.ready` file says the new one does.
+priv fn swap_in(paths: LauncherPaths, id: str, built: str) needs { std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    let current = paths.instance_dir(id)
+    let old = std.path.join(rollback_dir(paths), id)
+    // Another instance that's starting may be syncing with this one.
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.make_dir_all(rollback_dir(paths)) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create ${rollback_dir(paths)}." } }
+    move_path(current, old)?
+    let swapped = try {
+        move_path(built, current)?
+        let ready = std.json.object()
+        ready.push("format", std.json.Value.from_u64(1))
+        write_document("$old.ready", ready.finish())?
+    }
+    if swapped is .Err(e) {
+        recover_update(paths, id)?
+        fail BackendError { message: e.message.clone() }
+    }
+}
+
+/// Backs up the worlds and removes the old version. The update is done by now, so problems are only mentioned.
+priv fn finish_swap(paths: LauncherPaths, id: str, from: str, to: str) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, LaunchLog } {
+    let old = std.path.join(rollback_dir(paths), id)
+    if (try back_up_worlds(paths, id, old, from, to)) is .Err(e) { LaunchLog.line("Your worlds were kept but not backed up: ${e.message}") }
+    if (try recover_update(paths, id)) is .Err(e) { LaunchLog.line("The old version is removed when the launcher next starts: ${e.message}") }
+}
+
+/// Moves the old version's worlds to the update backups; the new version has its own copy.
+priv fn back_up_worlds(paths: LauncherPaths, id: str, old: str, from: str, to: str) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    let saves = std.path.join(pack_root(old) ?? old, ".minecraft/saves")
+    if entries(saves).is_empty() { return }
+    let backups = std.path.join(paths.base, "update-backups/$id")
+    let created = std.time.format_civil(std.time.at_offset(std.sys.Clock.wall(), 0), "%Y-%m-%d_%H%M")
+    let base = "$created-${sanitize_name(to)}"
+    let name = base.clone()
+    let n: u64 = 2
+    while kind_of(std.path.join(backups, name)) is .Some(_) { name = "$base-$n"; n += 1 }
+    let partial = std.path.join(backups, ".$name.partial")
+    clear_dir(partial)?
+    std.sys.Fs.make_dir_all(partial) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $partial." } }
+    let copy = std.path.join(partial, "saves")
+    if (try move_path(saves, copy)) is .Err(_) {
+        // The backups may be on another drive.
+        let files: Vec<(str, str)> = []
+        plan_copy(saves, copy, mut files)?
+        copy_all(files, true, "Backing up your worlds…")?
+    }
+    let manifest = std.json.object()
+    manifest.push("format", std.json.Value.from_u64(1))
+    manifest.push("instance", text(id))
+    manifest.push("from_version", text(from))
+    manifest.push("to_version", text(to))
+    manifest.push("created", text(created))
+    write_document(std.path.join(partial, "manifest.json"), manifest.finish())?
+    move_path(partial, std.path.join(backups, name))?
+    LaunchLog.line("Your worlds are backed up in $backups/$name")
+
+    // With a wrong clock the new one may not sort last, and it's the one that must stay.
+    let complete = [entry.name.clone() for entry in entries(backups) if entry.kind == .Dir && entry.name != name && !entry.name.starts_with(".") && is_file(std.path.join(backups, "${entry.name}/manifest.json"))]
+    complete.sort()
+    let i: u64 = 0
+    while i + KEPT_BACKUPS <= complete.len() { let _ = try clear_dir(std.path.join(backups, complete[i])); i += 1 }
+}
+
+/// Finishes an update that was interrupted: the old version comes back unless the new one was complete.
+priv fn recover_update(paths: LauncherPaths, id: str) needs { std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    let old = std.path.join(rollback_dir(paths), id)
+    let current = paths.instance_dir(id)
+    let ready = "$old.ready"
+    if kind_of(old) is .Some(_) {
+        if is_file(ready) && kind_of(current) is .Some(_) { clear_dir(old)? } else {
+            clear_dir(current)?
+            std.sys.Fs.make_dir_all(paths.instances_dir()) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create ${paths.instances_dir()}." } }
+            move_path(old, current)?
+        }
+    }
+    if is_file(ready) { std.sys.Fs.remove(ready) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not remove $ready." } } }
+}
+
+/// For every instance. The caller holds the profile's claim.
+pub fn recover_updates(paths: LauncherPaths) needs { std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    for entry in entries(rollback_dir(paths)) { if entry.kind == .Dir && !entry.name.starts_with(".") { recover_update(paths, entry.name)? } }
+}

@@ -1,0 +1,52 @@
+namespace industrialis.core
+
+priv fn status(all: Processes, token: ProcessToken) -> ProcessStatus fails { NotFound } {
+    let .Some(p) = all.get(token.key) else { fail std.NotFound {} }
+    p.status
+}
+
+test "completion and errors stay, late and stale progress does not" {
+    let all = Processes {}
+    let first = all.start(.Copy, "copy", "Copy", 0)
+    all.progress(first, "copying", 0.5, .Some("half"), Transfer { downloaded_mb: .Some(5.0), total_mb: .Some(10.0) }, 1_500_000_000)
+    let .Some(p) = all.get(first.key) else { fail std.NotFound {} }
+    assert p.progress_text() == "50% · 5.0 / 10.0 MB"
+    assert p.logs == ["[   0.0s] Copying instance Copy", "[   1.5s] half"]
+    assert !all.dismiss(first.key)
+    assert all.finish(first, .Some("disk full"), 2)
+    all.progress(first, "copying", 1.0, .None, Transfer {}, 3)
+    assert status(all, first)? == .Failed
+    let retry = all.start(.Copy, "copy", "Retry", 4)
+    assert !all.finish(first, .None, 5)
+    assert status(all, retry)? == .Running
+    assert all.finish(retry, .None, 6)
+    assert all.dismiss(retry.key)
+    all.progress(retry, "copying", 0.1, .None, Transfer {}, 7)
+    assert all.is_empty()
+}
+
+test "running operations sort first, then the newest, and logs are bounded" {
+    let all = Processes {}
+    let first = all.start(.Install, "first", "First", 0)
+    let second = all.start(.Delete, "second", "Second", 0)
+    assert all.finish(second, .None, 1)
+    assert all.sorted_keys() == ["install:first", "delete:second"]
+    assert all.running_count() == 1
+    for n in 0..(MAX_RETAINED_LOG_LINES + 3) { all.progress(first, "extracting", std.f64.NAN, .Some("$n"), Transfer {}, 1) }
+    let .Some(p) = all.get(first.key) else { fail std.NotFound {} }
+    assert p.logs.len() == MAX_RETAINED_LOG_LINES && p.pct == 0.0
+    assert all.finish(first, .None, 2)
+    assert all.sorted_keys()[0] == "delete:second"
+    assert all.running_count() == 0
+    assert Operation.parse("preview") is .None
+}
+
+test "a cancelled import is not a failure" {
+    let all = Processes {}
+    let token = all.start(.Import, "gtnh", "GTNH 2.8.0", 0)
+    all.progress(token, "importing", 0.25, .None, Transfer { speed_mbps: .Some(12.5), downloaded_mb: .Some(2.5), total_mb: .Some(10.0) }, 1)
+    let .Some(p) = all.get(token.key) else { fail std.NotFound {} }
+    assert p.progress_text() == "25% · 2.5 / 10.0 MB · 12.5 MB/s"
+    assert all.finish(token, .Some("Import cancelled; the partial copy was removed."), 2)
+    assert status(all, token)? == .Cancelled
+}

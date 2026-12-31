@@ -1,0 +1,181 @@
+namespace industrialis.core
+
+@derive(Copy, Eq, Show)
+pub enum LogStream { Stdout, Stderr, System }
+
+@derive(Copy, Eq, Show)
+pub enum LaunchLogLevel { Error, Warn, Info, System }
+
+@derive(Eq)
+pub struct LaunchLogLine {
+    pub stream: LogStream
+    pub line: str
+}
+
+priv fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b >= 0x80 }
+
+/// Whether `needle` occurs right after a word boundary, and also ends at one when `whole` is set.
+priv fn contains_word(line: str, needle: str, whole: bool) -> bool {
+    let from: u64 = 0
+    while true {
+        let at = line.find_from(needle, from) catch { NotFound => return false }
+        let end = at + needle.len()
+        if (at == 0 || !is_word(line.byte(at - 1))) && (!whole || end == line.len() || !is_word(line.byte(end))) { return true }
+        from = at + 1
+    }
+    false
+}
+
+/// The level in a tag such as `[Client thread/ERROR]`. Expects lowercase text.
+priv fn minecraft_level(lower: str) -> Option<LaunchLogLevel> {
+    for start in 0..lower.len() {
+        if lower.byte(start) != '[' { continue }
+        let end = lower.find_from("]", start) catch { NotFound => return .None }
+        let tag = lower[start + 1..end]
+        if tag.ends_with("/error") || tag.ends_with("/fatal") { return .Some(.Error) }
+        if tag.ends_with("/warn") { return .Some(.Warn) }
+    }
+    .None
+}
+
+/// A code that can't be read still counts as a failure.
+priv fn is_nonzero_exit(lower: str) -> bool {
+    let prefix = "process exited with code"
+    let at = lower.find(prefix) catch { NotFound => return false }
+    let code = lower[at + prefix.len()..lower.len()].trim()
+    !(code.starts_with("0") && (code.len() == 1 || !std.text.is_ascii_digit(code.byte(1))))
+}
+
+priv fn is_stack_frame(line: str) -> bool {
+    let text = std.text.trim_start(line)
+    if text.len() == line.len() || text.len() < 4 || !text.starts_with("at ") { return false }
+    let next = text.byte(3)
+    is_word(next) || next == '.' || next == 0x24 || next == '/'
+}
+
+priv fn is_java_class(text: str) -> bool {
+    if !text.starts_with("java.") { return false }
+    let i: u64 = 5
+    while i < text.len() && text.byte(i) == '.' { i += 1 }
+    i < text.len() && is_word(text.byte(i))
+}
+
+priv fn names_exception(line: str) -> bool {
+    let from: u64 = 0
+    while true {
+        let at = line.find_from("Exception", from) catch { NotFound => return false }
+        let end = at + 9
+        if at > 0 && is_word(line.byte(at - 1)) && (end == line.len() || !is_word(line.byte(end))) { return true }
+        from = at + 1
+    }
+    false
+}
+
+priv fn is_crash_report(line: str) -> bool { std.text.ascii_lower_str(line).contains("---- minecraft crash report ----") }
+
+pub fn classify_launch_log_line(entry: LaunchLogLine) -> LaunchLogLevel { classify(entry.line, entry.stream) }
+
+priv fn classify(line: str, stream: LogStream) -> LaunchLogLevel {
+    let lower = std.text.ascii_lower_str(line)
+    if minecraft_level(lower) is .Some(level) { return level }
+    if is_crash_report(line)
+        || is_nonzero_exit(lower)
+        || lower.contains("launch failed")
+        || lower.contains("an uncaught exception")
+        || lower.contains("exception in thread")
+        || contains_word(lower, "caused by:", false)
+        || is_stack_frame(line)
+        || is_java_class(line.trim())
+        || contains_word(lower, "error]", false)
+        || contains_word(lower, "fatal]", false)
+        || (names_exception(line) && !lower.contains("without exception"))
+        || contains_word(lower, "error adding", true)
+        || contains_word(lower, "failed to", true) { return .Error }
+    if std.text.trim_start(lower).starts_with("warning:") || lower.contains("[warn]") { return .Warn }
+    if stream == .System { .System } else { .Info }
+}
+
+pub fn format_launch_log(log: [LaunchLogLine]) -> str { std.text.join([entry.line.clone() for entry in log], "\n") }
+
+pub const CRASH_EXCERPT_MAX_LINES: u64 = 400
+pub const CRASH_EXCERPT_HEADER_LINES: u64 = 15
+
+/// Starts the launcher's own warning about a Java without window libraries.
+pub const HEADLESS_JAVA_WARNING_PREFIX: str = "WARNING: Headless Java:"
+
+/// Matches the `──────── Launch ────────` marker written before each launch.
+pub fn is_launch_start_line(line: str) -> bool {
+    let from: u64 = 0
+    while true {
+        let at = line.find_from("Launch", from) catch { NotFound => return false }
+        if std.text.trim_end(line[0..at]).ends_with("───") && std.text.trim_start(line[at + 6..line.len()]).starts_with("───") { return true }
+        from = at + 1
+    }
+    false
+}
+
+priv fn latest_launch_start(log: [LaunchLogLine]) -> Option<u64> {
+    let i = log.len()
+    while i > 0 {
+        i -= 1
+        if is_launch_start_line(log[i].line) { return .Some(i) }
+    }
+    .None
+}
+
+/// Lines of the most recent launch, or the whole log without a marker.
+pub fn latest_launch(log: [LaunchLogLine]) -> [LaunchLogLine] { log[(latest_launch_start(log) ?? 0)..log.len()] }
+
+/// The headless Java warning after one more line. A launch marker drops the previous launch's warning.
+pub fn update_headless_java_warning(mut warning: Option<str>, entry: LaunchLogLine) {
+    if entry.stream != .System { return }
+    if is_launch_start_line(entry.line) {
+        warning = .None
+    } else if entry.line.starts_with(HEADLESS_JAVA_WARNING_PREFIX) {
+        warning = .Some(entry.line[HEADLESS_JAVA_WARNING_PREFIX.len()..entry.line.len()].trim())
+    }
+}
+
+priv fn push_lines(mut out: Vec<LaunchLogLine>, lines: [LaunchLogLine]) {
+    for entry in lines { out.push(entry.clone()) }
+}
+
+priv fn push_marker(mut out: Vec<LaunchLogLine>, move line: str) { out.push(LaunchLogLine { stream: .System, line: move line }) }
+
+/// A copyable excerpt of the latest launch: its header, the log tail and, when the tail would miss it,
+/// the start of the last crash report. Large packs print a mod table long enough to push that out.
+pub fn extract_latest_crash_lines(log: [LaunchLogLine], max_lines: u64) -> Vec<LaunchLogLine> {
+    let latest = latest_launch(log)
+    let total = latest.len()
+    let limit = if max_lines > 1 { max_lines } else { CRASH_EXCERPT_MAX_LINES }
+    if total <= limit { return latest.to_vec() }
+    let header = std.num.min(std.num.min(CRASH_EXCERPT_HEADER_LINES, std.num.max(limit / 4, 2)), limit - 2)
+    let tail = limit - header - 1
+    let excerpt: Vec<LaunchLogLine> = []
+    push_lines(mut excerpt, latest[0..header])
+    let report = total
+    let i = total
+    while i > 0 && report == total {
+        i -= 1
+        if is_crash_report(latest[i].line) { report = std.num.max(i, header) }
+    }
+    // Splitting needs room for a second marker, a report line and a tail line.
+    if report < total - tail && tail > 2 {
+        // Two markers now share the budget, so the report and tail never meet.
+        let shown = (tail - 1) / 2
+        let rest = tail - 1 - shown
+        push_marker(mut excerpt, "... [truncated ${report - header} lines — showing first $shown lines of the crash report] ...")
+        push_lines(mut excerpt, latest[report..report + shown])
+        push_marker(mut excerpt, "... [truncated ${total - report - shown - rest} lines — showing last $rest lines] ...")
+        push_lines(mut excerpt, latest[total - rest..total])
+        return excerpt
+    }
+    let truncated = total - header - tail
+    if latest_launch_start(log).is_some() {
+        push_marker(mut excerpt, "... [truncated $truncated lines from latest launch — showing launch header + last $tail lines for AI debugging] ...")
+    } else {
+        push_marker(mut excerpt, "... [truncated $truncated lines — showing first $header + last $tail lines for AI debugging] ...")
+    }
+    push_lines(mut excerpt, latest[total - tail..total])
+    excerpt
+}

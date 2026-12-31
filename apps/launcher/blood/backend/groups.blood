@@ -1,0 +1,178 @@
+namespace industrialis.backend
+
+const NAME_LIMIT: u64 = 128
+
+pub struct Groups {
+    priv ungrouped_name: str = "Ungrouped"
+    /// Saved member order per group. The ungrouped are under the empty name.
+    priv members: Map<str, Vec<str>> = Map.new()
+    /// Groups the library shows folded up.
+    priv folded: Vec<str> = []
+}
+
+@derive(Eq)
+pub enum GroupChange {
+    /// Makes the group if it isn't there. An empty one means none.
+    Assign { id: str, group: str }
+    Move { id: str, up: bool }
+    Rename { old: str, name: str }
+    /// Its instances stay, ungrouped.
+    Delete { group: str }
+    Fold { group: str, folded: bool }
+}
+
+priv fn known_members(entry: std.json.Value, known: Vec<str>) -> Vec<str> fails { BackendError } {
+    let ids: Vec<str> = []
+    let .Some(list) = entry.get_view("instances") else { return ids }
+    let .List { items } = list else { fail BackendError { message: "Invalid group data. The original file has been kept." } }
+    for i in 0..items.len() {
+        let item = items[i]
+        let .Some(id) = item.as_str() else { fail BackendError { message: "Invalid group data. The original file has been kept." } }
+        if known.contains(id) && !ids.contains(id) { ids.push(id.clone()) }
+    }
+    ids
+}
+
+priv fn parse_groups(doc: std.json.Value, known: Vec<str>) -> Groups fails { BackendError } {
+    let out = Groups {}
+    if doc.get_view("ungrouped") is .Some(entry) {
+        if entry.get_view("name") is .Some(v) { if v.as_str() is .Some(name) { if !name.trim().is_empty() { out.ungrouped_name = name.trim() } } }
+        out.read_entry("", entry, known)?
+    }
+    if doc.get_view("groups") is .Some(groups) {
+        if groups is .Object { keys, values } { for i in 0..keys.len() { out.read_entry(keys[i], values[i], known)? } }
+    }
+    // Everyone once, also those no saved order has.
+    for (name, ids) in out.ordered(known) { out.members.insert(name.clone(), ids.clone()) }
+    out
+}
+
+priv fn Groups.read_entry(mut groups: Groups, name: str, entry: std.json.Value, known: Vec<str>) fails { BackendError } {
+    groups.members.insert(name.clone(), known_members(entry, known)?)
+    if entry.get_view("hidden") is .Some(v) { if v.as_bool() == .Some(true) { groups.folded.push(name.clone()) } }
+}
+
+priv fn load_groups(paths: LauncherPaths, known: Vec<str>) -> Groups needs { std.sys.Fs } fails { BackendError } {
+    parse_groups(read_object(paths.groups_path())? ?? std.json.object().finish(), known)?
+}
+
+/// Every known id once: named groups A to Z, then the ungrouped. Ids no saved order has go last, sorted.
+pub fn Groups.ordered(groups: Groups, known: Vec<str>) -> Vec<(str, Vec<str>)> {
+    let names = [name.clone() for name in groups.members.keys() if !name.is_empty()]
+    names.sort_by(|a, b| a.lower().cmp(b.lower()))
+    names.push("")
+    let placed: Vec<str> = []
+    let out: Vec<(str, Vec<str>)> = []
+    for name in names {
+        let ids: Vec<str> = []
+        for id in groups.members.lookup(name) ?? [] { if !placed.contains(id) { placed.push(id.clone()); ids.push(id.clone()) } }
+        if name.is_empty() { for id in known { if !placed.contains(id) { ids.push(id.clone()) } } }
+        out.push((name.clone(), ids))
+    }
+    out
+}
+
+/// Empty when it has none.
+pub fn Groups.group_of(groups: Groups, id: str) -> str {
+    for name in groups.members.keys() { if (groups.members.lookup(name) ?? []).contains(id) { return name.clone() } }
+    ""
+}
+
+/// The group that has this name, whatever the case it's written in.
+priv fn Groups.named(groups: Groups, name: str) -> Option<str> {
+    if groups.ungrouped_name.lower() == name.lower() { return .Some("") }
+    for found in groups.members.keys() { if found.lower() == name.lower() { return .Some(found.clone()) } }
+    .None
+}
+
+priv fn Groups.apply(mut groups: Groups, change: GroupChange) fails { BackendError } {
+    match change {
+        .Assign { id, group } => {
+            let name = group.trim()
+            if name.char_count() > NAME_LIMIT { fail BackendError { message: "That group name is too long." } }
+            let target = groups.named(name) ?? name
+            if groups.group_of(id) == target && (groups.members.lookup(target) ?? []).contains(id) { return }
+            for found in groups.members.keys() { groups.members.insert(found.clone(), [other.clone() for other in groups.members.lookup(found) ?? [] if other != id]) }
+            let ids = groups.members.lookup(target) ?? []
+            ids.push(id.clone())
+            groups.members.insert(target.clone(), ids)
+        }
+        .Move { id, up } => {
+            let name = groups.group_of(id)
+            let ids = groups.members.lookup(name) ?? []
+            for i in 0..ids.len() {
+                if ids[i] != id { continue }
+                let to = if up { if i == 0 { return }; i - 1 } else { i + 1 }
+                if to >= ids.len() { return }
+                ids[i] = ids[to].clone()
+                ids[to] = id.clone()
+                groups.members.insert(name.clone(), ids)
+                return
+            }
+        }
+        .Rename { old, name: raw } => {
+            let name = raw.trim()
+            if name.is_empty() { fail BackendError { message: "A group needs a name." } }
+            if name.char_count() > NAME_LIMIT { fail BackendError { message: "That group name is too long." } }
+            if groups.named(name) is .Some(taken) { if taken != old { fail BackendError { message: "There is already a group $taken." } } }
+            if old.is_empty() { groups.ungrouped_name = name; return }
+            if old == name { return }
+            let ids = groups.members.lookup(old) ?? []
+            let _ = groups.members.remove(old)
+            groups.members.insert(name.clone(), ids)
+            if groups.folded.contains(old) { groups.set_folded(old, false); groups.set_folded(name, true) }
+        }
+        .Delete { group } => {
+            if group.is_empty() { return }
+            let rest = groups.members.lookup("") ?? []
+            for id in groups.members.lookup(group) ?? [] { rest.push(id.clone()) }
+            let _ = groups.members.remove(group)
+            groups.members.insert("", rest)
+            groups.set_folded(group, false)
+        }
+        .Fold { group, folded } => groups.set_folded(group, folded)
+    }
+}
+
+priv fn Groups.set_folded(mut groups: Groups, name: str, folded: bool) {
+    let left = [other.clone() for other in groups.folded if other != name]
+    if folded { left.push(name.clone()) }
+    groups.folded = left
+}
+
+priv fn Groups.entry(groups: Groups, name: str) -> std.json.ObjectBuilder {
+    let o = std.json.object()
+    o.push("hidden", .Bool { value: groups.folded.contains(name) })
+    o.push("instances", list_of(groups.members.lookup(name) ?? []))
+    o
+}
+
+priv fn Groups.to_json(groups: Groups) -> std.json.Value {
+    let named = std.json.object()
+    let names = groups.members.keys()
+    names.sort()
+    for name in names { if !name.is_empty() { named.push(name, groups.entry(name).finish()) } }
+    let rest = groups.entry("")
+    rest.push("name", text(groups.ungrouped_name))
+    let o = std.json.object()
+    o.push("groups", named.finish())
+    o.push("ungrouped", rest.finish())
+    o.finish()
+}
+
+pub fn change_groups(paths: LauncherPaths, change: GroupChange) needs { std.sys.Fs } fails { BackendError } { change_groups_among(paths, known_instance_ids(paths)?, change)? }
+
+/// `known` may still have an instance that was just deleted.
+priv fn change_groups_among(paths: LauncherPaths, known: Vec<str>, change: GroupChange) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let saved = read_object(paths.groups_path())?
+    let first = std.json.object()
+    first.push("formatVersion", std.json.Value.from_u64(1))
+    let original = if saved is .Some(doc) { doc } else { first.finish() }
+    let groups = parse_groups(original, known)?
+    let before = groups.to_json()
+    groups.apply(change)?
+    let after = groups.to_json()
+    if after != before { write_document(paths.groups_path(), apply_changes(original, before, after))? }
+}

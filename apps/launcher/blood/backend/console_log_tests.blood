@@ -1,0 +1,59 @@
+namespace industrialis.backend
+
+test "the log on screen follows its file, also after it was cut or cleared" {
+    provide { std.sys.Host, Kernel } { provide { std.sys.MemFs } {
+        let paths = LauncherPaths { base: "/p" }
+        let path = "/p/instances/a/console.log"
+        put("/p/instances/a/mmc-pack.json", "{}")?
+        let log = GameLog {}
+        assert !log.follow(paths, "a") && log_text(paths, "a", false)? == ""
+        put(path, "junk\n{\"stream\":\"other\",\"line\":\"one\"}\n{\"stream\":\"stderr\",\"li")?
+        assert log.follow(paths, "a") && log.lines.len() == 1 && log.lines[0].line == "one" && log.lines[0].stream == .Stdout
+        assert !log.follow(paths, "a")
+        put(path, "junk\n{\"stream\":\"other\",\"line\":\"one\"}\n{\"stream\":\"stderr\",\"line\":\"\\tat two\"}\n")?
+        assert log.follow(paths, "a") && log.lines.len() == 2 && log.lines[1].stream == .Stderr
+        assert log_text(paths, "a", false)? == "one\n\tat two"
+        put(path, "{\"stream\":\"system\",\"line\":\"new\"}\n")?
+        assert log.follow(paths, "a") && log.lines.len() == 1 && log.lines[0].line == "new"
+        let many = std.text.Builder.new()
+        for i in 0..5010 { many.push_str("{\"stream\":\"stdout\",\"line\":\"$i\"}\n") }
+        put(path, many.finish())?
+        assert log.follow(paths, "a") && log.lines.len() == 5000 && log.lines[0].line == "10" && log.lines[4999].line == "5009"
+        clear_log(paths, "a")?
+        clear_log(paths, "a")?
+        assert !std.sys.Fs.exists(path)? && log.follow(paths, "a") && log.lines.is_empty()
+        assert (try clear_log(paths, "../a")) is .Err(_)
+    } }
+}
+
+test "the warning about the last launch's Java outlasts a long game" {
+    provide { std.sys.MemFs } {
+        let paths = LauncherPaths { base: "/p" }
+        let path = paths.console_log_path("a")
+        let start = "${log_line("system", "──────── Launch ────────")}${log_line("system", "${industrialis.core.HEADLESS_JAVA_WARNING_PREFIX} install it")}"
+        let many = std.text.Builder.new()
+        many.push_str(start)
+        for i in 0..5010 { many.push_str("{\"stream\":\"stdout\",\"line\":\"$i\"}\n") }
+        let text = many.finish()
+        put(path, text)?
+        let log = GameLog {}
+        assert log.follow(paths, "a") && log.lines[0].line == "10" && log.java_warning == .Some("install it")
+        put(path, "$text${log_line("system", "──────── Launch ────────")}")?
+        assert log.follow(paths, "a") && log.java_warning is .None
+        put(path, "$text$start")?
+        assert log.follow(paths, "a") && log.java_warning.is_some()
+        std.sys.Fs.remove(path)?
+        assert log.follow(paths, "a") && log.java_warning is .None
+    }
+}
+
+test "finished world backups are listed" {
+    provide { std.sys.MemFs } {
+        let paths = LauncherPaths { base: "/p" }
+        put("/p/instances/a/mmc-pack.json", "{}")?
+        assert list_backups(paths, "a")?.is_empty() && (try list_backups(paths, "b")) is .Err(_)
+        for name in ["one.zip", "two.zip.part", "folder/x.zip"] { put("/p/instances/a/.minecraft/backups/$name", "world")? }
+        let found = list_backups(paths, "a")?
+        assert found.len() == 1 && found[0].name == "one.zip" && found[0].size_bytes == 5
+    }
+}

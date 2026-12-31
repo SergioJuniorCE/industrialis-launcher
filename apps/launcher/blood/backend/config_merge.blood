@@ -1,0 +1,364 @@
+/// Merges a player's saved config with the pack's. Works on bytes: these files aren't always UTF-8, and everything that
+/// isn't replaced has to stay exactly as it was.
+namespace industrialis.backend
+
+const COREMOD_KEY: str = "displayedModpackVersion"
+
+/// Where each line starts and ends, without its line break. Splits on CRLF, LF and a lone CR.
+priv fn line_spans(raw: [u8]) -> Vec<(u64, u64)> {
+    let spans: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    while at < raw.len() {
+        let end = std.bytes.find_byte2(raw, at, raw.len(), 13, 10)
+        spans.push((at, end))
+        at = if end + 1 < raw.len() && raw[end] == 13 && raw[end + 1] == 10 { end + 2 } else { end + 1 }
+    }
+    spans
+}
+
+priv fn newline_of(raw: [u8]) -> str {
+    let end = std.bytes.find_byte2(raw, 0, raw.len(), 13, 10)
+    if end == raw.len() || raw[end] == 10 { return "\n" }
+    if end + 1 < raw.len() && raw[end + 1] == 10 { "\r\n" } else { "\r" }
+}
+
+/// Skips the UTF-8 byte order mark on the first line.
+priv fn text_start(raw: [u8], start: u64, end: u64) -> u64 {
+    if start == 0 && end >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF { 3 } else { start }
+}
+
+/// The first byte from `from` that isn't a space or tab.
+priv fn skip_blanks(raw: [u8], from: u64, to: u64) -> u64 {
+    let at = from
+    while at < to && (raw[at] == 32 || raw[at] == 9) { at += 1 }
+    at
+}
+
+struct Edit {
+    start: u64
+    end: u64
+    text: Vec<u8>
+}
+
+priv fn apply_edits(raw: [u8], mut edits: Vec<Edit>) -> std.bytes.Bytes {
+    edits.sort_by(|a, b| a.start.cmp(b.start))
+    let out = std.bytes.Bytes.with_capacity(raw.len() + 64)
+    let copied: u64 = 0
+    for edit in edits {
+        out.push_bytes(raw[copied..edit.start])
+        out.push_bytes(edit.text.view_of())
+        copied = edit.end
+    }
+    out.push_bytes(raw[copied..raw.len()])
+    out
+}
+
+priv fn end_line(mut out: std.bytes.Bytes, newline: str) {
+    if out.len() == 0 { return }
+    let last = out.view_of()[out.len() - 1]
+    if last != 10 && last != 13 { out.push_str(newline) }
+}
+
+struct VersionField {
+    section: Vec<str>
+    start: u64
+    end: u64
+}
+
+struct Section {
+    path: Vec<str>
+    close: u64
+    indent: Vec<u8>
+}
+
+struct ForgeScan {
+    fields: Vec<VersionField> = []
+    sections: Vec<Section> = []
+}
+
+/// Finds `S:ModPackVersion` in a Forge `.cfg`, reading it the way Forge 1.7.10 does: a line starting with `>` closes a
+/// list even with a comment after it, and a value runs to the end of its line, so it may end in `{`.
+priv fn scan_forge(raw: [u8]) -> ForgeScan {
+    let scan = ForgeScan {}
+    let path: Vec<str> = []
+    let indents: Vec<Vec<u8>> = []
+    let seen: Vec<bool> = []
+    let in_list = false
+    for (from, end) in line_spans(raw) {
+        let start = text_start(raw, from, end)
+        let trimmed = std.bytes.trim_ascii(raw[start..end])
+        if in_list { if trimmed.starts_with(">") { in_list = false }; continue }
+        if trimmed.is_empty() || trimmed[0] == 35 { continue }
+        if trimmed.len() == 1 && trimmed[0] == 125 {
+            if path.is_empty() { continue }
+            scan.sections.push(Section { path: path.clone(), close: from, indent: indents[indents.len() - 1].clone() })
+            let _ = path.pop() ?? ""
+            let _ = indents.pop() ?? []
+            let _ = seen.pop() ?? false
+            continue
+        }
+        let key = skip_blanks(raw, start, end)
+        let kind = raw[key]
+        if !path.is_empty() && end >= key + 2 && raw[key + 1] == 58 && (kind == 66 || kind == 73 || kind == 83 || kind == 68) {
+            let top = path.len() - 1
+            if !seen[top] { seen[top] = true; indents[top] = raw[start..key].to_vec() }
+            let name_start = key + 2
+            let name_end = name_start
+            let after = name_start
+            if name_start < end && raw[name_start] == 34 {
+                name_start += 1
+                name_end = std.bytes.find_byte(raw, name_start, end, 34)
+                if name_end == end { continue }
+                after = name_end + 1
+            } else {
+                name_end = std.bytes.find_byte2(raw, name_start, end, 61, 60)
+                if name_end == end { continue }
+                after = name_end
+            }
+            let op = skip_blanks(raw, after, end)
+            if op == end { continue }
+            if raw[op] == 60 {
+                let rest = std.bytes.trim_ascii(raw[op + 1..end])
+                in_list = rest.is_empty() || rest[0] == 35
+                continue
+            }
+            let name = std.bytes.trim_ascii(raw[name_start..name_end])
+            if raw[op] == 61 && kind == 83 && std.bytes.eq(name, "ModPackVersion") {
+                scan.fields.push(VersionField { section: path.clone(), start: op + 1, end })
+            }
+            continue
+        }
+        if trimmed[trimmed.len() - 1] == 123 {
+            let name = std.bytes.trim_ascii(trimmed[0..trimmed.len() - 1])
+            if name.len() >= 2 && name[0] == 34 && name[name.len() - 1] == 34 { name = name[1..name.len() - 1] }
+            path.push(std.text.from_utf8_lossy(name))
+            let indent = raw[start..key].to_vec()
+            for _ in 0..4 { indent.push(32) }
+            indents.push(indent)
+            seen.push(false)
+        }
+    }
+    scan
+}
+
+priv fn push_forge_section(mut out: std.bytes.Bytes, section: Vec<str>, value: Vec<u8>, newline: str) {
+    for depth in 0..section.len() {
+        for _ in 0..depth { out.push_str("    ") }
+        let name = section[depth]
+        out.push_str(if name.contains(" ") || name.contains("\t") { "\"$name\"" } else { name.clone() })
+        out.push_str(" {$newline")
+    }
+    for _ in 0..section.len() { out.push_str("    ") }
+    out.push_str("S:ModPackVersion=")
+    out.push_bytes(value.view_of())
+    out.push_str(newline)
+    for i in 0..section.len() {
+        for _ in i + 1..section.len() { out.push_str("    ") }
+        out.push_str("}$newline")
+    }
+}
+
+/// Each section's version in a `dreamcraft.cfg`.
+priv fn versions_by_section(pack: [u8]) -> Vec<(Vec<str>, Vec<u8>)> {
+    // Forge keeps the last of a repeated property.
+    let wanted: Vec<(Vec<str>, Vec<u8>)> = []
+    for field in scan_forge(pack).fields {
+        let value = pack[field.start..field.end].to_vec()
+        let known = false
+        for i in 0..wanted.len() { if wanted[i].0 == field.section { wanted[i].1 = value.clone(); known = true } }
+        if !known { wanted.push((field.section.clone(), value)) }
+    }
+    wanted
+}
+
+/// Only the version lines of a `dreamcraft.cfg`; empty when there are none.
+priv fn config_version_lines(pack: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(128)
+    for (section, value) in versions_by_section(pack) { push_forge_section(mut out, section, value, "\n") }
+    out.into_vec()
+}
+
+/// `user` with the pack's version in `GTNewHorizons/dreamcraft.cfg`.
+pub fn merge_pack_version_config(user: [u8], pack: [u8]) -> Vec<u8> {
+    let wanted = versions_by_section(pack)
+    if wanted.is_empty() { return user.to_vec() }
+    if std.bytes.trim_ascii(user).is_empty() { return pack.to_vec() }
+    let scan = scan_forge(user)
+    let newline = newline_of(user)
+    let edits: Vec<Edit> = []
+    let missing: Vec<(Vec<str>, Vec<u8>)> = []
+    for (section, value) in wanted {
+        let found = false
+        for field in scan.fields {
+            if field.section == section { edits.push(Edit { start: field.start, end: field.end, text: value.clone() }); found = true }
+        }
+        if found { continue }
+        // The last section with this name, like the property.
+        let place: Option<u64> = .None
+        for i in 0..scan.sections.len() { if scan.sections[i].path == section { place = .Some(i) } }
+        if place is .Some(i) {
+            let line = std.bytes.Bytes.with_capacity(64)
+            line.push_bytes(scan.sections[i].indent.view_of())
+            line.push_str("S:ModPackVersion=")
+            line.push_bytes(value.view_of())
+            line.push_str(newline)
+            edits.push(Edit { start: scan.sections[i].close, end: scan.sections[i].close, text: line.into_vec() })
+        } else { missing.push((section.clone(), value.clone())) }
+    }
+    let out = apply_edits(user, mut edits)
+    if !missing.is_empty() { end_line(mut out, newline) }
+    for (section, value) in missing { push_forge_section(mut out, section, value, newline) }
+    out.into_vec()
+}
+
+/// Where each `displayedModpackVersion` value is.
+priv fn coremod_values(raw: [u8]) -> Vec<(u64, u64)> {
+    let found: Vec<(u64, u64)> = []
+    for (from, end) in line_spans(raw) {
+        let key = skip_blanks(raw, text_start(raw, from, end), end)
+        if !raw[key..end].starts_with(COREMOD_KEY) { continue }
+        let separator = skip_blanks(raw, key + COREMOD_KEY.len(), end)
+        if separator < end && (raw[separator] == 61 || raw[separator] == 58) { found.push((skip_blanks(raw, separator + 1, end), end)) }
+    }
+    found
+}
+
+/// Only the version line of a `DreamCoreMod.properties`; empty when there is none.
+priv fn coremod_version_line(pack: [u8]) -> Vec<u8> {
+    let found = coremod_values(pack)
+    if found.is_empty() { return [] }
+    let (start, end) = found[found.len() - 1]
+    let out = std.bytes.Bytes.with_capacity(64)
+    out.push_str("$COREMOD_KEY=")
+    out.push_bytes(pack[start..end])
+    out.push_str("\n")
+    out.into_vec()
+}
+
+/// `user` with the pack's version in `DreamCoreMod.properties`.
+pub fn merge_coremod_version(user: [u8], pack: [u8]) -> Vec<u8> {
+    let theirs = coremod_values(pack)
+    if theirs.is_empty() { return user.to_vec() }
+    if std.bytes.trim_ascii(user).is_empty() { return pack.to_vec() }
+    let (start, end) = theirs[theirs.len() - 1]
+    let edits: Vec<Edit> = []
+    for (from, to) in coremod_values(user) { edits.push(Edit { start: from, end: to, text: pack[start..end].to_vec() }) }
+    let known = !edits.is_empty()
+    let out = apply_edits(user, mut edits)
+    if !known {
+        let newline = newline_of(user)
+        end_line(mut out, newline)
+        out.push_str("$COREMOD_KEY=")
+        out.push_bytes(pack[start..end])
+        out.push_str(newline)
+    }
+    out.into_vec()
+}
+
+/// One line of `microblocks.cfg`: a quoted block and the metadata it lists, or a line in another form kept as it is.
+struct Microblock {
+    block: Vec<u8>
+    metas: Vec<u64> = []
+    listed: bool = false
+}
+
+priv fn small_number(text: str) -> Option<u64> {
+    let digits = text.trim()
+    if digits.is_empty() || digits.len() > 5 { return .None }
+    let n: u64 = 0
+    for i in 0..digits.len() { let c = digits.byte(i); if c < 48 || c > 57 { return .None }; n = n * 10 + (c - 48).to_u64() }
+    if n > 65535 { .None } else { .Some(n) }
+}
+
+/// `0-3,5` as numbers. `.None` when it's anything else.
+priv fn parse_metas(text: str) -> Option<Vec<u64>> {
+    let metas: Vec<u64> = []
+    for part in text.split(",") {
+        let ends = part.splitn("-", 2)
+        let .Some(first) = small_number(ends[0]) else { return .None }
+        let .Some(last) = small_number(ends[ends.len() - 1]) else { return .None }
+        if first > last || last - first > 4096 { return .None }
+        for meta in first..=last { if !metas.contains(meta) { metas.push(meta) } }
+    }
+    .Some(metas)
+}
+
+priv fn parse_microblock(line: [u8]) -> Microblock {
+    let raw = Microblock { block: line.to_vec() }
+    if line[0] != 34 { return raw }
+    let close = std.bytes.find_byte(line, 1, line.len(), 34)
+    if close == line.len() { return raw }
+    let block = line[0..close + 1].to_vec()
+    let rest = std.bytes.trim_ascii(line[close + 1..line.len()])
+    if rest.is_empty() { return Microblock { block, metas: [0] } }
+    if rest[0] != 58 { return raw }
+    if parse_metas(std.text.from_utf8_lossy(rest[1..rest.len()])) is .Some(metas) { Microblock { block, metas, listed: true } } else { raw }
+}
+
+priv fn microblocks(raw: [u8]) -> Vec<Microblock> {
+    let found: Vec<Microblock> = []
+    for (start, end) in line_spans(raw) {
+        let line = std.bytes.trim_ascii(raw[start..end])
+        if !line.is_empty() && line[0] != 35 { found.push(parse_microblock(line)) }
+    }
+    found
+}
+
+priv fn push_microblock(mut out: std.bytes.Bytes, entry: Microblock) {
+    out.push_bytes(entry.block.view_of())
+    if entry.metas.is_empty() || (!entry.listed && entry.metas == [0]) { return }
+    let metas = entry.metas.clone()
+    metas.sort()
+    let separator = ":"
+    let i: u64 = 0
+    while i < metas.len() {
+        let first = i
+        while i + 1 < metas.len() && metas[i + 1] == metas[i] + 1 { i += 1 }
+        out.push_str(if first == i { "$separator${metas[i]}" } else { "$separator${metas[first]}-${metas[i]}" })
+        separator = ","
+        i += 1
+    }
+}
+
+/// The pack's `microblocks.cfg` plus whatever the player added. Entries in `baseline`, the pack the player had before,
+/// weren't added by them.
+pub fn merge_microblocks(user: [u8], pack: [u8], baseline: [u8]) -> Vec<u8> {
+    let known = microblocks(pack)
+    for entry in microblocks(baseline) { known.push(entry.clone()) }
+    let metas: Map<Vec<u8>, Vec<u64>> = Map.new()
+    for entry in known {
+        let all = metas.lookup(entry.block.clone()) ?? []
+        for meta in entry.metas { all.push(meta) }
+        metas.insert(entry.block.clone(), all)
+    }
+    let added: Vec<Microblock> = []
+    // Blocks first, then lines in other forms.
+    let others: Vec<Microblock> = []
+    for entry in microblocks(user) {
+        let had = metas.lookup(entry.block.clone())
+        if entry.metas.is_empty() {
+            let repeated = had.is_some()
+            for other in others { if other.block == entry.block { repeated = true } }
+            if !repeated { others.push(entry.clone()) }
+            continue
+        }
+        let fresh: Vec<u64> = [meta for meta in entry.metas if !(had.clone() ?? []).contains(meta)]
+        if fresh.is_empty() { continue }
+        let merged = false
+        for i in 0..added.len() {
+            if added[i].block != entry.block { continue }
+            for meta in fresh { if !added[i].metas.contains(meta) { added[i].metas.push(meta) } }
+            added[i].listed = added[i].listed || entry.listed
+            merged = true
+        }
+        if !merged { added.push(Microblock { block: entry.block.clone(), metas: fresh, listed: entry.listed }) }
+    }
+    if added.is_empty() && others.is_empty() { return pack.to_vec() }
+    let newline = newline_of(pack)
+    let out = std.bytes.Bytes.with_capacity(pack.len() + 256)
+    out.push_bytes(pack)
+    end_line(mut out, newline)
+    for entry in added { push_microblock(mut out, entry); out.push_str(newline) }
+    for entry in others { push_microblock(mut out, entry); out.push_str(newline) }
+    out.into_vec()
+}

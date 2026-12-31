@@ -1,0 +1,97 @@
+namespace industrialis.core
+
+pub struct PackVersionMeta {
+    pub title: str = ""
+    pub release_date: str = ""
+    pub max_java_version: u64 = 0
+}
+
+@derive(Copy, Eq, Show)
+pub enum PackUpdateStatus { Unknown, UpToDate, UpdateAvailable }
+
+@derive(Eq)
+pub struct PackVersionInfo {
+    pub status: PackUpdateStatus
+    pub current_version: str
+    pub latest_version: Option<str>
+}
+
+/// Midnight UTC in milliseconds, or 0 for a malformed `2025/09/27` or `2025-09-27`.
+pub fn parse_release_date_ms(value: str) -> i64 {
+    let parts = value.trim().replace("-", "/").split("/")
+    if parts.len() != 3 { return 0 }
+    let nums: Vec<i64> = []
+    for part in parts {
+        // The catalog is remote, and longer numbers would overflow the date arithmetic.
+        if part.len() > 9 { return 0 }
+        let parsed: Option<i64> = try std.num.parse_i64(part)
+        let .Some(n) = parsed else { return 0 }
+        nums.push(n)
+    }
+    let months = nums[0] * 12 + nums[1] - 1
+    days_from_civil(std.i64.div_floor(months, 12), std.i64.rem_floor(months, 12) + 1, nums[2]) * 86_400_000
+}
+
+/// Howard Hinnant's days-from-civil algorithm: days since 1970-01-01.
+priv fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year }
+    let era = std.i64.div_floor(y, 400)
+    let yoe = y - era * 400
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1
+    era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468
+}
+
+priv fn released(key: str, versions: Map<str, PackVersionMeta>) -> i64 {
+    if versions.get_view(key) is .Some(meta) { parse_release_date_ms(meta.release_date) } else { 0 }
+}
+
+/// Orders the newest release first. Equal dates fall back to the version number.
+pub fn compare_versions_by_release_date(left: str, right: str, versions: Map<str, PackVersionMeta>) -> Ordering {
+    match released(right, versions).cmp(released(left, versions)) {
+        .Equal => compare_natural(right, left)
+        other => other
+    }
+}
+
+pub fn latest_pack_version(versions: Map<str, PackVersionMeta>) -> Option<str> {
+    let latest: Option<str> = .None
+    for key in versions.keys_view() {
+        let newer = if latest is .Some(best) { compare_versions_by_release_date(key, best, versions) is .Less } else { true }
+        if newer { latest = .Some(key.clone()) }
+    }
+    latest
+}
+
+pub fn pack_version_info(current: str, versions: Map<str, PackVersionMeta>) -> PackVersionInfo {
+    let latest = latest_pack_version(versions)
+    let status = match latest {
+        .None => PackUpdateStatus.Unknown
+        .Some(best) => if compare_versions_by_release_date(current, best, versions) is .Greater { PackUpdateStatus.UpdateAvailable } else { PackUpdateStatus.UpToDate }
+    }
+    PackVersionInfo { status, current_version: current.clone(), latest_version: move latest }
+}
+
+/// How far an update moves. The pack only supports stepping one release series at a time.
+@derive(Copy, Eq, Show)
+pub enum PackUpdateDistance { SameSeries, NextSeries, SkippedSeries, Downgrade, Unknown }
+
+/// The leading `major.minor[.patch]`, without a suffix such as `-RC-2`.
+pub fn pack_version_numbers(version: str) -> Option<(u64, u64, u64)> {
+    let parts = version.trim().replace("+", "-").split("-")[0].trim().split(".")
+    if parts.len() < 2 || parts.len() > 3 { return .None }
+    let nums: Vec<u64> = []
+    for part in parts {
+        let parsed: Option<u64> = try std.num.parse_u64(part)
+        let .Some(n) = parsed else { return .None }
+        nums.push(n)
+    }
+    .Some((nums[0], nums[1], if nums.len() == 3 { nums[2] } else { 0 }))
+}
+
+pub fn pack_update_distance(current: str, target: str) -> PackUpdateDistance {
+    let .Some(from) = pack_version_numbers(current) else { return .Unknown }
+    let .Some(to) = pack_version_numbers(target) else { return .Unknown }
+    if to.0 == from.0 && to.1 == from.1 { return if to.2 < from.2 { .Downgrade } else { .SameSeries } }
+    if to.0 < from.0 || (to.0 == from.0 && to.1 < from.1) { return .Downgrade }
+    if to.0 == from.0 && to.1 - from.1 == 1 { .NextSeries } else { .SkippedSeries }
+}

@@ -1,0 +1,41 @@
+namespace industrialis.core
+
+priv fn digits_end(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn skip_zeros(s: str, from: u64, end: u64) -> u64 {
+    let i = from
+    while i < end && s.byte(i) == '0' { i += 1 }
+    i
+}
+
+/// Orders digit runs by value and everything else by code point, as `localeCompare` does with `numeric: true`.
+pub fn compare_natural(left: str, right: str) -> Ordering {
+    let l: u64 = 0
+    let r: u64 = 0
+    while l < left.len() && r < right.len() {
+        let a = left.byte(l)
+        let b = right.byte(r)
+        if std.text.is_ascii_digit(a) && std.text.is_ascii_digit(b) {
+            let l_end = digits_end(left, l)
+            let r_end = digits_end(right, r)
+            l = skip_zeros(left, l, l_end)
+            r = skip_zeros(right, r, r_end)
+            if l_end - l != r_end - r { return (l_end - l).cmp(r_end - r) }
+            while l < l_end {
+                if left.byte(l) != right.byte(r) { return left.byte(l).cmp(right.byte(r)) }
+                l += 1
+                r += 1
+            }
+        } else {
+            // UTF-8 bytes sort in code point order.
+            if a != b { return a.cmp(b) }
+            l += 1
+            r += 1
+        }
+    }
+    (left.len() - l).cmp(right.len() - r)
+}

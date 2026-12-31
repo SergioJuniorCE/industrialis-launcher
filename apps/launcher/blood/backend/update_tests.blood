@@ -1,0 +1,163 @@
+namespace industrialis.backend
+
+const GAME: str = "/p/instances/a/.minecraft"
+
+/// An instance on 2.0 with changes of the player's, and the pack it came from in the cache.
+priv fn old_instance() needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let shipped: Vec<(str, str)> = [
+        ("mmc-pack.json", "{}"), ("config/same.cfg", "a\nb"), ("config/changed.cfg", "pack"), ("config/$VERSION_LABEL", "GTNH 2.0"),
+        ("config/$VERSION_CONFIG", "general {\n    B:Other=1\n    S:ModPackVersion=2.0\n}\n"), (".minecraft/scripts/pack.zs", "old"), (".minecraft/config/microblocks.cfg", "gone\nkept\n"),
+    ]
+    for (path, content) in shipped {
+        put("/p/pack-cache/2.0__java17+/pack/$path", content)?
+        put("/p/instances/a/${path.replace(".minecraft/", "").replace("config/", ".minecraft/config/").replace("scripts/", ".minecraft/scripts/")}", content)?
+    }
+    let own: Vec<(str, str)> = [
+        ("instance.json", r#"{"name":"Mine","pack_version":"2.0","pack_java_type":"java17+","future":1,"disabled_mods":[{"identity":"a","filename":"A-0.jar"},{"identity":"opis-1.4.6-mapless","filename":"Opis-1.4.6-mapless.jar"}]}"#),
+        ("instance-icon.png", "icon"), ("persistent-minecraft/mods/Mine-1.jar", "mine"), ("persistent-minecraft/config/$VERSION_LABEL", "GTNH 2.0"),
+        (".minecraft/saves/world/level.dat", "world"), (".minecraft/options.txt", "fov"), (".minecraft/mods/A-0.jar.disabled", "old mod"), (".minecraft/mods/Opis-1.4.6-mapless.jar.disabled", "old mod"),
+        (".minecraft/config/same.cfg", "a\r\nb"), (".minecraft/config/changed.cfg", "player"), (".minecraft/config/new.cfg", "player"), (".minecraft/config/tectech.cfg", "player"),
+        (".minecraft/config/microblocks.cfg", "gone\nkept\nadded\n"),
+    ]
+    for (path, content) in own { put("/p/instances/a/$path", content)? }
+}
+
+priv fn new_pack() -> Vec<u8> fails { zip.Error } {
+    zipped([("mmc-pack.json", "{}"), ("config/same.cfg", "new"), ("config/changed.cfg", "new"), ("config/tectech.cfg", "new"), ("config/$VERSION_LABEL", "GTNH 2.8.4"),
+        ("config/$VERSION_CONFIG", "general {\n    B:Other=2\n    S:ModPackVersion=2.8.4\n}\n"), (".minecraft/scripts/pack.zs", "new"), (".minecraft/config/microblocks.cfg", "kept\nfresh\n"), (".minecraft/mods/A-1.jar", "mod"), (".minecraft/mods/Opis-1.4.12-mapless.jar", "mod")])?
+}
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } { let read: Option<str> = try { std.sys.Fs.read_text(path)? }; read ?? "missing" }
+
+test "an update keeps what's the player's, and a reinstall resets the configs" {
+    let pack = new_pack()?
+    let paths = LauncherPaths { base: "/p" }
+    for reinstall in [false, true] {
+        provide { std.sys.Host, Kernel } {
+            provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(pack_server(pack, pack.len())?), ByRange } {
+                old_instance()?
+                for old in ["2020-01-01_0000-1", "2020-01-02_0000-1"] { put("/p/update-backups/a/$old/manifest.json", "{}")? }
+                put("/p/update-backups/a/notes/mine.txt", "keep")?
+                change_pack(paths, "a", "2.8.4", "", reinstall, false, [])?
+
+                assert text_of("$GAME/config/same.cfg") == "new" && text_of("$GAME/scripts/pack.zs") == "new"
+                assert text_of("$GAME/config/changed.cfg") == (if reinstall { "new" } else { "player" })
+                assert text_of("$GAME/config/new.cfg") == (if reinstall { "missing" } else { "player" })
+                assert text_of("$GAME/config/tectech.cfg") == "player"
+                assert text_of("$GAME/config/microblocks.cfg") == (if reinstall { "kept\nfresh\n" } else { "kept\nfresh\nadded\n" })
+                // Only the version differed from the old pack, so the new defaults apply.
+                assert text_of("$GAME/config/$VERSION_CONFIG").contains("B:Other=2") && text_of("$GAME/config/$VERSION_LABEL") == "GTNH 2.8.4"
+                assert text_of("$GAME/saves/world/level.dat") == "world" && text_of("$GAME/options.txt") == "fov"
+                assert text_of("$GAME/mods/Mine-1.jar") == "mine" && text_of("$GAME/mods/A-1.jar.disabled") == "mod" && !is_file("$GAME/mods/A-0.jar.disabled")
+                assert is_file("$GAME/mods/Opis-1.4.12-mapless.jar.disabled") && !is_file("$GAME/mods/Opis-1.4.12-mapless.jar")
+                assert text_of("/p/instances/a/instance-icon.png") == "icon"
+                let settings = load_instance(paths, "a")?.settings
+                assert settings.name == "Mine" && settings.pack_version == "2.8.4" && text_of("/p/instances/a/instance.json").contains("\"future\": 1")
+
+                // The two newest backups stay, and whatever isn't one.
+                let backups = [entry.name.clone() for entry in entries("/p/update-backups/a")]
+                backups.sort()
+                assert backups.len() == 3 && backups.contains("notes") && !backups.contains("2020-01-01_0000-1")
+                let made = [name.clone() for name in backups if name.ends_with("-2.8.4")]
+                assert made.len() == 1 && text_of("/p/update-backups/a/${made[0]}/saves/world/level.dat") == "world"
+                assert text_of("/p/update-backups/a/${made[0]}/manifest.json").contains("\"from_version\": \"2.0\"")
+                assert entries("/p/maintenance-rollback").is_empty() && kind_of("/p/pack-cache/.tmp") is .None
+            }
+        }
+    }
+}
+
+test "an update tells beforehand what it does to the mods" {
+    let pack = zipped([("mmc-pack.json", "{}"), (".minecraft/mods/A-1.jar", "off"), (".minecraft/mods/Same-1.jar", "s"), (".minecraft/mods/Newer-2.jar", "n"), (".minecraft/mods/Lite-1.4.12-core.jar", "l"), (".minecraft/mods/Fresh-1.jar", "f"), (".minecraft/mods/Mine-2.jar", "pack's")])?
+    let paths = LauncherPaths { base: "/p" }
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(pack_server(pack, pack.len())?), ByRange } {
+            old_instance()?
+            for name in ["Same-1.jar", "Newer-1.jar", "Lite-1.4.6-core.jar", "Gone-1.jar", "Gone-Too-1.jar", "Mine-1.jar", "readme.txt"] { put("$GAME/mods/$name", "old")? }
+            let found = preview_update(paths, "a", "2.8.4", "")?
+            assert found.current == "2.0" && found.version == "2.8.4" && [entry.filename.clone() for entry in found.own] == ["Mine-1.jar"]
+            assert found.added == 1 && found.changed == 2 && found.shared == 3 && found.removed == 2 && found.disabled == 1
+            // The instance is as it was, and both packs are there for the update.
+            assert text_of("$GAME/mods/Newer-1.jar") == "old" && load_instance(paths, "a")?.settings.pack_version == "2.0"
+            assert is_file("/p/pack-cache/2.8.4__java17+/pack/mmc-pack.json") && is_file("/p/pack-cache/2.0__java17+/pack/mmc-pack.json") && kind_of("/p/pack-cache/.tmp") is .None
+            let unknown = try preview_update(paths, "..", "2.8.4", "")
+            assert unknown is .Err(e) && e.message.contains("not installed")
+        }
+    }
+}
+
+test "a version put beside the old one leaves it alone" {
+    let pack = new_pack()?
+    let paths = LauncherPaths { base: "/p" }
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(pack_server(pack, pack.len())?), ByRange } {
+            old_instance()?
+            let before = text_of("/p/instances/a/instance.json")
+            for made in ["Mine_2.8.4", "Mine_2.8.4-2"] {
+                change_pack(paths, "a", "2.8.4", "", false, true, if made == "Mine_2.8.4" { [] } else { ["mine"] })?
+                let game = "/p/instances/$made/.minecraft"
+                assert load_instance(paths, made)?.settings.name == "Mine 2.8.4" && load_instance(paths, made)?.settings.pack_version == "2.8.4"
+                assert text_of("$game/saves/world/level.dat") == "world" && text_of("$game/config/changed.cfg") == "player" && text_of("$game/config/same.cfg") == "new"
+                for dir in ["/p/instances/$made/.minecraft/mods", "/p/instances/$made/persistent-minecraft/mods"] { assert is_file("$dir/Mine-1.jar") == (made == "Mine_2.8.4") && is_file("/p/instances/a/persistent-minecraft/mods/Mine-1.jar") }
+                assert text_of("/p/instances/a/instance.json") == before && text_of("$GAME/config/same.cfg") == "a\r\nb" && text_of("$GAME/saves/world/level.dat") == "world"
+            }
+            assert kind_of("/p/update-backups") is .None && kind_of("/p/pack-cache/.tmp") is .None
+        }
+    }
+}
+
+test "without the old pack, every config is kept" {
+    let pack = new_pack()?
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(pack_server(pack, pack.len())?), ByRange } {
+            old_instance()?
+            std.sys.Fs.remove_tree("/p/pack-cache")?
+            change_pack(LauncherPaths { base: "/p" }, "a", "2.8.4", "", false, false, [])?
+            assert text_of("$GAME/config/same.cfg") == "a\r\nb" && text_of("$GAME/scripts/pack.zs") == "old"
+            assert text_of("$GAME/config/$VERSION_LABEL") == "GTNH 2.8.4" && text_of("$GAME/config/$VERSION_CONFIG").contains("ModPackVersion=2.8.4")
+        }
+    }
+}
+
+test "an update that can't work leaves the instance alone" {
+    let good = new_pack()?
+    let broken = good.clone()
+    for i in 40..80 { broken[i] = 0u8 }
+    let cases: Vec<(str, str, str, str)> = [
+        ("..", "2.8.4", "", "not installed"), ("b", "2.8.4", "", "not installed"), ("a", "9.9", "", "no pack version"), ("a", "2.8.4", "java8", "no download"),
+        ("a", "2.8.4", "cobol", "Unknown Java"), ("a", "2.8.4", "", "damaged"),
+    ]
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(pack_server(broken, broken.len())?), ByRange } {
+            old_instance()?
+            for (id, version, java, problem) in cases {
+                let ran = try change_pack(LauncherPaths { base: "/p" }, id, version, java, false, false, [])
+                let .Err(e) = ran else { assert false; return }
+                assert e.message.contains(problem)
+                assert text_of("$GAME/config/same.cfg") == "a\r\nb" && text_of("$GAME/saves/world/level.dat") == "world" && text_of("$GAME/mods/A-0.jar.disabled") == "old mod"
+                assert kind_of("/p/pack-cache/.tmp") is .None && kind_of("/p/maintenance-rollback") is .None && kind_of("/p/update-backups") is .None
+            }
+            let unknown = try change_pack(LauncherPaths { base: "/p" }, "a", "2.8.4", "", false, false, ["other"])
+            assert unknown is .Err(e) && e.message.contains("named other")
+            std.sys.Fs.symlink("/elsewhere", "$GAME/schematics")?
+            let linked = try change_pack(LauncherPaths { base: "/p" }, "a", "2.8.4", "", false, false, [])
+            assert linked is .Err(e) && e.message.contains("schematics is a link")
+        }
+    }
+}
+
+test "an interrupted update is finished or undone" {
+    // What was there when the launcher stopped: the old version, the new one, and the file that says it's complete.
+    let cases: Vec<(bool, bool, bool, str)> = [(true, false, false, "old"), (true, true, false, "old"), (true, true, true, "new"), (true, false, true, "old"), (false, true, true, "new")]
+    for (old, new, ready, stays) in cases {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+            if old { put("/p/maintenance-rollback/a/which", "old")? }
+            if new { put("/p/instances/a/which", "new")? }
+            if ready { put("/p/maintenance-rollback/a.ready", "{}")? }
+            put("/p/instances/other/which", "other")?
+            if old { recover_updates(LauncherPaths { base: "/p" })? } else { recover_update(LauncherPaths { base: "/p" }, "a")? }
+            assert text_of("/p/instances/a/which") == stays && entries("/p/maintenance-rollback").is_empty()
+            assert text_of("/p/instances/other/which") == "other"
+        }
+    }
+}

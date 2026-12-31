@@ -1,0 +1,238 @@
+/// Starting a game, following it, and picking up one that was started before.
+namespace industrialis.backend
+
+/// Everything starting a game touches.
+pub bundle GameHost = { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks, Kernel }
+pub bundle LaunchHost = { GameHost, std.sys.Env, LaunchLog }
+
+/// Also writes each line to the instance's log. A full disk mustn't stop the game, so a failed write is let go.
+layer FileLog(move path: str): LaunchLog needs { std.sys.Fs, LaunchLog } {
+    fn line(text: str) { let _ = try append_log(path, log_line("system", text)); LaunchLog.line(text) }
+    fn output(stream: str, text: str) { LaunchLog.output(stream, text) }
+    fn started(pid: u32) { LaunchLog.started(pid) }
+    fn closing() -> bool { LaunchLog.closing() }
+}
+
+/// The game running for an instance, if it still is.
+pub fn running_game(paths: LauncherPaths, id: str) -> Option<RunningGame> needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    for game in load_running_games(paths)? { if game.id == id && is_running(game.pid, game.creation_id) { return .Some(game.clone()) } }
+    .None
+}
+
+/// Ends the game. Whoever follows it then finishes its log and play time.
+pub fn stop_game(paths: LauncherPaths, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Kernel } fails { BackendError } {
+    if running_game(paths, id)? is .Some(game) { kill_process(game.pid, game.creation_id)? }
+}
+
+/// Prepares the instance, starts the game and returns when it ends, or when the launcher closes and the game goes on
+/// alone. The caller holds the profile and starts an instance only once at a time.
+pub fn launch_instance(paths: LauncherPaths, id: str) needs { LaunchHost } fails { BackendError } {
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    if running_game(paths, id)?.is_some() { fail BackendError { message: "Instance is already running" } }
+    provide { FileLog(paths.console_log_path(id)) } {
+        if (try launch_logged(paths, id)) is .Err(e) {
+            LaunchLog.line("Launch failed: ${e.message}")
+            fail BackendError { message: e.message.clone() }
+        }
+    }
+}
+
+priv fn launch_logged(paths: LauncherPaths, id: str) needs { LaunchHost } fails { BackendError } {
+    let instance = paths.instance_dir(id)
+    recover_disabled_mods(paths, id)?
+    let settings = load_instance(paths, id)?.settings
+    flatten_nested_pack(instance)?
+    prepare_configs(instance, false)?
+    restore_custom_mods(instance, settings.disabled_mods)?
+    // Shared options are a convenience, so a failure never stops the game.
+    if (try sync_before_launch(paths, id, settings)) is .Err(e) { LaunchLog.line("Sync skipped: ${e.message}") }
+    restore_saved_files(instance, [])?
+    apply_disabled_mods(instance, settings.disabled_mods)?
+
+    let launcher = load_launcher_settings(paths)?
+    let java = resolve_java(settings, launcher)?
+    // Before the downloads, so a missing account is known at once.
+    let account = choose_account(settings, launcher, load_accounts(paths)?)?
+    let config = build_launch_config(instance)?
+    let args = launch_args(config, settings, account)?
+    sync_assets(config)?
+    let own = CommandVars { id: id.clone(), name: settings.name.clone(), instance: native_path(instance), java: native_path(java) }
+    let env: Map<str, str> = if settings.override_env { settings.env_vars.clone() } else { Map.new() }
+    if settings.override_commands && !settings.pre_launch_command.trim().is_empty() {
+        run_shell(own.fill(settings.pre_launch_command), instance, env)?
+        LaunchLog.line("Pre-launch command finished")
+    }
+
+    LaunchLog.line("──────── Launch ────────")
+    LaunchLog.line("Java: $java")
+    if headless_java_warning(java) is .Some(warning) { LaunchLog.line(warning) }
+    LaunchLog.line("Main class: ${config.main_class}")
+    LaunchLog.line("Classpath: ${config.libraries.len()} libraries (${build_classpath(config.libraries).len()} chars)")
+    save_args(std.path.join(instance, "launch.arg"), args)?
+
+    let request = GameRequest { executable: java_gui_executable(java), args, cwd: config.game_dir.clone(), env, post_exit: .None }
+    if settings.override_commands && !settings.wrapper_command.trim().is_empty() {
+        let words = split_command_args(own.fill(settings.wrapper_command))
+        if words.is_empty() { fail BackendError { message: "wrapper command is empty" } }
+        let wrapped = words.slice(1, words.len())
+        wrapped.push(request.executable.clone())
+        for arg in request.args { wrapped.push(arg.clone()) }
+        request.executable = words[0].clone()
+        request.args = wrapped
+    }
+    if settings.override_commands && !settings.post_exit_command.trim().is_empty() { request.post_exit = .Some((own.fill(settings.post_exit_command), instance.clone())) }
+
+    let capture = std.Uuid.v4() catch { std.os.Errno { .. } => fail BackendError { message: "The system has no random numbers." } }
+    let session = GameSession { capture_id: capture.text(), started_at_ms: now_ms(), record_time: !settings.override_game_time || settings.record_game_time }
+    let dir = capture_dir(instance, session.capture_id)?
+    let started = spawn_game(request, dir)?
+    let game = RunningGame { id: id.clone(), pid: started.0, creation_id: started.1.clone(), session: .Some(session) }
+    if (try save_running_game(paths, id, .Some(game.clone()))) is .Err(e) {
+        // Nothing would know about this game, and a second one could damage the same world.
+        kill_process(game.pid, game.creation_id)?
+        fail BackendError { message: e.message.clone() }
+    }
+    LaunchLog.started(game.pid)
+    follow(paths, game)?
+}
+
+/// Picks up games from an earlier run: ones still going, and ones that ended with nobody watching.
+pub fn resume_game(paths: LauncherPaths, game: RunningGame) needs { LaunchHost } fails { BackendError } {
+    // Only a listed id, since the document could name any folder.
+    if !known_instance_ids(paths)?.contains(game.id) { return }
+    provide { FileLog(paths.console_log_path(game.id)) } {
+        if is_running(game.pid, game.creation_id) { LaunchLog.started(game.pid) }
+        follow(paths, game)?
+    }
+}
+
+priv fn save_args(path: str, args: Vec<str>) needs { std.sys.Fs, LaunchLog } fails { BackendError } {
+    let out = ""
+    for arg in args { out = "$out${text(arg).encode()}\n" }
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(out).view_of()) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not write $path." } }
+    LaunchLog.line("Launch args saved to $path")
+}
+
+/// Where one run's output goes. Links are refused: writing through one would leave the instance.
+priv fn capture_dir(instance: str, capture_id: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    let parsed = std.Uuid.parse(capture_id) catch { std.Malformed { .. } => fail BackendError { message: "Invalid game capture identity" } }
+    if parsed.text() != capture_id { fail BackendError { message: "Invalid game capture identity" } }
+    let parent = std.path.join(instance, ".industrialis-capture")
+    let dir = std.path.join(parent, capture_id)
+    for path in [instance.clone(), parent, dir.clone()] { if kind_of(path) == .Some(.Symlink) { fail BackendError { message: "Game capture must not use symbolic links" } } }
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $dir." } }
+    dir
+}
+
+/// Moves the game's output into the log until it ends, then records the play time and forgets it.
+priv fn follow(paths: LauncherPaths, game: RunningGame) needs { LaunchHost } fails { BackendError } {
+    let instance = paths.instance_dir(game.id)
+    let .Some(session) = game.session.clone() else {
+        // The oldest launchers kept no output to read.
+        while is_running(game.pid, game.creation_id) { if pause() { return } }
+        LaunchLog.line("Previously running game stopped; exit code unavailable")
+        return save_running_game(paths, game.id, .None)?
+    }
+    let dir = capture_dir(instance, session.capture_id)?
+    let log = paths.console_log_path(game.id)
+    let tails = [
+        Tail { path: std.path.join(dir, "stdout.log"), stream: "stdout", offset: session.stdout_offset, pending: std.bytes.Bytes.with_capacity(0) },
+        Tail { path: std.path.join(dir, "stderr.log"), stream: "stderr", offset: session.stderr_offset, pending: std.bytes.Bytes.with_capacity(0) },
+    ]
+    let receipt: Option<Receipt> = .None
+    let detached = false
+    while true {
+        // Asked before reading, so nothing written in between is missed.
+        receipt = read_receipt(dir, game.pid, game.creation_id)?
+        let over = receipt.is_some() || !still_going(dir, game.pid, game.creation_id)
+        if over && receipt.is_none() { receipt = read_receipt(dir, game.pid, game.creation_id)? }
+        let busy = copy_output(mut tails, log, over || detached)
+        if busy { continue }
+        if over || detached { break }
+        detached = pause()
+    }
+    session.stdout_offset = tails[0].offset
+    session.stderr_offset = tails[1].offset
+    let over = !detached || receipt.is_some()
+    if receipt is .Some(found) {
+        record_play_time(paths, game.id, session, found.ended_at_ms)?
+    } else if !over { record_play_time(paths, game.id, session, now_ms())? }
+    // Without a receipt nobody knows when a finished game stopped, so its time isn't counted.
+    if !over {
+        let left = game.clone()
+        left.session = .Some(session)
+        return save_running_game(paths, game.id, .Some(left))?
+    }
+    save_running_game(paths, game.id, .None)?
+    LaunchLog.line(if receipt is .Some(found) { "Process exited with code ${found.exit_code}" } else { "Game stopped; exit code unavailable" })
+    let _: Option<()> = try { std.sys.Fs.remove_tree(dir)? }
+    if (try refresh_size(paths, game.id)) is .Err(e) { LaunchLog.line("Could not refresh instance disk usage: ${e.message}") }
+    let .Some(found) = receipt else { fail BackendError { message: "game stopped without an exit code" } }
+    if found.post_exit_error is .Some(problem) { fail BackendError { message: problem } }
+    if found.exit_code != 0 { fail BackendError { message: "game exited with code ${found.exit_code}" } }
+}
+
+/// A short rest. True once the launcher wants to close.
+priv fn pause() -> bool needs { std.sys.Clock, LaunchLog } {
+    if !LaunchLog.closing() { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }) }
+    LaunchLog.closing()
+}
+
+/// Whether there may be more to read right away.
+priv fn copy_output(mut tails: [Tail; 2], log: str, last: bool) -> bool needs { std.sys.Fs, LaunchLog } {
+    let busy = false
+    for i in 0..2 {
+        let before = tails[i].offset
+        let read: Option<Vec<str>> = try { tails[i].read_lines(last)? }
+        let .Some(lines) = read else { continue }
+        if tails[i].offset - before > 4 * MB { busy = true }
+        if lines.is_empty() { continue }
+        let out = std.bytes.Bytes.with_capacity(4096)
+        for line in lines { out.push_str(log_line(tails[i].stream, line)); LaunchLog.output(tails[i].stream, line) }
+        let _ = try append_log(log, std.text.from_utf8_lossy(out.view_of()))
+    }
+    busy
+}
+
+/// Adds the time since the session was last counted.
+priv fn record_play_time(paths: LauncherPaths, id: str, session: GameSession, ended_at_ms: u64) needs { std.sys.Fs } fails { BackendError } {
+    if !session.record_time { return }
+    let elapsed = if ended_at_ms > session.started_at_ms { (ended_at_ms - session.started_at_ms) / 1000 } else { 0 }
+    update_instance_settings(paths, id) { mut settings =>
+        let counted: u64 = 0
+        let extra = std.json.object()
+        if settings.extra_fields is .Object { keys, values } {
+            for i in 0..keys.len() {
+                if keys[i] != "gpui_playtime_checkpoint" { extra.push(keys[i], values[i]); continue }
+                if text_at(values[i], ["capture_id"]) == .Some(session.capture_id.clone()) { counted = number_at(values[i], "seconds") ?? 0 }
+            }
+        }
+        let checkpoint = std.json.object()
+        checkpoint.push("capture_id", text(session.capture_id))
+        checkpoint.push("seconds", std.json.Value.from_u64(std.num.max(elapsed, counted)))
+        extra.push("gpui_playtime_checkpoint", checkpoint.finish())
+        settings.extra_fields = extra.finish()
+        if elapsed > counted { settings.total_play_seconds += elapsed - counted }
+    }?
+}
+
+/// Links aren't followed.
+/// Measures an instance again, for the size shown in the list.
+pub fn refresh_size(paths: LauncherPaths, id: str) -> u64 needs { std.sys.Fs } fails { BackendError } {
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    let size = folder_size(paths.instance_dir(id))
+    update_instance_settings(paths, id) { mut settings => settings.cached_size_bytes = size }?
+    size
+}
+
+priv fn folder_size(dir: str) -> u64 needs { std.sys.Fs } {
+    let total: u64 = 0
+    for entry in entries(dir) {
+        let path = std.path.join(dir, entry.name)
+        if entry.kind == .Dir { total += folder_size(path) } else if entry.kind == .File {
+            let stat: Option<std.sys.Stat> = try { std.sys.Fs.lstat(path)? }
+            if stat is .Some(found) { total += found.len }
+        }
+    }
+    total
+}

@@ -1,0 +1,37 @@
+/// The picture of an instance.
+namespace industrialis.backend
+
+const ICON_LIMIT: u64 = 4 * MB
+
+/// Copies a picture into the instance, or goes back to none when `source` is empty.
+/// shortcut: no shared library of pictures like the Rust launcher's; add it if picking the same file again gets tiresome
+pub fn set_icon(paths: LauncherPaths, id: str, source: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    refuse_unknown(paths, id)?
+    refuse_running(paths, id)?
+    let instance = paths.instance_dir(id)
+    let icon: Option<str> = .None
+    if !source.trim().is_empty() {
+        let (path, name) = picked_path(source)
+        let kind = icon_kind(name)
+        if kind.is_empty() { fail BackendError { message: "Pictures are .png, .jpg, .webp, .gif, .bmp or .ico files." } }
+        let raw = read_picked(path, name)?
+        if raw.len() > ICON_LIMIT { fail BackendError { message: "$name is larger than 4 MB." } }
+        // Named after what's in it, so a new picture is never mistaken for the old one.
+        let file = "instance-icon-${std.enc.hex_32(std.crypto.sha256(raw.view_of()))[0..32]}$kind"
+        write_if_changed(unlinked(instance, file)?, raw)?
+        icon = .Some(file)
+    }
+    let chosen = icon.clone()
+    update_instance_settings(paths, id) { mut settings => settings.custom_icon = chosen.clone() }?
+    // The settings are saved, so a leftover does no harm unless there's no picture any more: then it would be found and shown.
+    for name in files_in(instance)? {
+        if !name.starts_with("instance-icon") || icon == .Some(name.clone()) { continue }
+        std.sys.Fs.remove(std.path.join(instance, name)) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not delete the old picture $name." } }
+    }
+}
+
+/// The ending of a picture's name, or empty for other files.
+priv fn icon_kind(name: str) -> str {
+    for ending in [".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".ico"] { if name.lower().ends_with(ending) { return ending.clone() } }
+    ""
+}

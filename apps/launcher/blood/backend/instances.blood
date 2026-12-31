@@ -1,0 +1,162 @@
+namespace industrialis.backend
+
+pub struct InstanceInfo {
+    pub id: str
+    pub settings: industrialis.core.InstanceSettings
+    /// Empty when ungrouped.
+    pub group: str
+    pub icon_path: Option<str>
+}
+
+pub struct Library {
+    /// In the order the library shows them.
+    pub instances: Vec<InstanceInfo> = []
+    pub ungrouped_name: str = "Ungrouped"
+    /// Every group, also empty ones, in the order the library shows them. The ungrouped are last, under the empty name.
+    pub groups: Vec<str> = []
+    /// The groups that are folded up.
+    pub folded: Vec<str> = []
+    /// One message per document that couldn't be read. The instances that could are still listed.
+    pub issues: Vec<str> = []
+}
+
+pub fn InstanceInfo.display_name(info: InstanceInfo) -> str {
+    if info.settings.name.is_empty() { "GTNH ${info.pack_version()}" } else { info.settings.name.clone() }
+}
+
+pub fn InstanceInfo.pack_version(info: InstanceInfo) -> str {
+    if !info.settings.pack_version.is_empty() { return info.settings.pack_version.clone() }
+    if info.settings.imported { "Imported" } else { info.id.clone() }
+}
+
+/// An imported pack the launcher can't update.
+pub fn InstanceInfo.imported_frozen(info: InstanceInfo) -> bool {
+    info.settings.imported && (info.settings.pack_version.is_empty() || !info.settings.imported_gtnh)
+}
+
+priv fn has_manifest(dir: str) -> bool needs { std.sys.Fs } {
+    let found: Option<bool> = try { std.sys.Fs.exists(std.path.join(dir, "mmc-pack.json"))? }
+    found == .Some(true)
+}
+
+/// Sorted by name. Links aren't followed; an unreadable folder has no entries.
+priv fn entries(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    let listed: Option<Vec<std.sys.DirEntry>> = try { std.sys.Fs.list(dir)? }
+    let .Some(found) = listed else { return [] }
+    found.sort_by(|a, b| a.name.cmp(b.name))
+    found
+}
+
+/// The folder holding `mmc-pack.json`: the instance itself, or a direct child in old layouts.
+priv fn pack_root(dir: str) -> Option<str> needs { std.sys.Fs } {
+    if has_manifest(dir) { return .Some(dir.clone()) }
+    for entry in entries(dir) {
+        let child = std.path.join(dir, entry.name)
+        if entry.kind == .Dir && has_manifest(child) { return .Some(child) }
+    }
+    .None
+}
+
+pub fn known_instance_ids(paths: LauncherPaths) -> Vec<str> needs { std.sys.Fs } fails { BackendError } {
+    let root = paths.instances_dir()
+    let found = std.sys.Fs.exists(root) catch { _ => fail BackendError { message: "Could not read $root." } }
+    if !found { return [] }
+    let listed = std.sys.Fs.list(root) catch { _ => fail BackendError { message: "Could not read $root." } }
+    let ids: Vec<str> = []
+    for entry in listed {
+        // A cancelled import can leave its hidden partial copy behind.
+        if entry.kind != .Dir || entry.name.starts_with(".import-") { continue }
+        if pack_root(std.path.join(root, entry.name)).is_some() { ids.push(entry.name.clone()) }
+    }
+    ids.sort()
+    ids
+}
+
+priv fn canonical_java_type(value: str) -> Option<str> {
+    let name = value.trim().lower()
+    match name {
+        "java8" | "java_8" | "java-8" | "8" => .Some("java8")
+        "java17+" | "java17" | "java17_2x" | "java17-21" | "java17-25" | "java21" | "java25" | "17+" => .Some("java17+")
+        _ => .None
+    }
+}
+
+/// Tells Java 8 packs from Java 17+ ones by the LWJGL 3 files only the newer ones have.
+priv fn infer_java_type(root: str) -> Option<str> needs { std.sys.Fs } {
+    let has_components = false
+    let doc: Option<std.json.Value> = try { std.json.Value.parse(std.sys.Fs.read_text(std.path.join(root, "mmc-pack.json"))?)? }
+    if doc is .Some(manifest) {
+        if manifest.get_view("components") is .Some(components) {
+            if components is .List { items } {
+                has_components = items.len() > 0
+                for i in 0..items.len() {
+                    let item = items[i]
+                    for key in ["uid", "cachedName"] {
+                        if item.get_view(key) is .Some(v) { if v.as_str() is .Some(name) { if name.lower().contains("lwjgl3") { return .Some("java17+") } } }
+                    }
+                }
+            }
+        }
+    }
+    for entry in entries(std.path.join(root, "patches")) { if entry.name.lower().contains("lwjgl3") { return .Some("java17+") } }
+    for entry in entries(std.path.join(root, ".minecraft/mods")) { if entry.name.lower().contains("lwjgl3ify") { return .Some("java17+") } }
+    if has_components { .Some("java8") } else { .None }
+}
+
+priv fn resolve_icon(dir: str, custom: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    if custom is .Some(name) {
+        let path = std.path.join(dir, name)
+        let found: Option<bool> = try { std.sys.Fs.exists(path)? }
+        if !name.is_empty() && found == .Some(true) { return .Some(path) }
+    }
+    for entry in entries(dir) {
+        if entry.name.starts_with("instance-icon") && !icon_kind(entry.name).is_empty() { return .Some(std.path.join(dir, entry.name)) }
+    }
+    .None
+}
+
+priv fn load_instance(paths: LauncherPaths, id: str) -> InstanceInfo needs { std.sys.Fs } fails { BackendError } {
+    let doc = read_object(paths.settings_path(id))?
+    let settings = industrialis.core.InstanceSettings {}
+    let java: Option<str> = .None
+    if doc is .Some(d) {
+        settings = industrialis.core.parse_instance_settings_json(d.encode())
+        renew_identities(mut settings)
+        if d.get_view("pack_java_type") is .Some(v) { if v.as_str() is .Some(name) { java = canonical_java_type(name) } }
+    }
+    // An import without a version is frozen on purpose; other documents without one predate the field.
+    if settings.pack_version.is_empty() && !settings.imported { settings.pack_version = id.clone() }
+    let dir = paths.instance_dir(id)
+    if java is .None {
+        if pack_root(dir) is .Some(root) { if infer_java_type(root) is .Some(found) { settings.pack_java_type = found } }
+    }
+    let icon_path = resolve_icon(dir, settings.custom_icon)
+    InstanceInfo { id: id.clone(), settings, group: "", icon_path }
+}
+
+/// Reads only. A damaged instance becomes an issue and doesn't hide the healthy ones.
+pub fn load_library(paths: LauncherPaths) -> Library needs { std.sys.Fs } fails { BackendError } {
+    let library = Library {}
+    let loaded: Vec<InstanceInfo> = []
+    let ids = known_instance_ids(paths)?
+    for id in ids {
+        match (try load_instance(paths, id)) {
+            .Ok(info) => loaded.push(info)
+            .Err(e) => library.issues.push("Could not load $id: ${e.message}")
+        }
+    }
+    let groups = Groups {}
+    match (try load_groups(paths, ids)) {
+        .Ok(found) => { groups = found }
+        .Err(e) => library.issues.push("Could not load groups: ${e.message}")
+    }
+    library.ungrouped_name = groups.ungrouped_name.clone()
+    library.folded = groups.folded.clone()
+    for (group, members) in groups.ordered(ids) {
+        library.groups.push(group.clone())
+        for id in members {
+            for info in loaded { if info.id == id { let shown = info.clone(); shown.group = group.clone(); library.instances.push(shown) } }
+        }
+    }
+    library
+}

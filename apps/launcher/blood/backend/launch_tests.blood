@@ -1,0 +1,158 @@
+namespace industrialis.backend
+
+/// Answers these addresses, and 404 for the rest.
+priv fn web(pages: Map<str, str>) -> http.ClientStubConfig {
+    let config = http.ClientStubConfig.empty().with_default_reply(.Ok { status: 404u16 })
+    for (url, body) in pages.entries() { config = config.with_route(http.StubRoute.text(.Get, .Url { url: url.clone() }, 200u16, body)) }
+    config
+}
+
+test "java details come from the properties or the version line" {
+    let modern = parse_java("j", "\nProperty settings:\n    java.vendor = Eclipse Adoptium\n    java.version = 21.0.5\n    os.arch = x86_64\nopenjdk version \"21.0.5\" 2024-10-15 LTS\n")
+    assert modern == .Some(JavaInfo { path: "j", version: "21.0.5", major_version: 21, architecture: "amd64", vendor: "Eclipse Adoptium" })
+    let old = parse_java("j", "java version \"1.8.0_51\"\nJava(TM) SE Runtime Environment")
+    assert old == .Some(JavaInfo { path: "j", version: "1.8.0_51", major_version: 8, architecture: "unknown", vendor: "Unknown vendor" })
+    for output in ["", "hello", "java version \"0\"", "java.version = 99999999999999999999"] { assert parse_java("j", output) is .None }
+}
+
+test "only a Java without its window libraries gets a warning" {
+    provide { std.sys.MemFs } {
+        // Fedora's java-25-openjdk-headless, reached through the system's link.
+        for file in ["bin/java", "lib/libjava.so", "lib/libawt_headless.so"] { put("/jvm/25/$file", "")? }
+        put("/jvm/25/release", "JAVA_VERSION=\"25.0.1\"\n")?
+        std.sys.Fs.make_dir_all("/usr/bin")?
+        std.sys.Fs.symlink("/jvm/25/bin/java", "/usr/bin/java")?
+        let warning = headless_warning("/usr/bin/java") ?? ""
+        assert warning.starts_with("${industrialis.core.HEADLESS_JAVA_WARNING_PREFIX} /usr/bin/java has") && warning.contains("java-25-openjdk, Debian/Ubuntu: openjdk-25-jre")
+        assert headless_java_warning("/usr/bin/java").is_some() == std.os.linux()
+        put("/jvm/25/lib/libawt_xawt.so", "")?
+        assert headless_warning("/usr/bin/java") is .None
+
+        // Java 8 has a folder for the architecture, and a JDK puts `jre` around that.
+        for lib in ["/jvm/jre8/lib/amd64", "/jvm/jdk8/jre/lib/aarch64"] {
+            let home = lib[0..9].clone()
+            put("$home/bin/java", "")?
+            put("$home/release", "JAVA_VERSION=\"1.8.0_402\"\n")?
+            put("$lib/libjava.so", "")?
+            assert (headless_warning("$home/bin/java") ?? "").contains("java-1.8.0-openjdk, Debian/Ubuntu: openjdk-8-jre")
+            put("$lib/libawt_xawt.so", "")?
+            assert headless_warning("$home/bin/java") is .None
+        }
+
+        // A version manager's script says nothing about the Java it runs.
+        put("/shims/bin/java", "")?
+        assert headless_warning("/shims/bin/java") is .None && headless_warning("/missing/bin/java") is .None
+    }
+}
+
+test "library names become paths, and can't leave the folder" {
+    let plain = parse_artifact("com.google.guava:guava:21.0") ?? Artifact { group: "", artifact: "", version: "", classifier: .None, extension: "" }
+    assert plain.storage_path() == "com/google/guava/guava/21.0/guava-21.0.jar"
+    let native = parse_artifact("a.b:c:1:natives-linux@zip") ?? plain
+    assert native.storage_path() == "a/b/c/1/c-1-natives-linux.zip"
+    for name in ["bad-name", "a:b", "a:..:1", "a:b/c:1", "a:b:1@../x", "::"] { assert parse_artifact(name) is .None }
+    assert library_url(std.json.Value.parse(r#"{"url":"https://m.example/"}"#)?, plain) == "https://m.example/com/google/guava/guava/21.0/guava-21.0.jar"
+}
+
+test "commands split outside quotes and templates keep empty values" {
+    assert split_command_args("-Dfirst=one\r\n-Dsecond=two\n\"-Dpath=my game\" -x\"a b\"c") == ["-Dfirst=one", "-Dsecond=two", "-Dpath=my game", "-xa bc"]
+    assert split_command_args("  ").is_empty()
+    let values: Map<str, str> = Map.new()
+    values.insert("name", "Steve")
+    assert expand_template("--user $${name}  --id=$${name}-$${name} --none $${nope} $${open", values) == ["--user", "Steve", "--id=Steve-Steve", "--none", "", "$${open"]
+    assert CommandVars { id: "a", name: "A", instance: "/i", java: "j" }.fill(" $$INST_DIR $$INST_MC_DIR $$INST_ID") == "/i ${native_path("/i/.minecraft")} a"
+}
+
+priv fn join(address: str) -> Option<Vec<str>> {
+    try { server_args(industrialis.core.InstanceSettings { join_server_on_launch: true, join_server_address: address.clone() })? }
+}
+
+test "server addresses split into host and port" {
+    assert join("play.example.com") == .Some(["--server", "play.example.com"])
+    assert join("play.example.com:25566") == .Some(["--server", "play.example.com", "--port", "25566"])
+    assert join("[::1]:7") == .Some(["--server", "[::1]", "--port", "7"])
+    assert join("::1") == .Some(["--server", "[::1]"])
+    for bad in ["a:0", "a:65536", "a:x", "a:", ":1", "[::1", "[::1]x", "[a]", "a b", "a/b", "1:2:x"] { assert join(bad) is .None }
+}
+
+test "a pack resolves its patches, natives and newest libraries" {
+    let pages: Map<str, str> = Map.new()
+    pages.insert("https://meta.prismlauncher.org/v1/net.minecraft/1.7.10.json", r#"{"uid":"net.minecraft","version":"1.7.10","order":-2,"mainClass":"vanilla","minecraftArguments":"--name ${auth_player_name}","assetIndex":{"id":"1.7.10"},"mainJar":{"name":"com.mojang:minecraft:1.7.10:client","downloads":{"artifact":{"url":"https://x/client.jar"}}},"libraries":[{"name":"g:a:1"},{"name":"g:skip:1","rules":[{"action":"disallow"}]}]}"#)
+    pages.insert("https://x/client.jar", "client")
+    pages.insert("https://libraries.minecraft.net/g/a/1/a-1.jar", "old")
+    pages.insert("https://libraries.minecraft.net/g/a/2/a-2.jar", "new")
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(web(pages)) } {
+        put("/i/mmc-pack.json", r#"{"components":[{"uid":"forge","version":"1"},{"uid":"net.minecraft","version":"1.7.10"}]}"#)?
+        let patch = r#"{"order":5,"+tweakers":["T"],"+args":["-Dx=1","--tweakClass","U"],"+mainClass":"wrapper","libraries":[{"name":"g:a:2"},{"name":"g:local:1","MMC-hint":"local"},{"name":"g:n:1","natives":{"windows":"natives-${arch}","linux":"natives-${arch}","osx":"natives-${arch}"},"extract":{"exclude":["skip/"]},"downloads":{"classifiers":{"natives-64":{"url":"https://x/n.jar"}}}}]}"#
+        put("/i/patches/forge.json", patch)?
+        put("/i/libraries/local-1.jar", "local")?
+        let jar = zip.Archive.new()
+        for name in ["lwjgl.dll", "META-INF/SIGN", "skip/me"] { jar.put(name, std.bytes.of_str("native").view_of(), .Stored)? }
+        std.sys.Fs.make_dir_all("/i/libraries/g/n/1")?
+        std.sys.Fs.write("/i/libraries/g/n/1/n-1-natives-64.jar", jar.to_bytes())?
+        let config = build_launch_config("/i")?
+        assert config.main_class == "wrapper" && config.minecraft_version == "1.7.10"
+        assert config.libraries == ["/i/libraries/g/a/2/a-2.jar", "/i/libraries/local-1.jar", "/i/.minecraft/versions/1.7.10/1.7.10.jar"]
+        assert config.jvm_args == ["-Duser.language=en", "-Dx=1", "-Djava.library.path=/i/natives"]
+        assert config.program_args == ["--tweakClass", "T", "--tweakClass", "U"]
+        assert std.sys.Fs.read_text("/i/natives/lwjgl.dll")? == "native"
+        assert !std.sys.Fs.exists("/i/natives/META-INF/SIGN")? && !std.sys.Fs.exists("/i/natives/skip/me")?
+        let account = Account { id: "1", offline: true, username: "Steve", uuid: "u" }
+        let args = launch_args(config, industrialis.core.InstanceSettings {}, account)?
+        assert args[0] == "-Xms4096M" && args[args.len() - 2] == "--name" && args[args.len() - 1] == "Steve"
+        account.offline = false
+        assert (try launch_args(config, industrialis.core.InstanceSettings {}, account)) is .Err(_)
+    }
+}
+
+test "a native jar can't write outside its folder" {
+    provide { std.sys.MemFs } {
+        for name in ["../evil", "a/../../evil", "/evil", "C:/evil", "a\\..\\..\\evil"] {
+            let jar = zip.Archive.new()
+            // The zip package refuses some of these names itself when writing.
+            let added: Option<()> = try { jar.put(name, std.bytes.of_str("x").view_of(), .Stored)? }
+            if added is .None { continue }
+            std.sys.Fs.make_dir_all("/i")?
+            std.sys.Fs.write("/i/n.jar", jar.to_bytes())?
+            assert (try extract_natives("/i/n.jar", "/i/natives", [])) is .Err(_)
+            assert !std.sys.Fs.exists("/evil")? && !std.sys.Fs.exists("/i/evil")?
+        }
+    }
+}
+
+test "assets are checked before they are kept" {
+    let body = "sound"
+    let good = sha1_hex(std.bytes.of_str(body).view_of())
+    let bad = "0000000000000000000000000000000000000000"
+    let pages: Map<str, str> = Map.new()
+    for hash in [good.clone(), bad.clone()] {
+        pages.insert("https://x/$hash.json", "{\"objects\":{\"a\":{\"hash\":\"$hash\",\"size\":5},\"b\":{\"hash\":\"$hash\",\"size\":5}}}")
+        pages.insert("https://resources.download.minecraft.net/${hash[0..2]}/$hash", body.clone())
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(web(pages)) } {
+        for (hash, works) in [(good.clone(), true), (bad.clone(), false)] {
+            let index = std.json.Value.parse("{\"id\":\"$hash\",\"url\":\"https://x/$hash.json\"}")?
+            let config = LaunchConfig { game_dir: "/g", assets_dir: "/g/assets", asset_index: .Some(index) }
+            assert ((try sync_assets(config)) is .Ok(_)) == works
+            assert std.sys.Fs.exists("/g/assets/objects/${hash[0..2]}/$hash")? == works
+        }
+    }
+}
+
+test "the account comes from the instance, the default, or being the only one" {
+    provide { std.sys.MemFs } {
+        put("/p/accounts.json", r#"[{"format_version":3,"account_type":"offline","id":"a","minecraft_profile":{"id":"u1","name":"Steve"}},{"id":"old","username":"Alex","uuid":"u2","access_token":"t","refresh_token":"r","expires_at":1},{"format_version":9,"id":"x"}]"#)?
+        let accounts = load_accounts(LauncherPaths { base: "/p" })?
+        assert accounts.len() == 2 && accounts[0].offline && !accounts[1].offline && accounts[1].username == "Alex"
+        let settings = industrialis.core.InstanceSettings {}
+        let launcher = industrialis.core.LauncherSettings {}
+        assert (try choose_account(settings, launcher, accounts)) is .Err(_)
+        launcher.default_account_id = .Some("a")
+        assert choose_account(settings, launcher, accounts)?.id == "a"
+        settings.override_account = true
+        settings.account_id = .Some("old")
+        assert choose_account(settings, launcher, accounts)?.id == "old"
+        settings.account_id = .Some("gone")
+        assert (try choose_account(settings, launcher, accounts)) is .Err(_)
+    }
+}

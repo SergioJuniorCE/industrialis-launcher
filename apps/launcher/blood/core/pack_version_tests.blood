@@ -1,0 +1,75 @@
+namespace industrialis.core
+
+priv fn catalog(entries: Vec<(str, str)>) -> Map<str, PackVersionMeta> {
+    let versions: Map<str, PackVersionMeta> = Map.new()
+    for (key, date) in entries { versions.insert(key.clone(), PackVersionMeta { release_date: date.clone() }) }
+    versions
+}
+
+priv fn sample() -> Map<str, PackVersionMeta> {
+    catalog([("2.8.0", "2025/09/27"), ("2.8.4", "2025/06/08"), ("2.9.0-beta-1", "2026/01/15")])
+}
+
+test "digit runs order by value and the rest by code point" {
+    assert compare_natural("2.8.9", "2.8.10") is .Less
+    assert compare_natural("2.8.10", "2.8.9") is .Greater
+    assert compare_natural("21.0.5", "21.0.5") is .Equal
+    assert compare_natural("2.08", "2.8") is .Equal
+    assert compare_natural("2.8", "2.8.1") is .Less
+    assert compare_natural("2.9.0-alpha", "2.9.0-beta") is .Less
+}
+
+test "release dates match Date.UTC" {
+    assert parse_release_date_ms("1970/01/02") == 86_400_000
+    assert parse_release_date_ms("2025-09-27") == 1_758_931_200_000
+    assert parse_release_date_ms("2024/13/01") == parse_release_date_ms("2025/01/01")
+    for bad in ["", "2025/09", "2025/x/1", "99999999999999999/1/1"] { assert parse_release_date_ms(bad) == 0 }
+}
+
+test "the newest pack decides the update status" {
+    let versions = sample()
+    assert latest_pack_version(versions) == .Some("2.9.0-beta-1")
+    assert pack_version_info("2.8.0", versions).status == .UpdateAvailable
+    assert pack_version_info("2.9.0-beta-1", versions).status == .UpToDate
+    assert latest_pack_version(catalog([("2.8.9", "2025/01/01"), ("2.8.10", "2025/01/01")])) == .Some("2.8.10")
+    let unknown = pack_version_info("2.8.0", Map.new())
+    assert unknown.status == .Unknown && unknown.latest_version is .None
+}
+
+test "versions parse without their suffix" {
+    assert pack_version_numbers("2.8.4") == .Some((2, 8, 4))
+    assert pack_version_numbers("2.9.0-RC-2") == .Some((2, 9, 0))
+    assert pack_version_numbers("2.9") == .Some((2, 9, 0))
+    for bad in ["nightly", "", "2", "2.9.0.1"] { assert pack_version_numbers(bad) is .None }
+}
+
+test "update distance counts release series" {
+    let cases: Vec<(str, str, PackUpdateDistance)> = [
+        ("2.9.0", "2.9.1", .SameSeries), ("2.9.0-RC-2", "2.9.0", .SameSeries), ("2.8.4", "2.9.0", .NextSeries),
+        ("2.7.4", "2.9.0", .SkippedSeries), ("2.9.0", "3.0.0", .SkippedSeries), ("2.9.2", "2.9.0", .Downgrade),
+        ("2.9.0", "2.8.4", .Downgrade), ("", "2.9.0", .Unknown), ("2.9.0", "nightly", .Unknown),
+    ]
+    for (from, to, expected) in cases { assert pack_update_distance(from, to) == expected }
+}
+
+test "log tails keep the newest lines" {
+    let lines: Vec<u64> = [1, 2, 3]
+    append_log_tail(mut lines, [4, 5], 4)
+    assert lines == [2, 3, 4, 5]
+    append_log_tail(mut lines, [6, 7, 8], 2)
+    assert lines == [7, 8]
+    append_log_tail(mut lines, [9], 0)
+    assert lines.is_empty()
+}
+
+test "window dimensions fall back and explain themselves" {
+    let bad = LauncherWindowSettings { window_width: 799, window_height: 99_999 }
+    assert !bad.is_valid() && bad.normalized() == LauncherWindowSettings {}
+    assert LauncherWindowSettings { launch_maximized: true, window_width: 1920, window_height: 1080 }.is_valid()
+    assert validate_launcher_window_dimension("1", "Width", 800, 7680) == .Err("Width must be at least 800 pixels.")
+    assert validate_launcher_window_dimension("9000", "Width", 800, 7680) == .Err("Width must be at most 7680 pixels.")
+    for text in ["", "-1", "1e3", "99999999999999999999"] {
+        assert validate_launcher_window_dimension(text, "Width", 800, 7680) == .Err("Width must be a whole number.")
+    }
+    assert validate_launcher_window_dimension(" 1280 ", "Width", 800, 7680) == .Ok(1280)
+}

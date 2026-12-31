@@ -1,0 +1,28 @@
+/// One program per profile. The Rust launcher holds a local port derived from the profile's folder; holding the same
+/// port keeps the two from writing the same files.
+namespace industrialis.backend
+
+/// The port for a profile folder's real path.
+priv fn owner_port(real_path: str) -> u16 {
+    let name = real_path.clone()
+    if std.os.windows() {
+        name = (if name.starts_with("\\\\?\\") { name[4..name.len()].clone() } else { name.clone() }).replace("\\", "/").lower()
+        if name.starts_with("unc/") { name = "//${name[4..name.len()]}" }
+    }
+    let digest = std.crypto.sha256(std.bytes.of_str(name).view_of())
+    let n = digest[0].to_u32() * 256 + digest[1].to_u32()
+    (20000 + n % 20000).to_u16()
+}
+
+/// Close the result only after the last write. Shutting down or crashing frees it too.
+/// shortcut: doesn't answer the Rust launcher's questions, so opening that one meanwhile reports an unavailable profile
+/// rather than bringing this window forward; answer them before this ships
+pub fn claim_profile(paths: LauncherPaths) -> std.os.Fd from {} needs { std.sys.Fs, std.sys.Net } fails { BackendError } {
+    std.sys.Fs.make_dir_all(paths.base) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not access ${paths.base}." } }
+    let real = std.sys.Fs.resolve(paths.base) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not access ${paths.base}." } }
+    // On Windows a reusable address could be claimed twice.
+    let options = std.sys.ListenOptions { reuse_addr: !std.os.windows() }
+    std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: owner_port(real) }, options) catch {
+        std.sys.IoError { .. } => fail BackendError { message: "This profile is in use. Close its launcher before making changes." }
+    }
+}

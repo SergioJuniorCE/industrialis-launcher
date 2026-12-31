@@ -1,0 +1,340 @@
+/// Turns a pack's `mmc-pack.json` and patches into what Java needs, downloading whatever is missing.
+namespace industrialis.backend
+
+/// What happens while a game starts and runs.
+pub service LaunchLog {
+    fn line(text: str)
+    /// A line the game printed; `stream` is `stdout` or `stderr`.
+    fn output(stream: str, text: str)
+    fn started(pid: u32)
+    /// Whether to stop following games and let them run on alone.
+    fn closing() -> bool
+}
+pub layer LaunchLog.Silent: LaunchLog {
+    fn line(text: str) { let _ = text }
+    fn output(stream: str, text: str) { let _ = stream; let _ = text }
+    fn started(pid: u32) { let _ = pid }
+    fn closing() -> bool { false }
+}
+
+pub struct LaunchConfig {
+    pub main_class: str = "net.minecraft.launchwrapper.Launch"
+    pub minecraft_version: str = "1.12.2"
+    pub libraries: Vec<str> = []
+    pub game_dir: str
+    pub assets_dir: str
+    pub jvm_args: Vec<str> = ["-Duser.language=en"]
+    pub program_args: Vec<str> = []
+    pub minecraft_arguments: Option<str> = .None
+    pub asset_index: Option<std.json.Value> = .None
+}
+
+/// `group:artifact:version[:classifier][@extension]`.
+struct Artifact {
+    group: str
+    artifact: str
+    version: str
+    classifier: Option<str>
+    extension: str
+}
+
+priv fn parse_artifact(name: str) -> Option<Artifact> {
+    let halves = name.splitn("@", 2)
+    let parts = halves[0].split(":")
+    if parts.len() < 3 { return .None }
+    // Each part becomes part of a path.
+    for part in name.replace("@", ":").split(":") { if part.is_empty() || part.contains("..") || part.contains("/") || part.contains("\\") { return .None } }
+    .Some(Artifact {
+        group: parts[0].clone(), artifact: parts[1].clone(), version: parts[2].clone()
+        classifier: if parts.len() > 3 { .Some(parts[3].clone()) } else { .None }
+        extension: if halves.len() > 1 { halves[1].clone() } else { "jar" }
+    })
+}
+
+fn Artifact.filename(l: Artifact) -> str {
+    let suffix = if l.classifier is .Some(c) { "-$c" } else { "" }
+    "${l.artifact}-${l.version}$suffix.${l.extension}"
+}
+
+fn Artifact.storage_path(l: Artifact) -> str {
+    "${l.group.replace(".", "/")}/${l.artifact}/${l.version}/${l.filename()}"
+}
+
+priv fn os_name() -> str { if std.os.windows() { "windows" } else if std.os.linux() { "linux" } else { "osx" } }
+
+/// The text at `path` inside nested objects; blank counts as missing.
+priv fn text_at(doc: std.json.Value, path: Vec<str>) -> Option<str> {
+    let at = doc.clone()
+    for key in path {
+        let next: Option<std.json.Value> = if at.get_view(key) is .Some(v) { .Some(v.to_owned()) } else { .None }
+        let .Some(found) = next else { return .None }
+        at = found
+    }
+    let .Some(text) = at.as_str() else { return .None }
+    let trimmed = text.trim()
+    if trimmed.is_empty() { .None } else { .Some(trimmed) }
+}
+
+priv fn items_of(doc: std.json.Value, key: str) -> Vec<std.json.Value> {
+    let out: Vec<std.json.Value> = []
+    if doc.get_view(key) is .Some(v) { if v is .List { items } { for i in 0..items.len() { out.push(items[i].clone()) } } }
+    out
+}
+
+priv fn texts_of(doc: std.json.Value, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in items_of(doc, key) { if item.as_str() is .Some(text) { out.push(text) } }
+    out
+}
+
+/// The last rule that applies to this system decides.
+priv fn library_allowed(entry: std.json.Value) -> bool {
+    let rules = items_of(entry, "rules")
+    if rules.is_empty() { return true }
+    let allowed = false
+    for rule in rules {
+        if text_at(rule, ["os", "name"]) is .Some(name) { if name != os_name() { continue } }
+        let action = text_at(rule, ["action"]) ?? ""
+        if action != "defer" { allowed = action == "allow" }
+    }
+    allowed
+}
+
+priv fn library_url(entry: std.json.Value, library: Artifact) -> str {
+    if text_at(entry, ["MMC-absoluteUrl"]) is .Some(url) { return url }
+    if text_at(entry, ["downloads", "artifact", "url"]) is .Some(url) { return url }
+    let repo = text_at(entry, ["url"]) ?? "https://libraries.minecraft.net"
+    while repo.ends_with("/") { repo = repo[0..repo.len() - 1].clone() }
+    "$repo/${library.storage_path()}"
+}
+
+const METADATA_LIMIT: u64 = 2 * MB
+
+/// Safe as a file name and in a URL.
+priv fn safe_segment(value: str) -> bool {
+    if value.is_empty() || value == "." || value == ".." || value.len() > 200 { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        let plain = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95
+        if !plain { return false }
+    }
+    true
+}
+
+priv fn parse_component(raw: str, uid: str) -> std.json.Value fails { BackendError } {
+    let doc = std.json.Value.parse(raw) catch { _ => fail BackendError { message: "Invalid Minecraft patch metadata for $uid" } }
+    if !doc.is_object() { fail BackendError { message: "Invalid Minecraft patch metadata for $uid" } }
+    doc
+}
+
+/// The pack's own patch, else the copy cached from Prism's metadata service.
+priv fn load_component(instance: str, uid: str, version: str) -> std.json.Value needs { http.Client, std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    if !safe_segment(uid) { fail BackendError { message: "Invalid component metadata identifier" } }
+    let bundled = std.path.join(instance, "patches/$uid.json")
+    if is_file(bundled) {
+        let raw = std.sys.Fs.read_text(bundled) catch { _ => fail BackendError { message: "Could not read $bundled." } }
+        return parse_component(raw, uid)?
+    }
+    if !safe_segment(version) { fail BackendError { message: "Invalid component metadata identifier" } }
+    if uid != "net.minecraft" && uid != "net.minecraftforge" && uid != "org.lwjgl" && uid != "org.lwjgl3" {
+        fail BackendError { message: "Pack component $uid $version has no bundled patch and is not supported by the metadata service" }
+    }
+    let cache = std.path.join(instance, "component-cache/$uid/$version.json")
+    if !is_file(cache) {
+        let body = fetch("https://meta.prismlauncher.org/v1/$uid/$version.json", METADATA_LIMIT)?
+        let text = std.text.from_utf8(body.clone()) catch { _ => fail BackendError { message: "Invalid Minecraft patch metadata for $uid" } }
+        check_identity(parse_component(text, uid)?, uid, version)?
+        let wrote: Option<()> = try {
+            std.sys.Fs.make_dir_all(std.path.join(instance, "component-cache/$uid"))?
+            std.sys.Fs.write_atomic(cache, body.view_of())?
+        }
+        if wrote is .None { fail BackendError { message: "Could not write $cache." } }
+    }
+    let raw = std.sys.Fs.read_text(cache) catch { _ => fail BackendError { message: "Could not read $cache." } }
+    let doc = parse_component(raw, uid)?
+    check_identity(doc, uid, version)?
+    doc
+}
+
+priv fn check_identity(doc: std.json.Value, uid: str, version: str) fails { BackendError } {
+    if text_at(doc, ["uid"]) != .Some(uid.clone()) || text_at(doc, ["version"]) != .Some(version.clone()) {
+        fail BackendError { message: "Component metadata identity does not match $uid $version" }
+    }
+}
+
+/// LWJGL 2 and JInput ship their platform libraries in jars that have to be unpacked.
+priv fn ensure_natives(instance: str, entry: std.json.Value) needs { http.Client, std.sys.Fs, std.sys.Clock } fails { BackendError } {
+    if entry.get_view("natives") is .None || !library_allowed(entry) { return }
+    let name = text_at(entry, ["name"]) ?? ""
+    let arm: Option<str> = if std.os.host_cpu() == .Aarch64 { text_at(entry, ["natives", "${os_name()}-arm64"]) } else { .None }
+    let template = if arm.is_some() { arm } else { text_at(entry, ["natives", os_name()]) }
+    let .Some(raw) = template else { fail BackendError { message: "No native platform for $name on ${os_name()}" } }
+    let classifier = raw.replace("$${arch}", "64")
+    let .Some(library) = parse_artifact(name) else { fail BackendError { message: "Invalid native library name" } }
+    if !safe_segment(classifier) { fail BackendError { message: "Invalid native library name" } }
+    library.classifier = .Some(classifier.clone())
+    let jar = std.path.join(instance, "libraries/${library.storage_path()}")
+    let sha1 = text_at(entry, ["downloads", "classifiers", classifier.clone(), "sha1"]) ?? ""
+    let cached: Option<bool> = try {
+        let bytes = std.sys.Fs.read(jar)?
+        sha1.is_empty() || sha1_hex(bytes.view_of()) == sha1.lower()
+    }
+    if cached != .Some(true) {
+        let .Some(url) = text_at(entry, ["downloads", "classifiers", classifier.clone(), "url"]) else { fail BackendError { message: "Missing native classifier $classifier for $name" } }
+        download_file(url, jar, sha1, .None, NATIVE_LIMIT)?
+    }
+    let excludes: Vec<str> = []
+    if entry.get_view("extract") is .Some(extract) { excludes = texts_of(extract.to_owned(), "exclude") }
+    extract_natives(jar, std.path.join(instance, "natives"), excludes)?
+}
+
+struct Resolved {
+    key: str
+    version: str
+    path: str
+}
+
+/// Keeps one library per `group:artifact`.
+priv fn put_library(mut libraries: Vec<Resolved>, key: str, version: str, path: str, always: bool) {
+    for i in 0..libraries.len() {
+        if libraries[i].key == key {
+            // Compared as text, like the Rust launcher, so both start a pack with the same jars.
+            if always || version > libraries[i].version { libraries[i] = Resolved { key: key.clone(), version: version.clone(), path: path.clone() } }
+            return
+        }
+    }
+    libraries.push(Resolved { key: key.clone(), version: version.clone(), path: path.clone() })
+}
+
+pub fn build_launch_config(instance: str) -> LaunchConfig needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    let manifest = std.path.join(instance, "mmc-pack.json")
+    let raw = std.sys.Fs.read_text(manifest) catch { _ => fail BackendError { message: "invalid Minecraft pack metadata: $manifest" } }
+    let pack = std.json.Value.parse(raw) catch { _ => fail BackendError { message: "invalid Minecraft pack metadata: $manifest" } }
+    let patches: Vec<(f64, str, str, std.json.Value)> = []
+    for component in items_of(pack, "components") {
+        let .Some(uid) = text_at(component, ["uid"]) else { fail BackendError { message: "invalid Minecraft pack metadata: $manifest" } }
+        let version = text_at(component, ["version"]) ?? (text_at(component, ["cachedVersion"]) ?? "")
+        let patch = load_component(instance, uid, version)?
+        let order: f64 = 0.0
+        if patch.get_view("order") is .Some(v) { if v.as_f64() is .Some(n) { order = n } }
+        patches.push((order, uid, version, patch))
+    }
+    // Stable, so patches with the same order keep the pack's.
+    patches.sort_by(|a, b| if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal })
+
+    let game_dir = std.path.join(instance, ".minecraft")
+    let config = LaunchConfig { game_dir: game_dir.clone(), assets_dir: std.path.join(game_dir, "assets") }
+    let entries: Vec<std.json.Value> = []
+    let main_jar: Option<std.json.Value> = .None
+    for (_, uid, version, patch) in patches {
+        if text_at(patch, ["+mainClass"]) is .Some(name) { config.main_class = name } else if text_at(patch, ["mainClass"]) is .Some(name) { config.main_class = name }
+        for arg in texts_of(patch, "+jvmArgs") { config.jvm_args.push(arg.clone()) }
+        for tweaker in texts_of(patch, "+tweakers") { config.program_args.push("--tweakClass"); config.program_args.push(tweaker.clone()) }
+        // Prism puts JVM arguments in `+args` too; only the tweak classes are the game's.
+        let is_tweaker = false
+        for arg in texts_of(patch, "+args") {
+            if is_tweaker || arg == "--tweakClass" || arg.starts_with("--tweakClass=") {
+                config.program_args.push(arg.clone())
+                is_tweaker = !is_tweaker && arg == "--tweakClass"
+            } else { config.jvm_args.push(arg.clone()) }
+        }
+        if uid == "net.minecraft" {
+            if !version.is_empty() { config.minecraft_version = version.clone() }
+            if patch.get_view("mainJar") is .Some(jar) { main_jar = .Some(jar.to_owned()) }
+            config.minecraft_arguments = text_at(patch, ["minecraftArguments"])
+            if patch.get_view("assetIndex") is .Some(index) { config.asset_index = .Some(index.to_owned()) }
+        }
+        for entry in items_of(patch, "libraries") { entries.push(entry.clone()) }
+    }
+
+    for entry in entries { ensure_natives(instance, entry)? }
+
+    let missing: Vec<Download> = []
+    let libraries: Vec<Resolved> = []
+    for entry in entries {
+        let natives_only = entry.get_view("natives") is .Some(_) && text_at(entry, ["downloads", "artifact", "url"]) is .None
+        if natives_only || !library_allowed(entry) { continue }
+        let name = text_at(entry, ["name"]) ?? ""
+        let .Some(library) = parse_artifact(name) else { fail BackendError { message: "bad library name: $name" } }
+        let stored = std.path.join(instance, "libraries/${library.storage_path()}")
+        let path = stored.clone()
+        if text_at(entry, ["MMC-hint"]) == .Some("local") {
+            let beside = std.path.join(instance, "libraries/${library.filename()}")
+            if is_file(beside) || !is_file(stored) { path = beside }
+        }
+        let queued = false
+        for file in missing { if file.path == path { queued = true } }
+        if !queued && !is_file(path) {
+            LaunchLog.line("Downloading $name")
+            missing.push(Download { url: library_url(entry, library), path: path.clone(), sha1: text_at(entry, ["downloads", "artifact", "sha1"]) ?? "" })
+        }
+        put_library(mut libraries, "${library.group}:${library.artifact}", library.version, path, false)
+    }
+    if main_jar is .Some(jar) {
+        if !safe_segment(config.minecraft_version) { fail BackendError { message: "Invalid Minecraft version" } }
+        let version = config.minecraft_version.clone()
+        let path = std.path.join(game_dir, "versions/$version/$version.jar")
+        if !is_file(path) {
+            let .Some(url) = text_at(jar, ["downloads", "artifact", "url"]) else { fail BackendError { message: "minecraft mainJar has no download URL" } }
+            LaunchLog.line("Downloading Minecraft $version")
+            missing.push(Download { url, path: path.clone(), sha1: text_at(jar, ["downloads", "artifact", "sha1"]) ?? "" })
+        }
+        let name = text_at(jar, ["name"]) ?? "minecraft"
+        let key = if parse_artifact(name) is .Some(library) { "${library.group}:${library.artifact}" } else { name }
+        put_library(mut libraries, key, version, path, true)
+    }
+    if libraries.is_empty() { fail BackendError { message: "no libraries resolved for launch" } }
+    download_all(missing)?
+    for library in libraries { config.libraries.push(library.path.clone()) }
+
+    let natives = std.path.join(instance, "natives")
+    std.sys.Fs.make_dir_all(natives) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $natives." } }
+    config.jvm_args.push("-Djava.library.path=$natives")
+    config
+}
+
+/// Sounds and language files, checked by size here and by checksum when downloaded.
+pub fn sync_assets(config: LaunchConfig) needs { http.Client, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, LaunchLog } fails { BackendError } {
+    let .Some(index) = config.asset_index.clone() else { return }
+    let id = text_at(index, ["id"]) ?? ""
+    if !safe_segment(id) { fail BackendError { message: "Invalid asset index" } }
+    LaunchLog.line("Syncing Minecraft assets ($id)…")
+    let path = std.path.join(config.assets_dir, "indexes/$id.json")
+    let sha1 = text_at(index, ["sha1"]) ?? ""
+    let cached: Option<bool> = try {
+        let bytes = std.sys.Fs.read(path)?
+        sha1.is_empty() || sha1_hex(bytes.view_of()) == sha1.lower()
+    }
+    if cached != .Some(true) {
+        let .Some(url) = text_at(index, ["url"]) else { fail BackendError { message: "asset index $id has no download URL" } }
+        download_file(url, path, sha1, .None, 32 * MB)?
+    }
+    let raw = std.sys.Fs.read_text(path) catch { _ => fail BackendError { message: "Could not read $path." } }
+    let doc = std.json.Value.parse(raw) catch { _ => fail BackendError { message: "invalid asset index $id" } }
+    let total: u64 = 0
+    let missing: Vec<Download> = []
+    let queued: Set<str> = Set.new()
+    if doc.get_view("objects") is .Some(objects) {
+        if objects is .Object { keys, values } {
+            total = keys.len()
+            for i in 0..values.len() {
+                let hash = text_at(values[i], ["hash"]) ?? ""
+                if hash.starts_with("sha1:") { hash = hash[5..hash.len()].clone() }
+                if hash.len() != 40 || !safe_segment(hash) { fail BackendError { message: "invalid asset index $id" } }
+                let size: Option<u64> = .None
+                if values[i].get_view("size") is .Some(v) { size = v.as_u64() }
+                let object = std.path.join(config.assets_dir, "objects/${hash[0..2]}/$hash")
+                let stat: Option<std.sys.Stat> = try { std.sys.Fs.stat(object)? }
+                if stat is .Some(found) { if size is .Some(expected) && found.len == expected { continue } }
+                // Several names can share one file.
+                if queued.contains(hash) { continue }
+                queued.insert(hash.clone())
+                missing.push(Download { url: "https://resources.download.minecraft.net/${hash[0..2]}/$hash", path: object, sha1: hash, size })
+            }
+        }
+    }
+    if missing.is_empty() { LaunchLog.line("Assets up to date ($total objects)"); return }
+    LaunchLog.line("Downloading ${missing.len()} of $total asset objects…")
+    download_all(missing)?
+    LaunchLog.line("Asset sync complete")
+}

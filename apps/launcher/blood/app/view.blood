@@ -1,0 +1,339 @@
+namespace industrialis.app
+
+pub const SCENES: [str; 4] = ["dusk.jpg", "night.jpg", "eclipse.jpg", "dawn.jpg"]
+const SCENE_ACCENTS: [u32; 4] = [0xFFA459, 0x67EAD4, 0xFF7885, 0xA9CFFF]
+pub const ICONS: [str; 21] = ["activity", "panels-top-left", "boxes", "sun", "moon", "play", "square", "plus", "download", "user-circle", "settings", "check", "star", "star-filled", "archive", "terminal", "chevron-up", "chevron-down", "chevron-right", "folder", "file-text"]
+const SIDEBAR_WIDTH: f32 = 82.0
+const TOOLBAR_HEIGHT: f32 = 52.0
+const PAGE_PADDING: f32 = 20.0
+
+/// Fonts aren't inherited from the parent element, so every label names its own.
+fn label(content: str, size: f32, weight: bloodui.FontWeight, color: bloodui.Rgba) -> bloodui.TextElement {
+    bloodui.text(content.clone()).font_size(bloodui.px(size)).font(bloodui.Font { family: "Segoe UI", weight }).text_color(color)
+}
+
+/// What can be clicked, while the mouse is over it.
+fn faded(move style: bloodui.StateStyle) -> bloodui.StateStyle { style.opacity(0.6) }
+
+fn sentence(content: str, color: bloodui.Rgba) -> bloodui.TextElement { label(content, 13.0, .Normal, color) }
+
+/// `text` in lines of at most `limit` characters, broken at spaces where there are any.
+fn wrapped(text: str, limit: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    let length: u64 = 0
+    for word in text.split(" ") {
+        let left = word.clone()
+        if length > 0 && length + 1 + left.char_count() > limit { lines.push(line.clone()); line = ""; length = 0 }
+        if length > 0 { line = "$line "; length += 1 }
+        for c in left.chars() {
+            if length == limit { lines.push(line.clone()); line = ""; length = 0 }
+            std.text.push_char(mut line, c)
+            length += 1
+        }
+    }
+    lines.push(line)
+    lines
+}
+
+/// The start of `text`, on one line.
+fn clipped(text: str, limit: u64) -> str {
+    let lines = wrapped(text.replace("\n", " "), limit)
+    if lines.len() > 1 { "${lines[0]}…" } else { lines[0].clone() }
+}
+
+/// A text that may be longer than the window is wide, such as why something failed.
+/// shortcut: breaks after 110 characters in any window; measure once BloodUI wraps text itself
+fn paragraph(content: str, color: bloodui.Rgba) -> bloodui.Div {
+    let shown = bloodui.div().flex_col().gap(3.0).flex_shrink_0()
+    for line in wrapped(content, 110) { shown = shown.child(sentence(line, color)) }
+    shown
+}
+
+/// `color` at 12% over `below`. Mixed here because the window blends transparency differently and it comes out far stronger.
+fn tinted(color: bloodui.Rgba, below: bloodui.Rgba) -> bloodui.Rgba {
+    bloodui.Rgba { r: color.r * 0.12 + below.r * 0.88, g: color.g * 0.12 + below.g * 0.88, b: color.b * 0.12 + below.b * 0.88, a: 1.0 }
+}
+
+fn scene(index: u64, width: f32, height: f32) -> bloodui.Div {
+    let extent = bloodui.size(bloodui.px(width), bloodui.px(height))
+    bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).overflow_hidden()
+        .child(bloodui.Img.new(SCENES[index % 4].clone(), extent).object_fit(.Cover))
+}
+
+fn glyph(name: str, size: f32, color: bloodui.Rgba) -> bloodui.Svg {
+    bloodui.Svg.new(name.clone(), bloodui.size(bloodui.px(size), bloodui.px(size))).tint(color)
+}
+
+fn nav_button(id: str, icon: str, name: str, selected: bool, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let primary = hex_color(t.primary)
+    let color = if selected { primary } else { hex_color(t.muted_foreground) }
+    let button = bloodui.div().id(bloodui.ElementId.new(id.clone())).relative().flex_col().items_center().justify_center().gap(6.0)
+        .w_full().h(.Px(62.0)).flex_shrink_0().rounded(7.0).cursor(.Pointer).hover(faded)
+        .child(glyph(icon, 20.0, color)).child(label(name, 11.0, if selected { .Semibold } else { .Normal }, color))
+    if !selected { return button }
+    button.bg(tinted(primary, hex_color(t.card)))
+        .child(bloodui.div().absolute().left(.Px(-6.0)).top(.Px(10.0)).w(.Px(3.0)).h(.Px(42.0)).rounded(1.5).bg(primary))
+}
+
+fn group_name(library: industrialis.backend.Library, info: industrialis.backend.InstanceInfo) -> str {
+    if info.group.is_empty() { library.ungrouped_name.clone() } else { info.group.clone() }
+}
+
+fn sidebar(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let brand = bloodui.size(bloodui.px(32.0), bloodui.px(32.0))
+    bloodui.div().flex_col().items_center().gap(5.0).px(6.0).pb(12.0).w(.Px(SIDEBAR_WIDTH)).h_full().flex_shrink_0().bg(hex_color(t.card))
+        .child(bloodui.div().h(.Px(64.0)).flex_shrink_0().items_center().child(bloodui.Img.new("brand.png", brand)))
+        .child(nav_button("nav.home", "panels-top-left", "Home", state.tab == .Home, t))
+        .child(nav_button("nav.instances", "boxes", "Instances", state.tab != .Home && state.tab != .Accounts && state.tab != .Preferences && state.tab != .Tasks && state.tab != .FindThemes && state.tab != .EditTheme, t))
+        .child(nav_button("nav.tasks", "activity", if state.install_busy { "Working" } else { "Activity" }, state.tab == .Tasks, t))
+        .child(nav_button("nav.accounts", "user-circle", "Accounts", state.tab == .Accounts, t))
+        .child(nav_button("nav.preferences", "settings", "Settings", state.tab == .Preferences || state.tab == .FindThemes || state.tab == .EditTheme, t))
+        .child(bloodui.div().flex_1())
+        .child(bloodui.div().id(bloodui.ElementId.new("theme")).size(.Px(40.0), .Px(40.0)).flex_shrink_0().items_center().justify_center()
+            .rounded(7.0).cursor(.Pointer).hover(faded).child(glyph(if state.settings.light { "moon" } else { "sun" }, 18.0, hex_color(t.muted_foreground))))
+}
+
+fn toolbar(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    bloodui.div().items_center().gap(6.0).px(16.0).h(.Px(TOOLBAR_HEIGHT)).w_full().flex_shrink_0().bg(hex_color(t.card))
+        .child(label("Industrialis", 15.0, .Bold, hex_color(t.foreground))).child(label("/", 14.0, .Normal, muted))
+        .child(label(match state.tab { .Home => "Home", .Instances => "Instances", .Accounts => "Accounts", .Tasks => "Activity", .FindThemes => "Themes", .EditTheme => "Theme", .Preferences => "Launcher settings", .Prism => "Import", .Settings => "Settings", .Mods => "Mods", .FindMods => "Find mods", .Packs => "Resource packs", .Files => "Files", .Profiles => "Config profiles", .Backups => "Backups", .Log => "Log", .Install => if state.target.is_empty() { "New instance" } else { "Change version" } }, 14.0, .Normal, muted))
+}
+
+fn stat(name: str, value: str) -> bloodui.Div {
+    bloodui.div().flex_col().gap(4.0).child(label(name, 12.0, .Normal, bloodui.rgb(0xD3CED7))).child(label(value, 16.0, .Semibold, bloodui.rgb(0xFFFAF5)))
+}
+
+fn step_button(id: str, name: str) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).items_center().px(12.0).h(.Px(28.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded)
+        .bg(bloodui.rgba(0xFFFFFF22)).child(label(name, 13.0, .Semibold, bloodui.rgb(0xFFFFFF)))
+}
+
+fn home_button(id: str, icon: str, name: str) -> bloodui.Div {
+    let white = bloodui.rgb(0xFFFFFF)
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).items_center().gap(8.0).px(16.0).h(.Px(44.0)).flex_shrink_0().rounded(7.0).cursor(.Pointer).hover(faded)
+        .bg(bloodui.rgba(0xFFFFFF22)).child(glyph(icon, 16.0, white)).child(label(name, 14.0, .Semibold, white))
+}
+
+fn play_button(status: Option<GameStatus>, doing: str, accent: bloodui.Rgba) -> bloodui.Div {
+    let ink = bloodui.rgb(0x100F18)
+    let name = match status { .Some(.Running) => "Stop", .Some(.Starting) => "Starting", .Some(.Stopping) => "Stopping", .Some(.Updating) => doing.clone(), .None => "Play" }
+    bloodui.div().id(bloodui.ElementId.new("home.play")).items_center().justify_center().gap(8.0).w(.Px(136.0)).h(.Px(44.0)).flex_shrink_0()
+        .rounded(7.0).cursor(.Pointer).hover(faded).bg(accent).child(glyph(if status == .Some(.Running) { "square" } else { "play" }, 16.0, ink))
+        .child(label(name, 15.0, .Bold, ink))
+}
+
+fn home(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
+    let compact = width < 1000.0 || height + TOOLBAR_HEIGHT < 700.0
+    let pad: f32 = if compact { 28.0 } else { 52.0 }
+    let accent = bloodui.rgb(SCENE_ACCENTS[state.selected % 4])
+    let base = bloodui.div().relative().size(.Px(width), .Px(height)).overflow_hidden().bg(bloodui.rgb(0x100F18))
+        .child(scene(state.selected, width, height))
+        .child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).bg(bloodui.rgba(0x09071366)))
+    let layout = bloodui.div().relative().size_full().flex_col().px(pad).py(if compact { 22.0 } else { 36.0 }).gap(16.0)
+    let total = state.library.instances.len()
+    if state.selected >= total {
+        return base.child(layout.justify_center().child(label("Industrialis", 14.0, .Bold, accent))
+            .child(label("GT New Horizons", 48.0, .Bold, bloodui.rgb(0xFFFAF5)))
+            .child(label("No instances in this profile yet.", 16.0, .Normal, bloodui.rgb(0xFFFAF5))))
+    }
+    let info = state.library.instances[state.selected]
+    let source = if info.imported_frozen() { "Prism" } else { "GT New Horizons" }
+    let stats = bloodui.div().gap(24.0).pt(12.0)
+    if info.settings.show_game_time { stats = stats.child(stat("Play time", industrialis.core.format_play_time(info.settings.total_play_seconds))) }
+    stats = stats.child(stat("Disk size", format_bytes(info.settings.cached_size_bytes)))
+        .child(stat("Group", group_name(state.library, info)))
+    let title = bloodui.div().flex_1().flex_col().justify_center().gap(8.0)
+        .child(label("$source  /  ${info.pack_version()}", 15.0, .Bold, accent))
+        // shortcut: not Barlow Condensed, since the window can only draw installed fonts; use it once BloodUI can register one
+        .child(label(info.display_name(), std.num.clamp(width * 0.058, 42.0, 88.0), .Bold, bloodui.rgb(0xFFFAF5)))
+        .child(stats)
+    let action = bloodui.div().items_center().gap(10.0).pt(12.0).child(play_button(state.games.lookup(info.id), state.doing, accent))
+    if state.can_update(info) { action = action.child(home_button("home.update", "download", if state.newer_for(info) is .Some(version) { "Update to $version" } else { "Change version" })) }
+    // Everything doesn't fit in one row of a narrow window.
+    if width < 960.0 { title = title.child(action); action = bloodui.div().items_center().gap(10.0) }
+    action = action.child(home_button("home.mods", "boxes", "Mods")).child(home_button("home.files", "folder", "Files")).child(home_button("home.backups", "archive", "Backups")).child(home_button("home.log", "terminal", "Log")).child(home_button("home.settings", "settings", "Settings"))
+    title = title.child(action)
+    if state.notes.lookup(info.id) is .Some(note) { title = title.child(paragraph(note, bloodui.rgb(0xE1DCE7))) }
+    let count: u64 = if width < 940.0 { 3 } else if width < 1300.0 { 4 } else { 5 }
+    let heading = bloodui.div().items_center().justify_between().flex_shrink_0()
+        .child(label("Instances   ${state.selected + 1} / $total", 14.0, .Semibold, bloodui.rgb(0xFFFAF5)))
+    if total > count { heading = heading.child(bloodui.div().gap(8.0).child(step_button("home.previous", "Previous")).child(step_button("home.next", "Next"))) }
+    let start = strip_start(state.selected, total, count)
+    let shown = std.num.min(count, total)
+    let card_height: f32 = if compact { 82.0 } else { 108.0 }
+    let card_width = (width - pad * 2.0 - 12.0 * (shown - 1).to_f32()) / shown.to_f32()
+    let strip = bloodui.div().gap(12.0).h(.Px(card_height)).flex_shrink_0()
+    for i in start..start + shown {
+        let item = state.library.instances[i]
+        // Nearly square: images aren't clipped to rounded corners.
+        strip = strip.child(bloodui.div().id(bloodui.ElementId.new("instance.$i")).relative().size(.Px(card_width), .Px(card_height)).flex_shrink_0()
+            .rounded(2.0).overflow_hidden().cursor(.Pointer).child(scene(i, card_width, card_height))
+            .child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(card_width), .Px(card_height)).flex_col().justify_end().px(12.0).pb(8.0)
+                .bg(bloodui.rgba(0x07061466)).border(2.0).border_color(if i == state.selected { accent } else { bloodui.rgba(0xFFFFFF30) }).rounded(2.0)
+                .child(label(item.display_name(), 14.0, .Bold, bloodui.rgb(0xFFFFFF)))
+                .child(label(item.pack_version(), 12.0, .Normal, bloodui.rgb(0xE1DCE7)))))
+    }
+    base.child(layout.child(title).child(heading).child(strip))
+}
+
+fn instances(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
+    page = page.child(bloodui.div().gap(8.0).flex_shrink_0().child(bloodui.div().id(bloodui.ElementId.new("install.open")).items_center().gap(8.0).px(14.0).h(.Px(36.0))
+        .rounded(7.0).cursor(.Pointer).hover(faded).bg(hex_color(t.primary)).child(glyph("plus", 16.0, hex_color(t.primary_foreground)))
+        .child(label("New instance", 14.0, .Semibold, hex_color(t.primary_foreground)))).child(button("prism.open", "Import from Prism", t).h(.Px(36.0))))
+    for issue in state.library.issues { page = page.child(paragraph(issue, hex_color(t.destructive))) }
+    if state.library.instances.is_empty() { return page.child(label("No instances in this profile yet.", 14.0, .Normal, muted)) }
+    if !state.group_note.is_empty() { page = page.child(message(state.group_note, hex_color(t.destructive), t)) }
+    for g in 0..state.library.groups.len() {
+        let group = state.library.groups[g]
+        let members = [i for i in 0..state.library.instances.len() if state.library.instances[i].group == group]
+        // Everyone may be in a group.
+        if group.is_empty() && members.is_empty() { continue }
+        page = page.child(group_head(state, g, members.len(), t))
+        if state.library.folded.contains(group) { continue }
+        for i in members { page = page.child(instance_row(state, i, members.len() > 1, t)) }
+    }
+    page
+}
+
+fn group_head(state: LauncherState, g: u64, count: u64, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let group = state.library.groups[g]
+    let row = bloodui.div().items_center().gap(8.0).pt(8.0).h(.Px(44.0)).flex_shrink_0()
+    if state.group_step == (.Rename { group: group.clone() }) {
+        return row.child(text_field(state, GROUP_NAME, "Name of the group", 320.0, t)).child(button("group.save", "Rename", t)).child(button("group.cancel", "Cancel", t))
+    }
+    let name = if group.is_empty() { state.library.ungrouped_name.clone() } else { group.clone() }
+    if state.group_step == (.Delete { group: group.clone() }) {
+        return row.child(sentence("Delete the group $name? Its instances stay.", hex_color(t.foreground)))
+            .child(button("group.confirm", "Delete", t).border_color(hex_color(t.destructive))).child(button("group.cancel", "Keep", t))
+    }
+    row = row.child(bloodui.div().id(bloodui.ElementId.new("group.fold.$g")).items_center().gap(6.0).flex_1().h(.Px(34.0)).cursor(.Pointer).hover(faded)
+        .child(glyph(if state.library.folded.contains(group) { "chevron-right" } else { "chevron-down" }, 14.0, muted))
+        .child(label("$name   $count", 12.0, .Semibold, muted)))
+        .child(quiet_button("group.rename.$g", "Rename", t))
+    if group.is_empty() { row } else { row.child(quiet_button("group.delete.$g", "Delete", t)) }
+}
+
+fn quiet_button(id: str, name: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).items_center().px(8.0).h(.Px(34.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded).child(label(name, 12.0, .Normal, hex_color(t.muted_foreground)))
+}
+
+fn move_button(id: str, icon: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).items_center().justify_center().size(.Px(34.0), .Px(34.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded).child(glyph(icon, 16.0, hex_color(t.foreground)))
+}
+
+/// Its picture, or the first letter of its name.
+fn instance_icon(state: LauncherState, info: industrialis.backend.InstanceInfo, size: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let box = bloodui.div().size(.Px(size), .Px(size)).flex_shrink_0().items_center().justify_center().overflow_hidden().rounded(6.0)
+    if info.icon_path is .Some(path) { if state.icons.lookup(path) == .Some(true) { return box.child(bloodui.Img.new(path.clone(), bloodui.size(bloodui.px(size), bloodui.px(size))).object_fit(.Contain)) } }
+    let first = ""
+    for c in info.display_name().chars() { if first.is_empty() { std.text.push_char(mut first, c) } }
+    box.bg(tinted(hex_color(t.primary), hex_color(t.background))).child(label(first, size * 0.42, .Bold, hex_color(t.primary)))
+}
+
+/// The selected instance can be moved within its group.
+fn instance_row(state: LauncherState, i: u64, movable: bool, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let info = state.library.instances[i]
+    let selected = i == state.selected
+    let row = bloodui.div().id(bloodui.ElementId.new("instance.$i")).items_center().justify_between().px(14.0).h(.Px(54.0)).flex_shrink_0()
+            .rounded(8.0).cursor(.Pointer).hover(faded).bg(if selected { tinted(hex_color(t.primary), hex_color(t.background)) } else { hex_color(t.card) })
+            .border(1.0).border_color(if selected { hex_color(t.primary) } else { hex_color(t.border) })
+            .child(bloodui.div().items_center().gap(12.0).child(instance_icon(state, info, 36.0, t))
+                .child(bloodui.div().flex_col().gap(2.0).child(label(info.display_name(), 14.0, .Semibold, hex_color(t.foreground))).child(label(info.pack_version(), 12.0, .Normal, muted))))
+    let end = bloodui.div().items_center().gap(4.0).flex_shrink_0()
+    if selected && movable { end = end.child(move_button("group.up", "chevron-up", t)).child(move_button("group.down", "chevron-down", t)) }
+    if state.newer_for(info) is .Some(version) { end = end.child(label("$version is out", 12.0, .Semibold, hex_color(t.primary))) }
+    row.child(end.gap(12.0).child(label(format_bytes(info.settings.cached_size_bytes), 12.0, .Normal, muted)))
+}
+
+fn install(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let note = state.notes.lookup(INSTALL)
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
+    if state.target.is_empty() {
+        page = page.child(label("GT New Horizons", 20.0, .Bold, hex_color(t.foreground)))
+            .child(sentence("Installs the Java 17+ version of the pack as a new instance.", muted))
+        if !state.install_busy { page = page.child(bloodui.div().gap(12.0).child(setting(state, INSTALL_NAME, "Name", "Named after its version", 280.0, t)).child(setting(state, INSTALL_GROUP, "Group", "None", 200.0, t))) }
+    } else {
+        let name = state.target.clone()
+        for info in state.library.instances { if info.id == state.target { name = info.display_name() } }
+        if state.install_busy && state.doing != "Updating" && state.doing != COMPARING { return page.child(label("${state.doing} $name", 20.0, .Bold, hex_color(t.foreground))).child(sentence(note ?? "", muted)) }
+        page = page.child(label("$name is on ${state.target_version()}", 20.0, .Bold, hex_color(t.foreground)))
+            .child(sentence("Your worlds are kept and backed up. Settings and mods added through the launcher are kept too.", muted))
+            .child(sentence("Mods you put straight into the game's mods folder are removed.", hex_color(t.foreground)))
+            .child(sentence("Updating keeps the configs you changed. Reinstalling resets them.", muted))
+            .child(sentence("What changes counts the mods a version brings or removes. It downloads the pack, and updating then uses that copy.", muted))
+    }
+    if !state.target.is_empty() && !state.install_busy { page = page.child(checkbox("install.beside", "Leave this instance as it is, and put the new version beside it with a copy of the worlds", state.beside, true, t)) }
+    let own = state.droppable()
+    if !own.is_empty() {
+        let list = panel("Your own mods to keep", t)
+        for found in own { list = list.child(checkbox("install.keep.${found.identity}", found.name(), !state.dropped.contains(found.identity), true, t)) }
+        if !state.dropped.is_empty() { list = list.child(sentence(if state.beside { "The new version does without the ones you cleared." } else { "The ones you cleared are deleted. That can't be undone." }, hex_color(t.foreground))) }
+        page = page.child(list)
+    }
+    if note is .Some(text) {
+        page = page.child(message(text, hex_color(if state.install_busy { t.primary } else { t.border }), t))
+    }
+    for i in 0..state.versions.len() {
+        if !state.offers(i) { continue }
+        let version = state.versions[i]
+        let about = bloodui.div().flex_col().gap(2.0).child(label(version.version, 14.0, .Semibold, hex_color(t.foreground))).child(label(version.release_date, 12.0, .Normal, muted))
+        let counts = state.compared.lookup(version.version)
+        if counts is .Some(text) { about = about.child(label(text, 12.0, .Semibold, hex_color(t.primary))) }
+        let row = bloodui.div().items_center().justify_between().px(14.0).h(.Px(if counts is .Some(_) { 72.0 } else { 54.0 })).flex_shrink_0().rounded(8.0).bg(hex_color(t.card)).border(1.0).border_color(hex_color(t.border))
+            .child(about)
+        let buttons = bloodui.div().items_center().gap(8.0)
+        if !state.install_busy && state.can_compare(i) { buttons = buttons.child(button("version.compare.$i", "What changes", t)) }
+        if !state.install_busy && !(state.beside && state.change_name(i) == "Reinstall") {
+            buttons = buttons.child(bloodui.div().id(bloodui.ElementId.new("version.$i")).items_center().gap(6.0).px(12.0).h(.Px(32.0)).rounded(6.0).cursor(.Pointer).hover(faded)
+                .border(1.0).border_color(hex_color(t.border)).child(glyph("download", 14.0, hex_color(t.foreground))).child(label(state.change_name(i), 13.0, .Semibold, hex_color(t.foreground))))
+        }
+        page = page.child(row.child(buttons))
+    }
+    page
+}
+
+pub fn LauncherState.view(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
+    let t = state.tokens()
+    let page_width = std.num.max(width - SIDEBAR_WIDTH, 1.0)
+    let (above, below) = state.band_heights()
+    let page_height = std.num.max(height - TOOLBAR_HEIGHT - above - below, 1.0)
+    let page = match state.tab { .Home => home(state, page_width, page_height), .Instances => instances(state, t), .Install => install(state, t), .Accounts => accounts(state, t), .Tasks => activity(state, t), .FindThemes => find_themes(state, page_width, t), .EditTheme => edit_theme(state, page_width, t), .Preferences => preferences(state, page_width, t), .Prism => prism(state, page_width, t), .Settings => settings(state, page_width, t), .Mods => mods(state, page_width, t), .FindMods => find_mods(state, page_width, t), .Packs => packs(state, page_width, t), .Profiles => config_profiles(state, page_width, t), .Files => if state.file is .Some(file) { editor(state, file, page_width, page_height, t) } else { files(state, page_width, t) }, .Backups => backups(state, t), .Log => game_log(state, page_width, page_height, t) }
+    // BloodUI only cuts off what doesn't fit, so scrolling is moving the page. Its end is marked so [[settle_scroll]] can find it.
+    let shown = if state.tab == .Home || state.tab == .Log || (state.tab == .Files && state.file.is_some()) { page } else {
+        bloodui.div().relative().w(.Px(page_width)).h(.Px(page_height)).overflow_hidden()
+            .child(page.child(bloodui.div().id(bloodui.ElementId.new("page.end")).h(.Px(END_HEIGHT)).w_full().flex_shrink_0()).absolute().top(.Px(0.0 - state.scroll)).left(.Px(0.0)).w(.Px(page_width)))
+    }
+    let room = bloodui.div().relative().w_full().h(.Px(page_height)).flex_shrink_0()
+    if state.hex_on() && state.tab != .Home { room = room.child(hex_stage(state, page_width, page_height)) }
+    let column = bloodui.div().flex_col().w(.Px(page_width)).h_full().child(toolbar(state, t))
+    if above > 0.0 { column = column.child(hex_band(state, true, page_width)) }
+    column = column.child(room.child(shown))
+    if below > 0.0 { column = column.child(hex_band(state, false, page_width)) }
+    bloodui.div().size_full().bg(hex_color(t.background)).child(sidebar(state, t)).child(column)
+}
+
+/// Everything under a page's end, so that it's also found when the end is above what's shown.
+const END_HEIGHT: f32 = 1000000.0
+
+/// Where to scroll back to when there is room left under the page's end, or `.None` when it's fine as it is.
+pub fn LauncherState.settle_scroll(state: LauncherState, hitboxes: Vec<bloodui.Hitbox>, height: f32) -> Option<f32> {
+    if state.scroll <= 0.0 { return .None }
+    for hitbox in hitboxes {
+        if hitbox.element_id is .Some(id) {
+            if id.value != "page.end" { continue }
+            let end = hitbox.bounds.origin().y.value
+            // The page is short, or a search has just made it so, and all of it is out of sight.
+            if end <= state.page_top() + LOG_HEAD { return .Some(0.0) }
+            let room = height - state.band_heights().1 - PAGE_PADDING - end
+            return if room > 0.5 { .Some(std.num.max(0.0, state.scroll - room)) } else { .None }
+        }
+    }
+    .None
+}

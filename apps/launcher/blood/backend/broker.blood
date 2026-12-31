@@ -1,0 +1,203 @@
+/// A windowless copy of this program that starts the game, waits for it and notes how it ended, so the game and its log
+/// survive the launcher closing. It writes the same files as the Rust launcher's, so either one can pick a game up.
+namespace industrialis.backend
+
+const BROKER_FLAG: str = "--industrialis-game-broker"
+
+priv fn native_path(path: str) -> str { if std.os.windows() { path.replace("/", "\\") } else { path.clone() } }
+
+/// This program's environment with `changes` on top. `.None` leaves it as it is.
+priv fn child_env(changes: Map<str, str>) -> Option<Vec<str>> needs { std.sys.Env } {
+    if changes.len() == 0 { return .None }
+    let out: Vec<str> = []
+    for (key, value) in std.sys.Env.vars() {
+        // Windows keeps each drive's folder in variables without a name.
+        if key.is_empty() || key.starts_with("=") { continue }
+        let replaced = false
+        for (name, _) in changes.entries() { if name == key || (std.os.windows() && name.lower() == key.lower()) { replaced = true } }
+        if !replaced { out.push("$key=$value") }
+    }
+    for (name, value) in changes.entries() { if !name.is_empty() && !name.contains("=") { out.push("$name=$value") } }
+    .Some(out)
+}
+
+/// Runs a command the user wrote, through the system's shell and out of sight.
+priv fn run_shell(text: str, dir: str, env: Map<str, str>) needs { std.sys.Process, std.sys.Env } fails { BackendError } {
+    let cmd = if std.os.windows() { std.sys.Command.win_shell("cmd.exe", text) } else {
+        let shell = std.sys.command("/bin/sh")
+        std.sys.arg(mut shell, "-c")
+        std.sys.arg(mut shell, text)
+        shell
+    }
+    cmd.cwd = native_path(dir)
+    cmd.env = child_env(env)
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    let ran = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail BackendError { message: "failed to run command ($text)" } }
+    if exit_number(ran.status) != 0 { fail BackendError { message: "command failed ($text): exit ${exit_number(ran.status)}" } }
+}
+
+priv fn exit_number(exit: std.sys.Exit) -> u64 {
+    match exit { .Code { code } => code.to_u64(), .Signal { number } => 128 + number.to_u64(), .Unknown => 1 }
+}
+
+priv fn text(value: str) -> std.json.Value { .Str { value: value.clone() } }
+
+struct GameRequest {
+    executable: str
+    args: Vec<str>
+    cwd: str
+    env: Map<str, str>
+    post_exit: Option<(str, str)>
+}
+
+fn GameRequest.to_json(r: GameRequest) -> std.json.Value {
+    let args: Vec<std.json.Value> = [text(arg) for arg in r.args]
+    let env = std.json.object()
+    r.env.for_each { key, value => env.push(key, text(value)) }
+    let o = std.json.object()
+    o.push("executable", text(r.executable))
+    o.push("args", .List { items: args.items })
+    o.push("cwd", text(r.cwd))
+    o.push("environment", env.finish())
+    if r.post_exit is .Some(hook) { o.push("post_exit_command", text(hook.0)); o.push("post_exit_dir", text(hook.1)) }
+    o.finish()
+}
+
+priv fn parse_request(doc: std.json.Value) -> GameRequest {
+    let env: Map<str, str> = Map.new()
+    if doc.get_view("environment") is .Some(vars) {
+        if vars is .Object { keys, values } { for i in 0..keys.len() { env.insert(keys[i].clone(), values[i].as_str() ?? "") } }
+    }
+    let hook = text_at(doc, ["post_exit_command"])
+    GameRequest {
+        executable: text_at(doc, ["executable"]) ?? "", args: texts_of(doc, "args"), cwd: text_at(doc, ["cwd"]) ?? "", env
+        post_exit: if hook is .Some(command) { .Some((command.clone(), text_at(doc, ["post_exit_dir"]) ?? "")) } else { .None }
+    }
+}
+
+/// Call first thing in `main`. True when this process was a broker and is done.
+pub fn run_broker_if_requested() -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, Kernel } {
+    if std.sys.Env.arg(0) != .Some(BROKER_FLAG) { return false }
+    let .Some(path) = std.sys.Env.arg(1) else { return true }
+    let dir = std.path.parent_in(.Posix, path) catch { std.NotFound => return true }
+    if (try run_broker(path, dir)) is .Err(e) {
+        // Without this file the launcher still notices that nothing started.
+        let _ = try write_document(std.path.join(dir, "startup-error.json"), text("Game broker failed: ${e.message}"))
+    }
+    true
+}
+
+priv fn run_broker(path: str, dir: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, Kernel } fails { BackendError } {
+    let .Some(doc) = read_object(path)? else { fail BackendError { message: "Missing game request" } }
+    // The arguments may hold a sign-in token.
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not remove $path." } }
+    let request = parse_request(doc)
+    let cmd = std.sys.command(request.executable)
+    for arg in request.args { std.sys.arg(mut cmd, arg) }
+    cmd.cwd = request.cwd.clone()
+    cmd.env = child_env(request.env)
+    // Detached so that ending the broker alone doesn't end the game.
+    let options = std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: std.path.join(dir, "stdout.log") }, stderr: .File { path: std.path.join(dir, "stderr.log") }
+        own_group: true, reset_sigpipe: true, detached: true
+    }
+    let game = std.sys.spawn_io(cmd, options) catch { e => fail BackendError { message: "failed to start game process (${request.executable}): $e" } }
+    let pid = game.pid()
+    let ready = try {
+        let .Some(created) = creation_id(pid) else { fail BackendError { message: "Could not identify game process" } }
+        let own = std.sys.Process.pid()
+        let o = std.json.object()
+        o.push("pid", std.json.Value.from_u64(pid.to_u64()))
+        o.push("creation_id", text(created))
+        o.push("broker_pid", std.json.Value.from_u64(own.to_u64()))
+        o.push("broker_creation_id", text(creation_id(own) ?? ""))
+        write_document(std.path.join(dir, "ready.json"), o.finish())?
+        created
+    }
+    let created = match ready {
+        .Ok(id) => id.clone()
+        .Err(e) => { std.sys.IoChild.abort(move game); fail BackendError { message: e.message.clone() } }
+    }
+    let exit = std.sys.IoChild.wait(move game) catch { std.sys.IoError { .. } => .Unknown }
+    let ended = now_ms()
+    let o = std.json.object()
+    o.push("pid", std.json.Value.from_u64(pid.to_u64()))
+    o.push("creation_id", text(created))
+    o.push("exit_code", std.json.Value.from_u64(exit_number(exit)))
+    o.push("ended_at_ms", std.json.Value.from_u64(ended))
+    let problem: std.json.Value = .Null
+    if request.post_exit is .Some(hook) {
+        if (try run_shell(hook.0, hook.1, request.env)) is .Err(e) { problem = text("Post-exit ${e.message}") }
+    }
+    o.push("post_exit_error", problem)
+    write_document(std.path.join(dir, "exit.json"), o.finish())?
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000).to_u64() }
+
+/// Starts the broker and waits until the game runs. Answers the game's number and id.
+priv fn spawn_game(request: GameRequest, dir: str) -> (u32, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { BackendError } {
+    let path = std.path.join(dir, "request.json")
+    write_document(path, request.to_json())?
+    let started = try spawn_broker(path, dir)
+    // A request the broker never read may hold a sign-in token.
+    if is_file(path) { let _: Option<()> = try { std.sys.Fs.remove(path)? } }
+    started?
+}
+
+priv fn spawn_broker(path: str, dir: str) -> (u32, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { BackendError } {
+    let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail BackendError { message: "Could not find this program's own file." } }
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, BROKER_FLAG)
+    std.sys.arg(mut cmd, path)
+    // shortcut: stays in the Windows job this launcher runs in, so a terminal or tool that ends its whole job on closing
+    // also ends the game; leave the job, as the Rust launcher does, before this ships
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    let broker = std.sys.spawn_io(cmd, options) catch { e => fail BackendError { message: "Could not start the game broker: $e" } }
+    let answer: Option<(u32, str)> = .None
+    let problem = "Game broker exited before game startup"
+    // Half a minute.
+    for _ in 0..1200 {
+        let ended: Option<Option<std.sys.Exit>> = try { broker.try_wait()? }
+        if is_file(std.path.join(dir, "ready.json")) {
+            if (try read_object(std.path.join(dir, "ready.json"))) is .Ok(found) {
+                if found is .Some(doc) { answer = .Some(((number_at(doc, "pid") ?? 0).to_u32(), text_at(doc, ["creation_id"]) ?? "")) }
+            }
+            break
+        }
+        let told: Option<str> = try { std.sys.Fs.read_text(std.path.join(dir, "startup-error.json"))? }
+        if told is .Some(raw) { problem = raw.trim().replace("\"", ""); break }
+        if ended != .Some(.None) { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+    }
+    let .Some(game) = answer else { std.sys.IoChild.abort(move broker); fail BackendError { message: problem } }
+    if std.sys.IoChild.detach(move broker) is .Err(e) { let left = move e; let _: Option<std.sys.Exit> = try { std.sys.IoChild.wait(move left.child)? } }
+    game
+}
+
+struct Receipt {
+    exit_code: u64
+    ended_at_ms: u64
+    post_exit_error: Option<str>
+}
+
+/// How the game ended, once it has and its post-exit command is done.
+priv fn read_receipt(dir: str, pid: u32, id: str) -> Option<Receipt> needs { std.sys.Fs } fails { BackendError } {
+    let .Some(doc) = read_object(std.path.join(dir, "exit.json"))? else { return .None }
+    if number_at(doc, "pid") != .Some(pid.to_u64()) || text_at(doc, ["creation_id"]) != .Some(id.clone()) {
+        fail BackendError { message: "Game exit record does not match its process" }
+    }
+    // Signed in the Rust launcher's receipts, where a crash can be negative.
+    .Some(Receipt { exit_code: number_at(doc, "exit_code") ?? 1, ended_at_ms: number_at(doc, "ended_at_ms") ?? 0, post_exit_error: text_at(doc, ["post_exit_error"]) })
+}
+
+/// Whether something still has to write `exit.json`: the broker, or a game that outlived it.
+priv fn still_going(dir: str, pid: u32, id: str) -> bool needs { std.sys.Fs, std.sys.Process, Kernel } {
+    if (try read_object(std.path.join(dir, "ready.json"))) is .Ok(found) {
+        if found is .Some(doc) {
+            if is_running((number_at(doc, "broker_pid") ?? 0).to_u32(), text_at(doc, ["broker_creation_id"]) ?? "") { return true }
+        }
+    }
+    is_running(pid, id)
+}

@@ -1,0 +1,207 @@
+/// Background operation history for the Processes tab. Times are monotonic nanoseconds from the caller.
+namespace industrialis.core
+
+@derive(Copy, Eq, Show)
+pub enum Operation { Install, Update, Delete, Reinstall, Copy, Import }
+
+pub fn Operation.parse(value: str) -> Option<Operation> {
+    match value {
+        "install" => .Some(.Install)
+        "update-pack" | "update" => .Some(.Update)
+        "delete" => .Some(.Delete)
+        "reinstall" => .Some(.Reinstall)
+        "copy" => .Some(.Copy)
+        "import" => .Some(.Import)
+        _ => .None
+    }
+}
+
+pub fn Operation.key(op: Operation) -> str {
+    match op {
+        .Install => "install"
+        .Update => "update-pack"
+        .Delete => "delete"
+        .Reinstall => "reinstall"
+        .Copy => "copy"
+        .Import => "import"
+    }
+}
+
+pub fn Operation.label(op: Operation) -> str {
+    match op {
+        .Install => "Installing"
+        .Update => "Updating pack"
+        .Delete => "Deleting"
+        .Reinstall => "Clean reinstall"
+        .Copy => "Copying instance"
+        .Import => "Importing instance"
+    }
+}
+
+priv fn initial_stage(op: Operation) -> str {
+    match op {
+        .Install => "downloading"
+        .Update => "updating"
+        .Delete => "deleting"
+        .Reinstall => "reinstalling"
+        .Copy => "copying"
+        .Import => "importing"
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum ProcessStatus { Running, Done, Failed, Cancelled }
+
+@derive(Copy, Eq)
+pub struct Transfer {
+    pub speed_mbps: Option<f64> = .None
+    pub downloaded_mb: Option<f64> = .None
+    pub total_mb: Option<f64> = .None
+}
+
+pub struct Process {
+    pub id: str
+    pub name: str
+    pub operation: Operation
+    pub stage: str
+    pub pct: f64 = 0.0
+    pub transfer: Transfer = Transfer {}
+    pub logs: Vec<str> = []
+    pub status: ProcessStatus = .Running
+    pub started_ns: u64
+    pub finished_ns: Option<u64> = .None
+    priv generation: u64
+}
+
+priv fn moves_data(stage: str) -> bool { stage == "downloading" || stage == "copying" || stage == "importing" }
+
+priv fn log_line(mut p: Process, line: str, now_ns: u64) {
+    let seconds = std.text.fmt_f64_fixed((now_ns - p.started_ns).to_f64() / 1e9, 1)
+    let stamped = "["
+    for _ in seconds.len()..6 { stamped.push(" ") }
+    stamped.push("${seconds}s] $line")
+    append_log_tail(mut p.logs, [move stamped], MAX_RETAINED_LOG_LINES)
+}
+
+pub fn Process.elapsed_ns(p: Process, now_ns: u64) -> u64 { (p.finished_ns ?? now_ns) - p.started_ns }
+
+pub fn Process.progress_text(p: Process) -> str {
+    let parts: Vec<str> = ["${std.text.fmt_f64_fixed(p.pct * 100.0, 0)}%"]
+    if moves_data(p.stage) {
+        if p.transfer.downloaded_mb is .Some(downloaded) {
+            let done = std.text.fmt_f64_fixed(downloaded, 1)
+            if p.transfer.total_mb is .Some(total) { parts.push("$done / ${std.text.fmt_f64_fixed(total, 1)} MB") } else { parts.push("$done MB") }
+        }
+        if p.transfer.speed_mbps is .Some(speed) {
+            if speed.is_finite() && speed > 0.0 { parts.push("${std.text.fmt_f64_fixed(speed, 1)} MB/s") }
+        }
+    }
+    std.text.join(parts, " · ")
+}
+
+/// Names one run, so a late report from an earlier run with the same key is ignored.
+@derive(Eq)
+pub struct ProcessToken {
+    pub key: str
+    priv generation: u64
+}
+
+pub struct Processes {
+    priv entries: Map<str, Process> = Map.new()
+    priv generation: u64 = 0
+}
+
+pub fn Processes.start(mut all: Processes, operation: Operation, id: str, name: str, now_ns: u64) -> ProcessToken {
+    all.generation += 1
+    let key = "${operation.key()}:$id"
+    let p = Process { id: id.clone(), name: name.clone(), operation, stage: initial_stage(operation), started_ns: now_ns, generation: all.generation }
+    log_line(mut p, "${operation.label()} $name", now_ns)
+    all.entries.insert(key.clone(), move p)
+    ProcessToken { key: move key, generation: all.generation }
+}
+
+priv fn is_current(all: Processes, token: ProcessToken) -> bool {
+    if all.entries.get_view(token.key) is .Some(p) { p.generation == token.generation && p.status == .Running } else { false }
+}
+
+/// Finishing is separate: a stage that reaches 100% may still have work to finalize.
+pub fn Processes.progress(mut all: Processes, token: ProcessToken, stage: str, pct: f64, line: Option<str>, transfer: Transfer, now_ns: u64) {
+    if !is_current(all, token) { return }
+    let .Some(p) = all.entries.remove(token.key) else { return }
+    p.stage = stage.clone()
+    p.pct = if pct.is_finite() { std.num.clamp(pct, 0.0, 1.0) } else { 0.0 }
+    p.transfer = if moves_data(stage) { transfer } else { Transfer {} }
+    if line is .Some(text) { log_line(mut p, text, now_ns) }
+    all.entries.insert(token.key.clone(), move p)
+}
+
+/// Returns whether this call ended the run.
+pub fn Processes.finish(mut all: Processes, token: ProcessToken, error: Option<str>, now_ns: u64) -> bool {
+    if !is_current(all, token) { return false }
+    let .Some(p) = all.entries.remove(token.key) else { return false }
+    p.finished_ns = .Some(now_ns)
+    match error {
+        .Some(text) if text.starts_with("Deletion cancelled;") || text.starts_with("Import cancelled;") => {
+            p.status = .Cancelled
+            p.stage = "cancelled"
+            log_line(mut p, text, now_ns)
+        }
+        .Some(text) => {
+            p.status = .Failed
+            p.stage = "failed"
+            log_line(mut p, "Error: $text", now_ns)
+        }
+        .None => {
+            p.status = .Done
+            p.stage = "done"
+            p.pct = 1.0
+            log_line(mut p, "Complete", now_ns)
+        }
+    }
+    all.entries.insert(token.key.clone(), move p)
+    true
+}
+
+pub fn Processes.dismiss(mut all: Processes, key: str) -> bool {
+    let done = if all.entries.get_view(key) is .Some(p) { p.status != .Running } else { false }
+    if done { let _ = all.entries.remove(key) }
+    done
+}
+
+pub fn Processes.get(all: Processes, key: str) -> Option<view Process> { all.entries.get_view(key) }
+pub fn Processes.is_empty(all: Processes) -> bool { all.entries.len() == 0 }
+
+pub fn Processes.running_count(all: Processes) -> u64 {
+    let count: u64 = 0
+    for p in all.entries.values_view() { if p.status == .Running { count += 1 } }
+    count
+}
+
+/// Keys with running operations first, then the newest.
+pub fn Processes.sorted_keys(all: Processes) -> Vec<str> {
+    let rows: Vec<(bool, u64, str)> = []
+    for key in all.entries.keys_view() {
+        if all.entries.get_view(key) is .Some(p) { rows.push((p.status != .Running, p.generation, key.clone())) }
+    }
+    rows.sort_by { (a: (bool, u64, str), b: (bool, u64, str)) -> Ordering =>
+        if a.0 != b.0 { if a.0 { .Greater } else { .Less } } else { b.1.cmp(a.1) }
+    }
+    [row.2.clone() for row in rows]
+}
+
+pub fn stage_label(stage: str) -> str {
+    match stage {
+        "downloading" => "Downloading"
+        "cached" => "Using cache"
+        "extracting" => "Extracting"
+        "updating" => "Updating pack"
+        "deleting" => "Deleting"
+        "reinstalling" => "Reinstalling"
+        "copying" => "Copying"
+        "importing" => "Importing"
+        "finalizing" => "Finalizing"
+        "done" => "Complete"
+        "failed" => "Failed"
+        _ => stage.clone()
+    }
+}

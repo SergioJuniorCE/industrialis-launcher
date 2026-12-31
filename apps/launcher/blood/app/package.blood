@@ -1,0 +1,15 @@
+/// The launcher window, drawn with BloodUI.
+Package {
+    name: "industrialis.app"
+    version: "0.1.0"
+    entry: "industrialis.app.main"
+    // Windows tells whether to show animations through this.
+    ffi: Ffi { symbols: ["SystemParametersInfoW"] }
+    deps: [
+        Dep { name: "industrialis.core", source: .Path { path: "../core" } },
+        Dep { name: "industrialis.backend", source: .Path { path: "../backend" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "bloodui", source: .Git { url: "https://github.com/Mail-0/BloodUI", rev: "abb49de135d6be92ccf26517632d251e147f651f" }, allow_ffi: true, caps: [.Fs, .Process, .Scheduler] },
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] },
+    ]
+}

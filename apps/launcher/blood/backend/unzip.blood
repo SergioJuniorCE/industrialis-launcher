@@ -1,0 +1,159 @@
+/// Unpacks a downloaded pack a part at a time. The zip library wants a whole archive in memory, and a pack is far too big
+/// for that, so it gets small archives made of the pack's own bytes. It does all the checking.
+namespace industrialis.backend
+
+const PART_BYTES: u64 = 16 * MB
+const PART_ENTRIES: u64 = 1024
+const TABLE_LIMIT: u64 = 256 * MB
+
+/// One file's line in the archive's table of contents.
+@derive(Copy)
+priv struct TableEntry {
+    /// Where its line is in the table.
+    from: u64
+    to: u64
+    /// Where its data is in the archive.
+    offset: u64
+}
+
+/// Neighbouring files: `from..to` in the archive, and which entries they are.
+@derive(Copy)
+priv struct Part {
+    from: u64
+    to: u64
+    first: u64
+    last: u64
+}
+
+priv fn unpack(archive: str, target: str) needs { std.sys.Fs, LaunchLog, std.tasks.Tasks } fails { BackendError } {
+    let opened: Option<std.os.Fd> = try { std.sys.Fs.open(archive, .Read)? }
+    let .Some(file) = move opened else { fail BackendError { message: "Could not read $archive." } }
+    defer std.sys.Fs.close_quiet(move file)
+    let size = std.sys.Fs.size(file) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $archive." } }
+    let (table_at, table) = read_table(file, size)?
+    let entries = table_entries(table, table_at)?
+    let done: u64 = 0
+    for part in parts_of(entries, table_at) {
+        stop_if_closing()?
+        let small = small_archive(read_range(file, part.from, part.to)?, table, entries, part)
+        unpack_part(small, target)?
+        done += part.last - part.first
+        LaunchLog.line("Unpacking… ${done * 100 / entries.len()}%")
+    }
+}
+
+priv fn damaged() -> BackendError { BackendError { message: "The downloaded pack is damaged." } }
+
+priv fn read_range(file: std.os.Fd, from: u64, to: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { BackendError } {
+    let bytes = std.bytes.Bytes.with_capacity(to - from)
+    while bytes.len() < to - from {
+        let got = std.sys.Fs.read_at(file, from + bytes.len(), to - from - bytes.len(), mut bytes) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read the downloaded pack." } }
+        if got == 0 { fail damaged() }
+    }
+    bytes
+}
+
+/// The table of contents and where it starts. The archive ends with a record that says so, and maybe a comment.
+/// shortcut: archives over 4 GB or 65,535 files (ZIP64) are refused, as is anything around the archive; add ZIP64 once a pack
+/// needs it (2.8 has 570 MB and 12,000 files)
+priv fn read_table(file: std.os.Fd, size: u64) -> (u64, std.bytes.Bytes) needs { std.sys.Fs } fails { BackendError } {
+    if size < 22 { fail damaged() }
+    let tail_at = size - std.num.min(size, 22 + 65535)
+    let tail = read_range(file, tail_at, size)?
+    let raw = tail.view_of()
+    let at = raw.len() - 22
+    while std.bytes.load_u32_le(raw, at).to_u64() != 0x06054b50 || at + 22 + std.bytes.load_u16_le(raw, at + 20).to_u64() != raw.len() {
+        if at == 0 { fail damaged() }
+        at -= 1
+    }
+    let count = std.bytes.load_u16_le(raw, at + 10).to_u64()
+    let length = std.bytes.load_u32_le(raw, at + 12).to_u64()
+    let start = std.bytes.load_u32_le(raw, at + 16).to_u64()
+    if count == 0xFFFF || length == 0xFFFFFFFF || start == 0xFFFFFFFF { fail BackendError { message: "The pack is packed in a way this launcher can't read (ZIP64)." } }
+    if start + length != tail_at + at || length > TABLE_LIMIT || count == 0 { fail damaged() }
+    (start, read_range(file, start, start + length)?)
+}
+
+/// In the order of their data.
+priv fn table_entries(table: std.bytes.Bytes, table_at: u64) -> Vec<TableEntry> fails { BackendError } {
+    let raw = table.view_of()
+    let found: Vec<TableEntry> = []
+    let at: u64 = 0
+    let unpacked: u64 = 0
+    while at < raw.len() {
+        if at + 46 > raw.len() || std.bytes.load_u32_le(raw, at).to_u64() != 0x02014b50 { fail damaged() }
+        let end = at + 46 + std.bytes.load_u16_le(raw, at + 28).to_u64() + std.bytes.load_u16_le(raw, at + 30).to_u64() + std.bytes.load_u16_le(raw, at + 32).to_u64()
+        let offset = std.bytes.load_u32_le(raw, at + 42).to_u64()
+        unpacked += std.bytes.load_u32_le(raw, at + 24).to_u64()
+        if end > raw.len() || offset >= table_at || unpacked > 16 * GB { fail damaged() }
+        found.push(TableEntry { from: at, to: end, offset })
+        at = end
+    }
+    found.sort_by_key(|e| e.offset)
+    found
+}
+
+priv fn parts_of(entries: Vec<TableEntry>, table_at: u64) -> Vec<Part> {
+    let parts: Vec<Part> = []
+    let first: u64 = 0
+    for i in 0..entries.len() {
+        let end = if i + 1 < entries.len() { entries[i + 1].offset } else { table_at }
+        // A file that's bigger than a part gets one of its own.
+        let next = if i + 2 < entries.len() { entries[i + 2].offset } else { table_at }
+        if i + 1 == entries.len() || i + 1 - first == PART_ENTRIES || next - entries[first].offset > PART_BYTES {
+            parts.push(Part { from: entries[first].offset, to: end, first, last: i + 1 })
+            first = i + 1
+        }
+    }
+    parts
+}
+
+/// `data` with a table of contents of its own.
+priv fn small_archive(move data: std.bytes.Bytes, table: std.bytes.Bytes, entries: Vec<TableEntry>, part: Part) -> std.bytes.Bytes {
+    let out = move data
+    let start = out.len()
+    for i in part.first..part.last {
+        let line = out.len()
+        out.push_bytes(table.view_of()[entries[i].from..entries[i].to])
+        out.put_u32_le(line + 42, (entries[i].offset - part.from).to_u32())
+    }
+    let length = out.len() - start
+    let count = (part.last - part.first).to_u16()
+    out.push_u32_le(0x06054b50)
+    out.push_u32_le(0)
+    out.push_u16_le(count)
+    out.push_u16_le(count)
+    out.push_u32_le(length.to_u32())
+    out.push_u32_le(start.to_u32())
+    out.push_u16_le(0)
+    out
+}
+
+priv fn unpack_part(small: std.bytes.Bytes, target: str) needs { std.sys.Fs, std.tasks.Tasks } fails { BackendError } {
+    let options = zip.Options { max_entries: PART_ENTRIES, max_archive_bytes: PACK_LIMIT, max_entry_bytes: GB, max_inflated_bytes: 16 * GB, max_inflate_bytes: GB }
+    let pack = zip.Archive.from_bytes_with(small.view_of(), options) catch { _ => fail damaged() }
+    for item in pack.entries() { if escapes(item.path) { fail BackendError { message: "The pack contains an unsafe path." } } }
+    let indexes: Vec<u64> = []
+    for i in 0..pack.entries().len() { indexes.push(i) }
+    for result in std.tasks.par_map_dynamic(indexes, 8, |i| try unpack_entry(pack, i, target, options)) {
+        if result is .Err(e) { fail BackendError { message: e.message.clone() } }
+    }
+}
+
+priv fn unpack_entry(pack: zip.Archive, index: u64, target: str, options: zip.Options) needs { std.sys.Fs } fails { BackendError } {
+    let name = pack.entries()[index].path.replace("\\", "/")
+    let path = std.path.join(target, name)
+    let is_folder = name.ends_with("/")
+    let content: Vec<u8> = if is_folder { [] } else { pack.bytes_at(index, options) catch { _ => fail BackendError { message: "$name in the downloaded pack is damaged." } } }
+    let wrote: Option<()> = try {
+        std.sys.Fs.make_dir_all(if is_folder { path.clone() } else { folder_above(path) })?
+        if !is_folder { std.sys.Fs.write(path, content)? }
+    }
+    if wrote is .None { fail BackendError { message: "Could not write $path. The disk may be full." } }
+}
+
+/// Whether unpacking `name` would place it outside its folder.
+priv fn escapes(name: str) -> bool {
+    let path = name.replace("\\", "/")
+    path.starts_with("/") || path.contains(":") || path.split("/").contains("..")
+}

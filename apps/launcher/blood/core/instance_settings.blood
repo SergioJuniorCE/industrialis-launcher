@@ -1,0 +1,208 @@
+namespace industrialis.core
+
+/// A mod the user turned off. Updates match on `identity`, so version bumps stay off.
+@derive(Eq, std.Json)
+pub struct DisabledMod {
+    pub identity: str
+    pub filename: str
+}
+
+@derive(Eq)
+pub struct InstanceSettings {
+    /// Fields other launcher versions wrote.
+    pub extra_fields: std.json.Value = empty_object()
+    pub name: str = ""
+    pub pack_version: str = ""
+    pub pack_java_type: str = "java17+"
+    /// Imported copies stay frozen (no update checks, updates or reinstalls) until a GTNH version is assigned.
+    pub imported: bool = false
+    /// Only a copy detected as GTNH may have a version assigned later.
+    pub imported_gtnh: bool = false
+    pub backups_enabled: bool = false
+    pub backup_retention_override: Option<u64> = .None
+    pub java_path: Option<str> = .None
+    pub min_ram_mb: u64 = 4096
+    pub max_ram_mb: u64 = 6144
+    pub perm_gen_mb: u64 = 128
+    pub jvm_args: str = ""
+    pub auth_mode: str = "offline"
+    pub username: str = ""
+    pub offline_username_confirmed: bool = false
+    pub override_window: bool = false
+    pub launch_maximized: bool = false
+    pub window_width: u64 = 854
+    pub window_height: u64 = 480
+    pub close_after_launch: bool = false
+    pub quit_after_game_stop: bool = false
+    pub override_console: bool = false
+    pub show_console_on_launch: bool = false
+    pub show_console_on_error: bool = true
+    pub auto_close_console: bool = false
+    pub override_game_time: bool = false
+    pub show_game_time: bool = true
+    pub record_game_time: bool = true
+    pub total_play_seconds: u64 = 0
+    pub override_account: bool = false
+    pub account_id: Option<str> = .None
+    pub join_server_on_launch: bool = false
+    pub join_server_address: str = ""
+    pub override_java_location: bool = false
+    pub skip_java_compat: bool = false
+    pub override_memory: bool = false
+    pub override_java_args: bool = false
+    pub override_commands: bool = false
+    pub pre_launch_command: str = ""
+    pub wrapper_command: str = ""
+    pub post_exit_command: str = ""
+    pub override_env: bool = false
+    pub env_vars: Map<str, str> = Map.new()
+    pub disabled_mods: Vec<DisabledMod> = []
+    pub custom_icon: Option<str> = .None
+    pub config_profile: Option<str> = .None
+    /// Share keybinds and resource packs with other instances. `None` until someone decides, so an explicit off sticks.
+    pub sync_options: Option<bool> = .None
+    pub cached_size_bytes: u64 = 0
+}
+
+/// Reads a saved document. Invalid JSON gives the defaults, and so does each missing or mistyped field.
+pub fn parse_instance_settings_json(raw: str) -> InstanceSettings {
+    let s = InstanceSettings {}
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(raw)
+    let .Some(doc) = parsed else { return s }
+    if !doc.is_object() { return s }
+    let u32_max: u64 = 0xffff_ffff
+    s.extra_fields = unknown_fields(doc, s.to_json())
+    read_str(doc, "name", mut s.name)
+    read_str(doc, "pack_version", mut s.pack_version)
+    read_str(doc, "pack_java_type", mut s.pack_java_type)
+    read_bool(doc, "imported", mut s.imported)
+    read_bool(doc, "imported_gtnh", mut s.imported_gtnh)
+    read_bool(doc, "backups_enabled", mut s.backups_enabled)
+    if doc.get_view("backup_retention_override") is .Some(v) {
+        if v.as_u64() is .Some(n) { if n <= u32_max { s.backup_retention_override = .Some(n) } }
+    }
+    read_opt_str(doc, "java_path", mut s.java_path)
+    read_u64(doc, "min_ram_mb", u32_max, mut s.min_ram_mb)
+    read_u64(doc, "max_ram_mb", u32_max, mut s.max_ram_mb)
+    read_u64(doc, "perm_gen_mb", u32_max, mut s.perm_gen_mb)
+    read_str(doc, "jvm_args", mut s.jvm_args)
+    read_str(doc, "auth_mode", mut s.auth_mode)
+    read_str(doc, "username", mut s.username)
+    read_bool(doc, "offline_username_confirmed", mut s.offline_username_confirmed)
+    read_bool(doc, "override_window", mut s.override_window)
+    read_bool(doc, "launch_maximized", mut s.launch_maximized)
+    read_u64(doc, "window_width", u32_max, mut s.window_width)
+    read_u64(doc, "window_height", u32_max, mut s.window_height)
+    read_bool(doc, "close_after_launch", mut s.close_after_launch)
+    read_bool(doc, "quit_after_game_stop", mut s.quit_after_game_stop)
+    read_bool(doc, "override_console", mut s.override_console)
+    read_bool(doc, "show_console_on_launch", mut s.show_console_on_launch)
+    read_bool(doc, "show_console_on_error", mut s.show_console_on_error)
+    read_bool(doc, "auto_close_console", mut s.auto_close_console)
+    read_bool(doc, "override_game_time", mut s.override_game_time)
+    read_bool(doc, "show_game_time", mut s.show_game_time)
+    read_bool(doc, "record_game_time", mut s.record_game_time)
+    read_u64(doc, "total_play_seconds", std.u64.MAX, mut s.total_play_seconds)
+    read_bool(doc, "override_account", mut s.override_account)
+    read_opt_str(doc, "account_id", mut s.account_id)
+    read_bool(doc, "join_server_on_launch", mut s.join_server_on_launch)
+    read_str(doc, "join_server_address", mut s.join_server_address)
+    read_bool(doc, "override_java_location", mut s.override_java_location)
+    read_bool(doc, "skip_java_compat", mut s.skip_java_compat)
+    read_bool(doc, "override_memory", mut s.override_memory)
+    read_bool(doc, "override_java_args", mut s.override_java_args)
+    read_bool(doc, "override_commands", mut s.override_commands)
+    read_str(doc, "pre_launch_command", mut s.pre_launch_command)
+    read_str(doc, "wrapper_command", mut s.wrapper_command)
+    read_str(doc, "post_exit_command", mut s.post_exit_command)
+    read_bool(doc, "override_env", mut s.override_env)
+    if doc.get_view("env_vars") is .Some(vars) {
+        if vars is .Object { keys, values } {
+            for i in 0..keys.len() { if values[i].as_str() is .Some(text) { s.env_vars.insert(keys[i].clone(), text) } }
+        }
+    }
+    if doc.get_view("disabled_mods") is .Some(mods) {
+        let list: Option<Vec<DisabledMod>> = try std.json.decode<Vec<DisabledMod>>(mods.encode())
+        if move list is .Some(found) { s.disabled_mods = found }
+    }
+    read_opt_str(doc, "custom_icon", mut s.custom_icon)
+    read_opt_str(doc, "config_profile", mut s.config_profile)
+    if doc.get_view("sync_options") is .Some(v) { s.sync_options = v.as_bool() }
+    read_u64(doc, "cached_size_bytes", std.u64.MAX, mut s.cached_size_bytes)
+    s
+}
+
+pub fn InstanceSettings.to_json(s: InstanceSettings) -> std.json.Value {
+    let o = std.json.object()
+    push_fields(mut o, s.extra_fields)
+    o.push("name", json_str(s.name))
+    o.push("pack_version", json_str(s.pack_version))
+    o.push("pack_java_type", json_str(s.pack_java_type))
+    o.push("imported", json_bool(s.imported))
+    o.push("imported_gtnh", json_bool(s.imported_gtnh))
+    o.push("backups_enabled", json_bool(s.backups_enabled))
+    o.push("backup_retention_override", if s.backup_retention_override is .Some(n) { std.json.Value.from_u64(n) } else { .Null })
+    o.push("java_path", json_opt(s.java_path))
+    o.push("min_ram_mb", std.json.Value.from_u64(s.min_ram_mb))
+    o.push("max_ram_mb", std.json.Value.from_u64(s.max_ram_mb))
+    o.push("perm_gen_mb", std.json.Value.from_u64(s.perm_gen_mb))
+    o.push("jvm_args", json_str(s.jvm_args))
+    o.push("auth_mode", json_str(s.auth_mode))
+    o.push("username", json_str(s.username))
+    o.push("offline_username_confirmed", json_bool(s.offline_username_confirmed))
+    o.push("override_window", json_bool(s.override_window))
+    o.push("launch_maximized", json_bool(s.launch_maximized))
+    o.push("window_width", std.json.Value.from_u64(s.window_width))
+    o.push("window_height", std.json.Value.from_u64(s.window_height))
+    o.push("close_after_launch", json_bool(s.close_after_launch))
+    o.push("quit_after_game_stop", json_bool(s.quit_after_game_stop))
+    o.push("override_console", json_bool(s.override_console))
+    o.push("show_console_on_launch", json_bool(s.show_console_on_launch))
+    o.push("show_console_on_error", json_bool(s.show_console_on_error))
+    o.push("auto_close_console", json_bool(s.auto_close_console))
+    o.push("override_game_time", json_bool(s.override_game_time))
+    o.push("show_game_time", json_bool(s.show_game_time))
+    o.push("record_game_time", json_bool(s.record_game_time))
+    o.push("total_play_seconds", std.json.Value.from_u64(s.total_play_seconds))
+    o.push("override_account", json_bool(s.override_account))
+    o.push("account_id", json_opt(s.account_id))
+    o.push("join_server_on_launch", json_bool(s.join_server_on_launch))
+    o.push("join_server_address", json_str(s.join_server_address))
+    o.push("override_java_location", json_bool(s.override_java_location))
+    o.push("skip_java_compat", json_bool(s.skip_java_compat))
+    o.push("override_memory", json_bool(s.override_memory))
+    o.push("override_java_args", json_bool(s.override_java_args))
+    o.push("override_commands", json_bool(s.override_commands))
+    o.push("pre_launch_command", json_str(s.pre_launch_command))
+    o.push("wrapper_command", json_str(s.wrapper_command))
+    o.push("post_exit_command", json_str(s.post_exit_command))
+    o.push("override_env", json_bool(s.override_env))
+    let env = std.json.object()
+    s.env_vars.for_each { key, value => env.push(key, json_str(value)) }
+    o.push("env_vars", env.finish())
+    o.push("disabled_mods", json_list([mod_json(m) for m in s.disabled_mods]))
+    o.push("custom_icon", json_opt(s.custom_icon))
+    o.push("config_profile", json_opt(s.config_profile))
+    o.push("sync_options", if s.sync_options is .Some(on) { json_bool(on) } else { .Null })
+    o.push("cached_size_bytes", std.json.Value.from_u64(s.cached_size_bytes))
+    o.finish()
+}
+
+priv fn mod_json(m: DisabledMod) -> std.json.Value {
+    let o = std.json.object()
+    o.push("identity", json_str(m.identity))
+    o.push("filename", json_str(m.filename))
+    o.finish()
+}
+
+/// The same settings with one field changed, named as in the saved document.
+pub fn InstanceSettings.with_value(s: InstanceSettings, key: str, value: std.json.Value) -> InstanceSettings {
+    let o = std.json.object()
+    if s.to_json() is .Object { keys, values } { for i in 0..keys.len() { o.push(keys[i], if keys[i] == key { value } else { values[i] }) } }
+    parse_instance_settings_json(o.finish().encode())
+}
+
+pub fn format_play_time(seconds: u64) -> str {
+    let minutes = seconds % 3600 / 60
+    if seconds >= 3600 { "${seconds / 3600}h ${minutes}m" } else { "${minutes}m" }
+}

@@ -1,0 +1,29 @@
+namespace industrialis.core
+
+test "a partial document overlays the defaults" {
+    let s = parse_instance_settings_json(r#"{"name":"GTNH","max_ram_mb":8192,"min_ram_mb":"lots","perm_gen_mb":4294967296,"env_vars":{"A":"1","B":2}}"#)
+    assert s.name == "GTNH" && s.max_ram_mb == 8192
+    assert s.min_ram_mb == 4096 && s.perm_gen_mb == 128 && s.auth_mode == "offline"
+    assert s.env_vars.lookup("A") == .Some("1") && s.env_vars.len() == 1
+}
+
+test "every field survives a round trip, with unknown ones once" {
+    let s = parse_instance_settings_json(r#"{"name":"GTNH","imported":true,"imported_gtnh":true,"sync_options":false,"backup_retention_override":3,"env_vars":{"A":"1"},"disabled_mods":[{"identity":"defaultserverlist","filename":"DefaultServerList-1.0.jar"}],"future":{"nested":[1,null]}}"#)
+    assert s.imported && s.imported_gtnh && s.sync_options == .Some(false)
+    assert s.disabled_mods[0].identity == "defaultserverlist"
+    assert s.extra_fields.encode() == r#"{"future":{"nested":[1,null]}}"#
+    let raw = s.to_json().encode()
+    assert parse_instance_settings_json(raw) == s
+    assert raw.split("\"future\"").len() == 2
+}
+
+test "unreadable documents give the defaults" {
+    for raw in ["not json", "[]", "null", ""] { assert parse_instance_settings_json(raw) == InstanceSettings {} }
+    let bad = parse_instance_settings_json(r#"{"disabled_mods":[{"identity":1}],"env_vars":[]}"#)
+    assert bad.disabled_mods.is_empty() && bad.env_vars.len() == 0
+}
+
+test "play time drops the seconds" {
+    let cases: Vec<(u64, str)> = [(0, "0m"), (59, "0m"), (90, "1m"), (7380, "2h 3m")]
+    for (seconds, text) in cases { assert format_play_time(seconds) == text }
+}

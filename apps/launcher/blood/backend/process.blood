@@ -1,0 +1,80 @@
+/// Tells one process from a later one with the same number. The ids match the Rust launcher's, since both read the list
+/// of running games.
+namespace industrialis.backend
+
+@repr(C) struct FileTime {
+    low: u32 = 0u32
+    high: u32 = 0u32
+}
+
+pub shareable extern service Kernel {
+    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
+    fn process_times(handle: u64, mut created: FileTime, mut ended: FileTime, mut kernel: FileTime, mut user: FileTime) -> i32 = "GetProcessTimes";
+    fn close_handle(handle: u64) -> i32 = "CloseHandle";
+}
+
+/// When the process started, and whether it's still running. Windows remembers one that ended while someone holds it open.
+priv fn windows_process(pid: u32) -> Option<(str, bool)> needs { Kernel } {
+    let handle = Kernel.open_process(0x1000u32, 0, pid)
+    if handle == 0 { return .None }
+    let created = FileTime {}
+    let ended = FileTime {}
+    let kernel = FileTime {}
+    let user = FileTime {}
+    let read = Kernel.process_times(handle, mut created, mut ended, mut kernel, mut user)
+    let _ = Kernel.close_handle(handle)
+    if read == 0 { return .None }
+    // Counted from the year 1 in milliseconds, as the first launcher saved it.
+    let ticks = created.high.to_u64() * 4294967296 + created.low.to_u64()
+    .Some(("${(ticks + 504911232000000000) / 10000}", ended.high == 0 && ended.low == 0))
+}
+
+/// `.None` when no such process can be seen.
+pub fn creation_id(pid: u32) -> Option<str> needs { std.sys.Fs, std.sys.Process, Kernel } {
+    if pid == 0 { return .None }
+    if std.os.windows() { return if windows_process(pid) is .Some(found) { .Some(found.0) } else { .None } }
+    if std.os.linux() {
+        return try {
+            let boot = std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id")?.trim()
+            let stat = std.sys.Fs.read_text("/proc/$pid/stat")?
+            // The program's name comes first and may hold spaces or brackets.
+            let parts = stat.split(")")
+            let fields = std.text.split_whitespace(parts[parts.len() - 1])
+            if fields.len() < 20 { return .None }
+            "$boot:${fields[19]}"
+        }
+    }
+    let cmd = std.sys.command("ps")
+    for arg in ["-o", "lstart=", "-p", "$pid"] { std.sys.arg(mut cmd, arg) }
+    let ran: Option<std.sys.Output> = try { std.sys.Process.run_status(cmd)? }
+    let .Some(output) = ran else { return .None }
+    let started = output.stdout.trim()
+    if started.is_empty() { .None } else { .Some(started) }
+}
+
+/// Whether that very process is still running.
+pub fn is_running(pid: u32, id: str) -> bool needs { std.sys.Fs, std.sys.Process, Kernel } {
+    if std.os.windows() {
+        let .Some(found) = windows_process(pid) else { return false }
+        // The first launcher saved some ids with four more digits.
+        return found.1 && (found.0 == id || (id.len() == found.0.len() + 4 && id.starts_with(found.0)))
+    }
+    creation_id(pid) == .Some(id.clone())
+}
+
+pub fn kill_process(pid: u32, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Kernel } fails { BackendError } {
+    if !is_running(pid, id) { return }
+    let sent: Option<()> = try {
+        if std.os.windows() {
+            // Takes the game with it when a wrapper command started it.
+            let cmd = std.sys.command("taskkill.exe")
+            for arg in ["/PID", "$pid", "/T", "/F"] { std.sys.arg(mut cmd, arg) }
+            let _ = std.sys.Process.run_status(cmd)?
+        } else { std.sys.Process.kill(pid.to_u64(), 15)? }
+    }
+    if std.os.windows() {
+        // It can take a moment to go after being told to.
+        for _ in 0..40 { if !is_running(pid, id) { return }; std.sys.Clock.sleep(std.time.Duration { ns: 50000000 }) }
+    } else if sent is .Some(_) { return }
+    if is_running(pid, id) { fail BackendError { message: "failed to kill game process $pid" } }
+}

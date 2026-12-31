@@ -1,0 +1,52 @@
+namespace industrialis.backend
+
+test "Prism's own config format is read" {
+    let cfg = parse_ini("[General]\r\n# note\nname= My pack \nJvmArgs=\"-Da=\\\"b c\\\" -Dp=C:\\\\x\"\nbroken\nEmpty=\n")
+    assert cfg.lookup("name") == .Some("My pack") && cfg.lookup("JvmArgs") == .Some("-Da=\"b c\" -Dp=C:\\x") && cfg.lookup("Empty") == .Some("") && cfg.len() == 3
+}
+
+test "a pack version is recognized in a name" {
+    let versions = [PackVersion { version: name.clone(), stable: true, release_date: "", java8_url: "", java17_url: "" } for name in ["2.8.0", "2.8.0-beta-1", "2.8", "2.7.4"]]
+    let cases: Vec<(str, str)> = [("GTNH 2.8.0", "2.8.0"), ("gtnh v2.7.4 (old)", "2.7.4"), ("GTNH 2.8.01", ""), ("x12.8.0", ""), ("GTNH-2.8.0-Beta-1", "2.8.0-beta-1"), ("GTNH_2.8", "2.8"), ("", "")]
+    for (name, version) in cases { assert mentioned_version(name, versions) == version }
+}
+
+priv fn prism_folder() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<(str, str)> = [
+        ("/prism/prismlauncher.cfg", "InstanceDir=@ByteArray(mine)\n"), ("/prism/icons/gear.png", "icon"), ("/prism/mine/.tmp/mmc-pack.json", "{}"), ("/prism/mine/empty/readme.txt", "x"),
+        ("/prism/mine/instgroups.json", r#"{"formatVersion":"1","groups":{"Tech":{"hidden":false,"instances":["pack"]}}}"#),
+        ("/prism/mine/a/mmc-pack.json", r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"},{"uid":"net.fabricmc.intermediary","version":"1"},{"uid":"net.fabricmc.fabric-loader","version":"0.15"}]}"#),
+        ("/prism/mine/pack/mmc-pack.json", r#"{"components":[{"uid":"net.minecraft","version":"1.7.10"},{"uid":"net.minecraftforge","version":"10.13"}]}"#),
+        ("/prism/mine/pack/instance.cfg", "name=GTNH 2.8.4\niconKey=gear\nOverrideMemory=true\nMaxMemAlloc=8192\nMinMemAlloc=9000\nOverrideJavaArgs=false\nJvmArgs=-Dno=1\nJavaPath=/no/java\nOverrideCommands=true\nPreLaunchCommand=echo\n"),
+        ("/prism/mine/pack/minecraft/saves/world/level.dat", "world"),
+    ]
+    for (path, content) in files { put(path, content)? }
+}
+
+test "an instance is imported whole, and Prism's folder stays as it was" {
+    let pack = new_pack()?
+    provide { std.sys.Host } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(pack_server(pack, pack.len())?), ByRange } {
+            prism_folder()?
+            put("/elsewhere/big.txt", "big")?
+            std.sys.Fs.symlink("/elsewhere", "/prism/mine/pack/minecraft/schematics")?
+            put("/p/instances/pack/mmc-pack.json", "{}")?
+            let library = list_prism("/prism")?
+            assert library.dir == "/prism/mine" && [item.folder.clone() for item in library.instances] == ["pack", "a"]
+            assert library.instances[0] == PrismInstance { folder: "pack", name: "GTNH 2.8.4", group: "Tech", minecraft: "1.7.10", loader: "Forge 10.13", gtnh: true }
+            assert library.instances[1].loader == "Fabric 0.15" && !library.instances[1].gtnh
+            assert list_prism("/prism/mine")?.instances.len() == 2 && (try list_prism("/nowhere")) is .Err(_)
+
+            assert import_prism(profile(), "/prism", "pack")? == ["/prism/mine/pack/minecraft/schematics"]
+            let made = load_instance(profile(), "pack-2")?
+            assert made.settings.name == "GTNH 2.8.4" && made.settings.pack_version == "2.8.4" && !made.imported_frozen()
+            assert made.settings.override_memory && made.settings.max_ram_mb == 8192 && made.settings.min_ram_mb == 512
+            assert !made.settings.override_java_args && made.settings.jvm_args.is_empty() && made.settings.java_path is .None && made.settings.override_commands && made.settings.pre_launch_command == "echo"
+            assert made.icon_path == .Some("/p/instances/pack-2/instance-icon.png") && text_of("/p/instances/pack-2/.minecraft/saves/world/level.dat") == "world"
+            assert kind_of("/p/instances/pack-2/.minecraft/schematics") is .None && text_of("/prism/mine/pack/minecraft/saves/world/level.dat") == "world"
+            assert load_groups(profile(), known_instance_ids(profile())?)?.group_of("pack-2") == "Tech"
+            assert import_prism(profile(), "/prism", "a")?.is_empty() && load_instance(profile(), "a")?.imported_frozen()
+            assert (try import_prism(profile(), "/prism", "../mine")) is .Err(_) && kind_of("/p/pack-cache/.tmp") is .None
+        }
+    }
+}

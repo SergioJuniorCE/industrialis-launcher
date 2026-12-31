@@ -1,0 +1,43 @@
+namespace industrialis.backend
+
+priv fn names(found: Vec<InstalledMod>) -> Vec<str> { [ "${entry.filename}${if entry.own { " own" } else { "" }}" for entry in found ] }
+
+test "mods are listed, turned off and on in both folders, added and removed" {
+    provide { std.sys.Host, Kernel } { provide { std.sys.MemFs } {
+        let paths = LauncherPaths { base: "/p" }
+        let game = "/p/instances/a/.minecraft/mods"
+        let mine = "/p/instances/a/persistent-minecraft/mods"
+        put("/p/instances/a/mmc-pack.json", "{}")?
+        put("/p/instances/a/instance.json", "{\"name\":\"A\",\"future\":1}")?
+        for name in ["Zed-1.jar", "Bad-1.0.jar", "Bad-0.9.jar.disabled", "Mine-1.jar", "notes.txt"] { put("$game/$name", name)? }
+        put("$mine/Mine-1.jar", "own")?
+        assert names(list_mods(paths, "a")?) == ["Mine-1.jar own", "Bad-1.0.jar", "Zed-1.jar"]
+        assert (try list_mods(paths, "../a")) is .Err(_)
+
+        set_mod_enabled(paths, "a", "Mine", false)?
+        assert files_in(mine)? == ["Mine-1.jar.disabled"] && files_in(game)?.contains("Mine-1.jar.disabled")
+        let settings = load_instance(paths, "a")?.settings
+        assert settings.disabled_mods.len() == 1 && settings.disabled_mods[0].filename == "Mine-1.jar"
+        // Adding it again would look as if it did nothing.
+        put("/d/Mine-2.jar", "newer")?
+        assert (try add_mod(paths, "a", "/d/Mine-2.jar")) is .Err(_)
+        set_mod_enabled(paths, "a", "mine", true)?
+        assert names(list_mods(paths, "a")?)[0] == "Mine-1.jar own" && load_instance(paths, "a")?.settings.disabled_mods.is_empty()
+        assert (try set_mod_enabled(paths, "a", "none", false)) is .Err(_)
+        // A copy that's already on wins over the same file turned off earlier.
+        put("$game/Zed-1.jar.disabled", "old")?
+        set_mod_enabled(paths, "a", "zed", true)?
+        assert std.sys.Fs.read_text("$game/Zed-1.jar")? == "Zed-1.jar" && !std.sys.Fs.exists("$game/Zed-1.jar.disabled")?
+
+        assert add_mod(paths, "a", " \"/d/Mine-2.jar\" ")? == "Mine-2.jar"
+        for bad in ["/d/none.jar", "/d", "", "/d/readme.txt"] { assert (try add_mod(paths, "a", bad)) is .Err(_) }
+        // One file goes, in both folders, and the other version stays.
+        remove_mod(paths, "a", "Mine-1.jar")?
+        assert files_in(mine)? == ["Mine-2.jar"] && !files_in(game)?.contains("Mine-1.jar")
+        for bad in ["Zed-1.jar", "../mods/Mine-2.jar"] { assert (try remove_mod(paths, "a", bad)) is .Err(_) }
+        set_mod_enabled(paths, "a", "mine", false)?
+        remove_mod(paths, "a", "Mine-2.jar.disabled")?
+        assert load_instance(paths, "a")?.settings.disabled_mods.is_empty() && names(list_mods(paths, "a")?) == ["Bad-1.0.jar", "Zed-1.jar"]
+        assert std.sys.Fs.read_text("/p/instances/a/instance.json")?.contains("\"future\": 1")
+    } }
+}

@@ -1,0 +1,198 @@
+/// Listing an instance's mods, turning them on and off, and the player's own ones. Those live beside the pack, in
+/// `persistent-minecraft/mods`, and every launch copies them into the game.
+namespace industrialis.backend
+
+const MOD_LIMIT: u64 = 536870912
+
+pub struct InstalledMod {
+    /// As on disk, so with `.disabled` when it's off.
+    pub filename: str
+    pub identity: str
+    pub size_bytes: u64
+    pub enabled: bool
+    /// Added by the player instead of the pack.
+    pub own: bool
+}
+
+/// The name without `.disabled`.
+pub fn InstalledMod.name(found: InstalledMod) -> str { enabled_name(found.filename) ?? found.filename }
+
+/// The game's mods folder, also in a pack that is still one folder too deep, and the one with the player's own.
+priv fn live_mod_dirs(paths: LauncherPaths, id: str) -> [str; 2] needs { std.sys.Fs } fails { BackendError } {
+    // Only a listed id, so it can't name a folder outside the profile.
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    let instance = paths.instance_dir(id)
+    [std.path.join(pack_root(instance) ?? instance, ".minecraft/mods"), mod_dirs(instance)[1].clone()]
+}
+
+priv fn mods_in(dir: str, own: bool) -> Vec<InstalledMod> needs { std.sys.Fs } fails { BackendError } {
+    let found: Vec<InstalledMod> = []
+    for name in files_in(dir)? {
+        let off = enabled_name(name)
+        if off is .None && !is_mod(name) { continue }
+        let path = std.path.join(dir, name)
+        let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $path." } }
+        found.push(InstalledMod { filename: name.clone(), identity: mod_identity(off.clone() ?? name), size_bytes: stat.len, enabled: off is .None, own })
+    }
+    found.sort_by_key(|entry| (entry.identity.clone(), !entry.enabled, entry.filename.clone()))
+    found
+}
+
+/// The player's own mods, then the pack's. A pack mod that is there twice is listed once, as on if either copy is.
+pub fn list_mods(paths: LauncherPaths, id: str) -> Vec<InstalledMod> needs { std.sys.Fs } fails { BackendError } {
+    let dirs = live_mod_dirs(paths, id)?
+    let found = mods_in(dirs[1], true)?
+    let seen: Map<str, bool> = Map.new()
+    for entry in found { seen.insert(entry.identity.clone(), true) }
+    for entry in mods_in(dirs[0], false)? {
+        if seen.lookup(entry.identity).is_some() { continue }
+        seen.insert(entry.identity.clone(), true)
+        found.push(entry.clone())
+    }
+    found
+}
+
+/// Turns every copy of a mod on or off. A pack update keeps it that way.
+pub fn set_mod_enabled(paths: LauncherPaths, id: str, wanted: str, enabled: bool) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    let dirs = live_mod_dirs(paths, id)?
+    refuse_running(paths, id)?
+    let identity = wanted.trim().lower()
+    let moves: Vec<(str, str)> = []
+    let leftovers: Vec<str> = []
+    let name: Option<str> = .None
+    for dir in dirs {
+        for entry in mods_in(dir, false)? {
+            if entry.identity != identity { continue }
+            if name is .None { name = .Some(entry.name()) }
+            if entry.enabled == enabled { continue }
+            let from = std.path.join(dir, entry.filename)
+            let to = std.path.join(dir, if enabled { entry.name() } else { "${entry.filename}.disabled" })
+            // The copy that's on is the one the pack or the player put there last.
+            if enabled && kind_of(to).is_some() { leftovers.push(from) } else { moves.push((from, to)) }
+        }
+    }
+    let .Some(filename) = name else { fail BackendError { message: "There is no mod named $identity." } }
+    rename_all(moves)?
+    for path in leftovers { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not delete $path." } } }
+    // Stopping before this is harmless: a mod turned off is found by [[recover_disabled_mods]], and one turned on goes off again.
+    update_instance_settings(paths, id) { mut settings =>
+        let kept: Vec<industrialis.core.DisabledMod> = []
+        for entry in settings.disabled_mods { if entry.identity != identity { kept.push(entry.clone()) } }
+        if !enabled { kept.push(industrialis.core.DisabledMod { identity: identity.clone(), filename: filename.clone() }) }
+        settings.disabled_mods = kept
+    }?
+}
+
+/// All or none. When turning off, an older file that was already off is replaced.
+priv fn rename_all(moves: Vec<(str, str)>) needs { std.sys.Fs } fails { BackendError } {
+    for i in 0..moves.len() {
+        let moved: Option<()> = try { std.sys.Fs.rename(moves[i].0, moves[i].1)? }
+        if moved.is_some() { continue }
+        for k in 0..i { let _: Option<()> = try { std.sys.Fs.rename(moves[k].1, moves[k].0)? } }
+        fail BackendError { message: "Could not rename ${moves[i].0}. Another program may be using it." }
+    }
+}
+
+/// The path the player gave for a file, and the file's name.
+priv fn picked_path(source: str) -> (str, str) {
+    // Explorer's "Copy as path" puts quotes around it.
+    let path = source.trim().replace("\"", "")
+    if std.os.windows() { path = path.replace("\\", "/") }
+    let parts = path.split("/")
+    (path, parts[parts.len() - 1].clone())
+}
+
+priv fn read_picked(path: str, name: str) -> Vec<u8> needs { std.sys.Fs } fails { BackendError } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail BackendError { message: "There is no file $path." } }
+    if stat.kind != .File { fail BackendError { message: "$path is not a file." } }
+    if stat.len > MOD_LIMIT { fail BackendError { message: "$name is larger than 512 MB." } }
+    read_bytes(path)?
+}
+
+/// Writes new files into an instance, all or none.
+priv fn place_files(instance: str, files: Vec<(str, Vec<u8>)>) needs { std.sys.Fs } fails { BackendError } {
+    let written: Vec<str> = []
+    let saved = try {
+        for (rel, raw) in files {
+            let path = unlinked(instance, rel)?
+            written.push(path.clone())
+            write_if_changed(path, raw)?
+        }
+    }
+    if saved is .Err(e) {
+        for path in written { let _: Option<()> = try { std.sys.Fs.remove(path)? } }
+        fail BackendError { message: e.message.clone() }
+    }
+}
+
+/// Where something came from, in the Rust launcher's words. Nothing is known when a text is empty.
+priv fn source_note(project: str, release: str, url: str, raw: Vec<u8>, series: Option<str>, provider: str, project_id: str, version_id: str) -> Vec<u8> {
+    let o = std.json.object()
+    for (key, value) in [("project", project.clone()), ("release", release.clone()), ("url", url.clone()), ("archive_sha256", std.enc.hex_32(std.crypto.sha256(raw.view_of()))), ("pack_series", series.clone() ?? ""), ("provider", provider.clone()), ("project_id", project_id.clone()), ("version_id", version_id.clone())] { o.push(key, if value.is_empty() { .Null } else { text(value) }) }
+    std.bytes.of_str("${std.json.encode_pretty(o.finish())}\n")
+}
+
+/// Copies a mod file into the player's own. Returns its name.
+pub fn add_mod(paths: LauncherPaths, id: str, source: str) -> str needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    let dirs = live_mod_dirs(paths, id)?
+    refuse_running(paths, id)?
+    let (path, name) = picked_path(source)
+    if !is_mod(name) { fail BackendError { message: "Mods are .jar or .zip files." } }
+    let raw = read_picked(path, name)?
+    let identity = mod_identity(name)
+    for dir in dirs {
+        for entry in mods_in(dir, false)? {
+            // It would be turned off along with the other one.
+            if entry.identity == identity && !entry.enabled { fail BackendError { message: "${entry.name()} is turned off, and $name counts as the same mod. Turn it on or remove it first." } }
+        }
+    }
+    write_if_changed(unlinked(paths.instance_dir(id), "persistent-minecraft/mods/$name")?, raw)?
+    forget_disabled(paths, id, identity)?
+    name
+}
+
+/// Deletes one of the player's own mods. The pack's can only be turned off.
+pub fn remove_mod(paths: LauncherPaths, id: str, filename: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    let dirs = live_mod_dirs(paths, id)?
+    refuse_running(paths, id)?
+    if !files_in(dirs[1])?.contains(filename) { fail BackendError { message: "$filename is not one of your own mods." } }
+    let instance = paths.instance_dir(id)
+    let name = enabled_name(filename) ?? filename
+    // The player's copy goes last: it's the one listed, so a failure before it can be tried again.
+    for path in [std.path.join(dirs[0], name), std.path.join(dirs[0], "$name.disabled"), unlinked(instance, "persistent-minecraft/.industrialis-content/mods/$name.json")?, unlinked(instance, "persistent-minecraft/mods/$filename")?] {
+        if kind_of(path) is .None { continue }
+        std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not delete $path. Another program may be using it." } }
+    }
+    let identity = mod_identity(name)
+    for dir in dirs { for entry in mods_in(dir, false)? { if entry.identity == identity { return } } }
+    forget_disabled(paths, id, identity)?
+}
+
+/// So that a mod that's no longer there doesn't come back turned off.
+priv fn forget_disabled(paths: LauncherPaths, id: str, identity: str) needs { std.sys.Fs } fails { BackendError } {
+    update_instance_settings(paths, id) { mut settings =>
+        let kept: Vec<industrialis.core.DisabledMod> = []
+        for entry in settings.disabled_mods { if entry.identity != identity { kept.push(entry.clone()) } }
+        settings.disabled_mods = kept
+    }?
+}
+
+/// Shows the folder with the player's own mods in the system's file manager.
+pub fn open_mods_folder(paths: LauncherPaths, id: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } { show_folder(paths, id, "persistent-minecraft/mods")? }
+
+/// `rel` is a folder inside the instance, made if it isn't there yet.
+priv fn show_folder(paths: LauncherPaths, id: str, rel: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } {
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
+    let dir = unlinked(paths.instance_dir(id), rel)?
+    open_folder(dir)?
+}
+
+pub fn open_launcher_folder(paths: LauncherPaths) needs { std.sys.Fs, std.sys.Process } fails { BackendError } { open_folder(paths.base)? }
+
+priv fn open_folder(dir: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } {
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $dir." } }
+    let cmd = std.sys.command(if std.os.windows() { "explorer.exe" } else if std.os.linux() { "xdg-open" } else { "open" })
+    std.sys.arg(mut cmd, native_path(dir))
+    // Explorer reports a failure even when it worked.
+    let _ = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not open $dir." } }
+}

@@ -1,0 +1,25 @@
+namespace industrialis.core
+
+test "a typed edit keeps other values, comments and CRLF" {
+    let source = "# Configuration file\r\n\r\ngeneral {\r\n    # first\r\n    # second\r\n    B:enabled = true  \r\n    I:percent=75\r\n    D:factor=1.25\r\n    S:\"research parents\" <\r\n        FOCALMANIPULATION\r\n     >\r\n    S:empty=\r\n}\r\n"
+    let .Some(fields) = parse_forge_config(source) else { fail std.NotFound {} }
+    assert fields.len() == 5
+    assert fields[0].description == "first\nsecond" && fields[0].section == "general" && fields[0].key == "enabled"
+    assert update_forge_config(source, 0, "false") == .Ok(source.replace("= true", "= false"))
+    assert update_forge_config(source, 1, "80") == .Ok(source.replace("=75", "=80"))
+    assert update_forge_config(source, 4, "x") == .Ok(source.replace("empty=", "empty=x"))
+    assert update_forge_config(source, 1, "7x") == .Err("Enter a whole number")
+    assert update_forge_config(source, 2, "NaN").is_err()
+    assert update_forge_config(source, 0, "yes").is_err()
+    assert update_forge_config(source, 9, "1").is_err()
+    let .Ok(lists) = update_forge_config(source, 3, "A\nB") else { fail std.NotFound {} }
+    assert lists == source.replace("        FOCALMANIPULATION\r\n", "        A\r\n        B\r\n")
+    let .Some(edited) = parse_forge_config(lists) else { fail std.NotFound {} }
+    assert edited[3].value == "A\nB"
+    assert parse_forge_config("difficulty=2\n") is .None
+    assert parse_forge_config("general {\nS:list <\nA\n") is .None
+}
+
+test "only Forge files open in the easy editor" {
+    assert is_forge_file("config/GregTech.CFG") && is_forge_file("server.properties") && !is_forge_file("a.json")
+}

@@ -1,0 +1,9 @@
+namespace industrialis.core
+
+pub const MAX_RETAINED_LOG_LINES: u64 = 5_000
+
+/// Appends `incoming`, then drops the oldest lines beyond `max_lines`.
+pub fn append_log_tail<T>(mut lines: Vec<T>, move incoming: Vec<T>, max_lines: u64) {
+    lines.append_move(move incoming)
+    if lines.len() > max_lines { lines.drop_front(lines.len() - max_lines) }
+}
