@@ -1,0 +1,262 @@
+/// Looks for newer releases of the launcher on GitHub, and installs one on Windows with its checked installer.
+namespace industrialis.backend
+
+const RELEASES: str = "https://github.com/SergioJuniorCE/industrialis-launcher/releases"
+const RELEASES_API: str = "https://api.github.com/repos/SergioJuniorCE/industrialis-launcher/releases"
+/// In the notes of a stable release, so another product with a similar tag is never offered.
+const STABLE_MARKERS: Vec<str> = ["<!-- industrialis-launcher-release-v1 -->", "<!-- industrialis-gpui-release-v1 -->"]
+
+@derive(Eq)
+pub struct LauncherUpdate {
+    pub version: str
+    pub tag: str
+    pub channel: industrialis.core.UpdateChannel
+    /// `2026-12-31` for a nightly build, or empty.
+    pub date: str
+    /// The running build is from another channel.
+    pub switches: bool
+    /// Its number is below the running build's.
+    pub older: bool
+    pub notes: str
+    pub page: str
+    /// Empty when the release has nothing for this system.
+    pub url: str
+    pub size: u64
+    pub sha256: str
+}
+
+pub fn LauncherUpdate.label(u: LauncherUpdate) -> str { if u.date.is_empty() { "v${u.version}" } else { "Nightly ${u.date}, v${u.version}" } }
+
+pub enum UpdateCheck { Current, NoReleases, Available { update: LauncherUpdate } }
+
+struct LauncherRelease {
+    tag: str
+    version: (u64, u64, u64)
+    /// Only a nightly build has these two.
+    date: u64 = 0
+    sha: str = ""
+    published: str
+    notes: str
+    assets: Vec<std.json.Value>
+}
+
+/// `1.2.3` and nothing else.
+priv fn version_numbers(text: str) -> Option<(u64, u64, u64)> {
+    let parts = text.split(".")
+    if parts.len() != 3 { return .None }
+    let numbers: Vec<u64> = []
+    for part in parts {
+        if part.is_empty() || part.len() > 9 || (part.len() > 1 && part.starts_with("0")) { return .None }
+        numbers.push(digits(part)?)
+    }
+    .Some((numbers[0], numbers[1], numbers[2]))
+}
+
+priv fn digits(text: str) -> Option<u64> {
+    let n: u64 = 0
+    for i in 0..text.len() { if !is_digit(text.byte(i)) { return .None }; n = n * 10 + (text.byte(i) - 48).to_u64() }
+    .Some(n)
+}
+
+/// `date-sha`, as in `20261231-d7138ac`.
+priv fn nightly_part(text: str) -> Option<(u64, str)> {
+    let parts = text.split("-")
+    if parts.len() != 2 || parts[0].len() != 8 || parts[1].len() < 7 || parts[1].len() > 40 { return .None }
+    for i in 0..parts[1].len() { let c = parts[1].byte(i); if !is_digit(c) && (c < 97 || c > 102) { return .None } }
+    let date = digits(parts[0])?
+    if date / 100 % 100 < 1 || date / 100 % 100 > 12 || date % 100 < 1 || date % 100 > 31 { return .None }
+    .Some((date, parts[1].clone()))
+}
+
+priv fn tag_prefix(channel: industrialis.core.UpdateChannel) -> str { match channel { .Stable => "launcher-v", .Nightly => "launcher-nightly-v", .Preview => "launcher-preview-v" } }
+
+/// `.None` when `tag` isn't from this channel.
+priv fn read_tag(tag: str, channel: industrialis.core.UpdateChannel) -> Option<((u64, u64, u64), u64, str)> {
+    let prefix = tag_prefix(channel)
+    if !tag.starts_with(prefix) { return .None }
+    let rest = tag[prefix.len()..tag.len()].clone()
+    if channel != .Nightly { return .Some((version_numbers(rest)?, 0u64, "")) }
+    let at = rest.find("-") catch { std.NotFound => return .None }
+    let (date, sha) = nightly_part(rest[at + 1..rest.len()].clone())?
+    .Some((version_numbers(rest[0..at].clone())?, date, sha))
+}
+
+/// A build without a tag counts as stable.
+pub fn build_channel(tag: str) -> industrialis.core.UpdateChannel {
+    if tag.starts_with(tag_prefix(.Nightly)) { .Nightly } else if tag.starts_with(tag_prefix(.Preview)) { .Preview } else { .Stable }
+}
+
+pub fn build_label(tag: str) -> str {
+    if tag.is_empty() { return "Local build" }
+    match build_channel(tag) {
+        .Nightly => if read_tag(tag, .Nightly) is .Some(read) { "Nightly build of ${date_label(read.1)}" } else { "Nightly build" }
+        .Preview => "Preview release"
+        .Stable => "Stable release"
+    }
+}
+
+priv fn date_label(date: u64) -> str { let text = "$date"; "${text[0..4]}-${text[4..6]}-${text[6..8]}" }
+
+priv fn is_set(doc: std.json.Value, key: str) -> bool { if doc.get_view(key) is .Some(found) { found.as_bool() == .Some(true) } else { false } }
+
+/// `.None` when it isn't a finished release of `channel`.
+priv fn read_release(doc: std.json.Value, channel: industrialis.core.UpdateChannel) -> Option<LauncherRelease> {
+    let notes = text_at(doc, ["body"]) ?? ""
+    if is_set(doc, "draft") || (channel == .Stable && (is_set(doc, "prerelease") || (!notes.contains(STABLE_MARKERS[0]) && !notes.contains(STABLE_MARKERS[1])))) { return .None }
+    let tag = text_at(doc, ["tag_name"])?
+    let (version, date, sha) = read_tag(tag, channel)?
+    let assets: Vec<std.json.Value> = []
+    if doc.get_view("assets") is .Some(list) { if list.to_owned() is .List { items } { for i in 0..items.len() { assets.push(items[i].clone()) } } }
+    for marker in STABLE_MARKERS { notes = notes.replace(marker, "") }
+    .Some(LauncherRelease { tag, version, date, sha, published: text_at(doc, ["published_at"]) ?? "", notes: notes.trim(), assets })
+}
+
+/// Nightly builds go by day, then by when they were published: their numbers stay the same for weeks.
+priv fn LauncherRelease.newer_than(a: LauncherRelease, b: LauncherRelease) -> bool {
+    if a.date != b.date { return a.date > b.date }
+    if a.date > 0 && a.published != b.published { return a.published > b.published }
+    if a.date > 0 { return a.sha > b.sha }
+    a.version > b.version
+}
+
+priv fn newest(docs: Vec<std.json.Value>, channel: industrialis.core.UpdateChannel) -> Option<LauncherRelease> {
+    let best: Option<LauncherRelease> = .None
+    for doc in docs {
+        let .Some(found) = read_release(doc, channel) else { continue }
+        let better = if best is .Some(so_far) { found.newer_than(so_far) } else { true }
+        if better { best = .Some(found) }
+    }
+    best
+}
+
+/// What `docs`, GitHub's list of releases, has for a build with this `version` and `tag` that follows `channel`.
+priv fn select_update(docs: Vec<std.json.Value>, version: str, tag: str, channel: industrialis.core.UpdateChannel) -> UpdateCheck fails { BackendError } {
+    let .Some(own) = version_numbers(version) else { fail BackendError { message: "This build has no proper version number: $version" } }
+    let switched = build_channel(tag) != channel
+    if newest(docs, channel) is .Some(found) {
+        // A newer nightly that was deleted must not take the player back to an older one.
+        let offered = switched || if read_tag(tag, .Nightly) is .Some(running) { tag != found.tag && found.date >= running.1 } else { found.version > own }
+        if offered { return .Available { update: describe(found, own, channel, switched)? } }
+    } else if switched || channel != .Nightly { return .NoReleases }
+    if channel != .Nightly { return .Current }
+    // A stable release can overtake the nightly builds.
+    if newest(docs, .Stable) is .Some(stable) { if stable.version > own { return .Available { update: describe(stable, own, .Stable, true)? } } }
+    if newest(docs, channel) is .None { .NoReleases } else { .Current }
+}
+
+priv fn describe(found: LauncherRelease, own: (u64, u64, u64), channel: industrialis.core.UpdateChannel, switches: bool) -> LauncherUpdate fails { BackendError } {
+    let update = LauncherUpdate {
+        version: "${found.version.0}.${found.version.1}.${found.version.2}", tag: found.tag.clone(), channel, date: if found.date == 0 { "" } else { date_label(found.date) }
+        switches, older: found.version < own, notes: found.notes.clone(), page: "$RELEASES/tag/${found.tag}", url: "", size: 0, sha256: ""
+    }
+    let name = asset_name(channel)
+    for asset in found.assets {
+        if text_at(asset, ["name"]) != .Some(name.clone()) { continue }
+        let digest = text_at(asset, ["digest"]) ?? ""
+        update.url = text_at(asset, ["browser_download_url"]) ?? ""
+        update.size = number_at(asset, "size") ?? 0
+        if update.url != "$RELEASES/download/${found.tag}/$name" { fail BackendError { message: "The update's address can't be trusted." } }
+        if update.size < 3 || update.size > 512 * MB { fail BackendError { message: "The update has a wrong size." } }
+        if digest.len() != 71 || !digest.starts_with("sha256:") { fail BackendError { message: "The update has no checksum. Open the release page, or try again later." } }
+        update.sha256 = digest[7..71].clone().lower()
+    }
+    update
+}
+
+/// shortcut: calls every Mac an Apple silicon one and every Linux an x64 one, the only builds there are
+priv fn asset_name(channel: industrialis.core.UpdateChannel) -> str {
+    if std.os.linux() { return "IndustrialisLauncher-linux-x64.tar.gz" }
+    if !std.os.windows() { return "IndustrialisLauncher-macos-arm64.dmg" }
+    match channel { .Stable => "IndustrialisLauncherSetup.exe", .Nightly => "IndustrialisLauncherNightlySetup-x64.exe", .Preview => "IndustrialisLauncherPreviewSetup-x64.exe" }
+}
+
+pub fn check_launcher_update(version: str, tag: str, channel: industrialis.core.UpdateChannel) -> UpdateCheck needs { SafeWeb } fails { BackendError } { select_update(all_releases()?, version, tag, channel)? }
+
+/// What changed in a release.
+@derive(Eq)
+pub struct ReleaseNote { pub label: str, pub notes: str, pub page: str }
+
+/// The last 20 releases of a channel, the newest first.
+pub fn recent_releases(channel: industrialis.core.UpdateChannel) -> Vec<ReleaseNote> needs { SafeWeb } fails { BackendError } { changelog(all_releases()?, channel) }
+
+priv fn changelog(docs: Vec<std.json.Value>, channel: industrialis.core.UpdateChannel) -> Vec<ReleaseNote> {
+    let found: Vec<LauncherRelease> = []
+    for doc in docs { if read_release(doc, channel) is .Some(release) { found.push(release) } }
+    found.sort_by(|a, b| if a.newer_than(b) { .Less } else if b.newer_than(a) { .Greater } else { .Equal })
+    found.truncate(20)
+    [ReleaseNote { label: "${if release.date == 0 { "" } else { "Nightly ${date_label(release.date)}, " }}v${release.version.0}.${release.version.1}.${release.version.2}", notes: release.notes.clone(), page: "$RELEASES/tag/${release.tag}" } for release in found]
+}
+
+priv fn all_releases() -> Vec<std.json.Value> needs { SafeWeb } fails { BackendError } {
+    let docs: Vec<std.json.Value> = []
+    // Other products are released from the same repository, so the newest launcher may be pages down.
+    for page in 1..11 {
+        let answer = SafeWeb.ask([("url", "$RELEASES_API?per_page=100&page=$page"), ("header", "Accept: application/vnd.github+json"), ("max-filesize", "${8 * MB}")])?
+        if answer.status == 403 || answer.status == 429 { fail BackendError { message: "GitHub is limiting how often updates can be looked for. Try again in an hour." } }
+        let .List { items } = answer.body else { fail BackendError { message: "GitHub didn't send the list of releases (HTTP ${answer.status})." } }
+        for i in 0..items.len() { docs.push(items[i].clone()) }
+        if items.len() < 100 { return docs }
+    }
+    fail BackendError { message: "There are too many releases to look through. Open the release page instead." }
+}
+
+/// The folder the installer put `program` in, or empty: other copies are never replaced.
+pub fn installed_dir(program: str) -> str needs { std.sys.Fs } {
+    let path = program.replace("\\", "/")
+    if !std.os.windows() || !path.lower().ends_with("/industrialis.exe") { return "" }
+    let dir = path[0..path.len() - 17].clone()
+    for name in ["install.json", "gpui-install.json"] {
+        let marker: Option<std.json.Value> = try { std.json.Value.parse(std.sys.Fs.read_text(std.path.join(dir, name))?)? }
+        if marker is .Some(doc) { if number_at(doc, "format") == .Some(1u64) && text_at(doc, ["kind"]) == .Some("nsis") { return dir } }
+    }
+    ""
+}
+
+/// Downloads the installer into a folder of its own in `temp`, and checks it. Where it is.
+pub fn fetch_installer(temp: str, update: LauncherUpdate) -> str needs { std.sys.Fs, std.sys.Random, SafeWeb } fails { BackendError } {
+    if update.url.is_empty() { fail BackendError { message: "This release has no installer for this system." } }
+    let id = std.Uuid.v4() catch { std.os.Errno { .. } => fail BackendError { message: "The system has no random numbers." } }
+    let dir = std.path.join(temp.replace("\\", "/"), "industrialis-launcher-update-${id.text()}")
+    let path = std.path.join(dir, asset_name(update.channel))
+    let checked = try {
+        std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $dir." } }
+        SafeWeb.download(update.url, path, update.size)?
+        let bytes = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read the update." } }
+        if bytes.len() != update.size { fail BackendError { message: "The update didn't arrive whole. Try again." } }
+        if std.enc.hex_str(std.crypto.sha256(bytes.view_of())) != update.sha256 { fail BackendError { message: "The update is not the file that was released, so it wasn't installed." } }
+        if bytes[0] != 77 || bytes[1] != 90 { fail BackendError { message: "The update is not a Windows program." } }
+    }
+    if checked is .Err(e) { discard_installer(path); fail e.clone() }
+    path
+}
+
+priv fn discard_installer(path: str) needs { std.sys.Fs } {
+    let _ = try std.sys.Fs.remove(path)
+    let _: Option<()> = try { std.sys.Fs.remove(std.path.parent_in(.Posix, path)?)? }
+}
+
+/// Starts the installer, which waits for this program to end, replaces it in `dir` and opens it again.
+/// Quit once this returns.
+pub fn start_installer(path: str, dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { BackendError } {
+    if dir.is_empty() || dir.contains("\"") || dir.contains("\n") || dir.contains("\r") { fail BackendError { message: "This copy of the launcher can't update itself." } }
+    let ready = "$path.ready"
+    let cmd = std.sys.command(native_path(path))
+    // The folder has to come last and without quotes, even with spaces in it.
+    cmd.raw_win_args = .Some("/UPDATEPID=${std.sys.Process.pid()} \"/READYFILE=${native_path(ready)}\" /D=${native_path(dir)}")
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch { _ => { discard_installer(path); fail BackendError { message: "Could not start the installer." } } }
+    let ready_now = false
+    for _ in 0..200 {
+        let said: Option<str> = try { std.sys.Fs.read_text(ready)? }
+        if said is .Some(word) { if word == "ready" { ready_now = true; break } }
+        let ended: Option<bool> = try { std.sys.IoChild.try_wait(mut child)?.is_some() }
+        if ended != .Some(false) { break }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50000000 })
+    }
+    if ready_now {
+        if std.sys.IoChild.detach(move child) is .Err(e) { let left = move e; let _: Option<std.sys.Exit> = try { std.sys.IoChild.wait(move left.child)? } }
+        return
+    }
+    std.sys.IoChild.abort(move child)
+    discard_installer(path)
+    fail BackendError { message: "The installer didn't start properly, so the launcher was kept open." }
+}

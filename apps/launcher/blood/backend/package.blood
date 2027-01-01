@@ -4,7 +4,11 @@ Package {
     version: "0.2.0"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // Windows only tells when a process started through these.
-    ffi: Ffi { symbols: ["OpenProcess", "GetProcessTimes", "CloseHandle"] }
+    // And only its own functions reach what it encrypts for the user.
+    ffi: Ffi {
+        symbols: ["OpenProcess", "GetProcessTimes", "CloseHandle", "CreateProcessW", "CryptProtectData", "CryptUnprotectData", "LocalAlloc", "LocalFree", "RtlMoveMemory", "RtlCopyMemory"]
+        windows: Link { libs: ["crypt32"] }
+    }
     deps: [
         Dep { name: "industrialis.core", source: .Path { path: "../core" } },
         Dep { name: "zip", source: .Blood },

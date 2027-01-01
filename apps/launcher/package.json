@@ -5,9 +5,8 @@
   "description": "Industrialis native desktop launcher",
   "scripts": {
     "dev": "node ../../scripts/dev-launcher.mjs",
-    "dev:once": "cargo run -p industrialis-app --locked --jobs 2",
-    "build": "cargo build --workspace --locked --jobs 1",
+    "build": "node ../../scripts/dev-launcher.mjs --build-only",
     "package": "node ../../scripts/build-launcher.mjs",
-    "test": "cargo test --workspace --lib --bins --tests --locked --jobs 1"
+    "test": "cd blood && blood pkg fetch && blood test core backend cli app"
   }
 }

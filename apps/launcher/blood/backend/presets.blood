@@ -1,0 +1,62 @@
+/// The config preset the command line can turn on: whole files, unlike a config profile's single values.
+namespace industrialis.backend
+
+const GADOMANCY: str = "config/gadomancy.cfg"
+
+priv fn check_preset(paths: LauncherPaths, id: str, preset: str) needs { std.sys.Fs } fails { BackendError } {
+    if preset != "aditya" { fail BackendError { message: "Unknown config preset: $preset" } }
+    refuse_unknown(paths, id)?
+}
+
+/// Whether any of its files is kept over the game's.
+pub fn preset_is_on(paths: LauncherPaths, id: str, preset: str) -> bool needs { std.sys.Fs } fails { BackendError } {
+    check_preset(paths, id, preset)?
+    let kept: Vec<str> = [GADOMANCY.clone()]
+    for (rel, _) in PRESET_FILES { kept.push(rel.clone()) }
+    for rel in kept { if is_file(unlinked(paths.instance_dir(id), "persistent-minecraft/$rel")?) { return true } }
+    false
+}
+
+/// Changes all the files or none. Turning it off leaves the game's own files as they are.
+pub fn apply_preset(paths: LauncherPaths, id: str, preset: str, on: bool) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    check_preset(paths, id, preset)?
+    refuse_running(paths, id)?
+    let instance = paths.instance_dir(id)
+    let files: Vec<(str, str)> = [(rel.clone(), content.clone()) for (rel, content) in PRESET_FILES]
+    let gadomancy = unlinked(instance, ".minecraft/$GADOMANCY")?
+    if !on { files.push((GADOMANCY.clone(), "")) } else if is_file(gadomancy) {
+        let raw = read_bytes(gadomancy)?
+        let text = std.bytes.to_str(raw.view_of()) catch { std.Malformed => fail BackendError { message: "$gadomancy isn't text in UTF-8." } }
+        files.push((GADOMANCY.clone(), text.replace("B:ancientStoneRecipes=false", "B:ancientStoneRecipes=true")))
+    }
+    let changes: Vec<FileChange> = []
+    for (rel, content) in files {
+        let new: Option<Vec<u8>> = if on { .Some(std.bytes.of_str(content)) } else { .None }
+        for root in ["persistent-minecraft", ".minecraft"] {
+            if !on && root == ".minecraft" { continue }
+            let path = unlinked(instance, "$root/$rel")?
+            changes.push(FileChange { path: path.clone(), old: if is_file(path) { .Some(read_bytes(path)?) } else { .None }, new: new.clone() })
+        }
+    }
+    change_files(changes)?
+}
+
+/// Without bytes there's no file.
+@derive(Eq)
+pub struct FileChange { pub path: str, pub old: Option<Vec<u8>>, pub new: Option<Vec<u8>> }
+
+/// Makes every change, or puts back the ones made before one failed.
+priv fn change_files(changes: Vec<FileChange>) needs { std.sys.Fs } fails { BackendError } {
+    for i in 0..changes.len() {
+        if (try put_file(changes[i].path, changes[i].new)) is .Err(e) {
+            let stuck: Vec<str> = []
+            for k in 0..i { if (try put_file(changes[k].path, changes[k].old)) is .Err(_) { stuck.push(changes[k].path.clone()) } }
+            fail BackendError { message: if stuck.is_empty() { "${e.message} Nothing was changed." } else { "${e.message} These files stay changed: ${std.text.join(stuck, ", ")}" } }
+        }
+    }
+}
+
+priv fn put_file(path: str, raw: Option<Vec<u8>>) needs { std.sys.Fs } fails { BackendError } {
+    if raw is .Some(bytes) { return write_if_changed(path, bytes)? }
+    if is_file(path) { std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not delete $path." } } }
+}

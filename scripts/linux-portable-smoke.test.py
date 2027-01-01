@@ -27,6 +27,8 @@ class ArchiveAcceptance(unittest.TestCase):
                 entry.size = len(data)
                 entry.mode = 0o755 if name == "industrialis" else 0o644
                 tar.addfile(entry, io.BytesIO(data))
+            picture = tarfile.TarInfo("industrialis-launcher/industrialis-assets/icons/play.svg")
+            tar.addfile(picture, io.BytesIO(b""))
             if extra is not None:
                 tar.addfile(extra)
         return archive
@@ -35,16 +37,17 @@ class ArchiveAcceptance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             folder = portable.unpack_archive(self.archive(root), root / "output")
-            self.assertEqual({item.name for item in folder.iterdir()}, FILES)
+            self.assertEqual({item.name for item in folder.iterdir()}, FILES | {"industrialis-assets"})
+            self.assertTrue((folder / "industrialis-assets/icons/play.svg").is_file())
             self.assertEqual((folder / "industrialis").read_bytes(), b"industrialis bytes")
             self.assertEqual((folder / "industrialis").stat().st_mode & 0o777, 0o755)
 
     def test_rejects_links_duplicate_files_and_unexpected_paths_before_extraction(self):
-        for kind in ("symlink", "hardlink", "traversal", "duplicate", "directory"):
+        for kind in ("symlink", "hardlink", "traversal", "duplicate", "directory", "asset"):
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 entry = tarfile.TarInfo({"duplicate": "industrialis-launcher/LICENSE",
-                                        "traversal": "../escaped", "directory": "industrialis-launcher/extra"}.get(kind, "industrialis-launcher/link"))
+                                        "traversal": "../escaped", "asset": "industrialis-launcher/industrialis-assets/../../escaped", "directory": "industrialis-launcher/extra"}.get(kind, "industrialis-launcher/link"))
                 if kind in ("symlink", "hardlink"):
                     entry.type = tarfile.SYMTYPE if kind == "symlink" else tarfile.LNKTYPE
                     entry.linkname = "../../escaped"

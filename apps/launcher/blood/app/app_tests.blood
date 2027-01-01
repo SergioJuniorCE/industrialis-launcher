@@ -50,7 +50,7 @@ test "clicks reach the navigation, the cards and the theme button" {
     state.versions = all
     state.scroll = settled
     click_at(mut cx, window, mut state, 1210.0, 745.0)?
-    assert state.action == .Some(.Install { version: "2.7.39", name: "", group: "" })
+    assert state.action == .Some(.Install { version: "2.7.39", name: "", group: "", profile: "", tweaks: [] })
     click_at(mut cx, window, mut state, 41.0, 768.0)?
     assert state.save_theme == .Some(true)
 }
@@ -66,6 +66,59 @@ test "Play without an account leads to Accounts, where one can be typed in" {
     assert state.field_text(ACCOUNT_NAME) == "alex"
     keys(mut state, ["enter"])?
     assert state.action == .Some(.AddAccount { name: "alex" }) && state.focus.is_empty()
+}
+
+test "a launcher update is downloaded, then waits for what can't be interrupted" {
+    let state = sample(1)
+    // A released build starts on its own channel.
+    state.settings.update_channel = .Some(.Stable)
+    let update = industrialis.backend.LauncherUpdate { version: "9.0.0", tag: "t", channel: .Stable, date: "", switches: false, older: false, notes: "New", page: "https://p", url: "https://x", size: 5, sha256: "" }
+    assert state.click("launcher.check") && state.action == .Some(.CheckUpdate { channel: .Stable }) && !state.click("launcher.check")
+    // It was asked for another channel.
+    state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Update { channel: .Nightly, found: .Available { update: update.clone() } } })
+    assert state.update is .None
+    state.action = .None
+    state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Update { channel: .Stable, found: .Available { update: update.clone() } } })
+    state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Ended { problem: .None } })
+    // This copy wasn't installed.
+    assert !state.update_busy && !state.click("launcher.update")
+    state.installed = "/app"
+    let game = state.library.instances[0].id.clone()
+    state.games.insert(game.clone(), .Starting)
+    assert state.click("launcher.update") && state.action is .None && !state.update_note.is_empty()
+    state.games.insert(game.clone(), .Running)
+    assert state.click("launcher.update") && state.action == .Some(.GetUpdate { update: update.clone() })
+    state.action = .None
+    state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Installer { path: "/t/i.exe" } })
+    assert state.action == .Some(.RunInstaller { path: "/t/i.exe", dir: "/app" })
+    state.action = .None
+    // The download ended, the installer hasn't.
+    state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Ended { problem: .None } })
+    assert state.update_busy && !state.click("launcher.check")
+    state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Quit })
+    assert state.quit
+    state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Ended { problem: .Some("no") } })
+    assert !state.update_busy && state.click("launcher.channel.nightly") && state.update is .None
+}
+
+test "signing in with Microsoft shows the code, and an expired sign-in leads there" {
+    let state = sample(1)
+    assert !state.click("account.code") && state.click("account.microsoft") && state.action == .Some(.SignIn)
+    assert !state.click("account.microsoft")
+    state.action = .None
+    state.hear(TaskEvent { id: SIGN_IN, news: .Code { code: industrialis.backend.SignInCode { code: "AB12", page: "https://m/link" } } })
+    assert state.to_copy == .Some("AB12") && state.action == .Some(.OpenPage { url: "https://m/link" })
+    state.to_copy = .None
+    assert state.click("account.code") && state.to_copy == .Some("AB12") && state.click("account.page")
+    state.hear(TaskEvent { id: SIGN_IN, news: .Line { text: "Signing in to Minecraft…" } })
+    assert state.sign_in_code is .None && state.signing_in
+    state.hear(TaskEvent { id: SIGN_IN, news: .Ended { problem: .Some("no") } })
+    assert !state.signing_in && state.notes.lookup(SIGN_IN) == .Some("no")
+
+    let game = state.library.instances[0].id.clone()
+    state.tab = .Home
+    state.hear(TaskEvent { id: game, news: .Ended { problem: .Some(industrialis.backend.SIGN_IN_EXPIRED) } })
+    assert state.tab == .Accounts && state.account_note == industrialis.backend.SIGN_IN_EXPIRED
 }
 
 test "settings are typed, checked and held back while the game runs" {
@@ -99,7 +152,7 @@ test "mods are found, switched and removed after a second click, but not while t
     assert state.click("mod.remove.0") && state.click("mod.confirm.0") && state.action == .Some(.RemoveMod { id: "pack-0", filename: "Mine-1.jar" })
     assert !state.click("mod.add") && state.click("field.mod_path")
     keys(mut state, ["x", "enter"])?
-    assert state.action == .Some(.AddMod { id: "pack-0", path: "x" })
+    assert state.action == .Some(.AddMod { id: "pack-0", paths: ["x"] })
     assert state.click("field.mod_search")
     keys(mut state, ["B", "a"])?
     assert !state.finds(state.mods[0]) && state.finds(state.mods[1])
@@ -197,7 +250,7 @@ test "one install runs at a time, and the new instance doesn't move the selectio
         state.texts.insert(field.clone(), text.clone())
         state.leave_field()
     }
-    assert state.click("version.0") && state.action == .Some(.Install { version: "2.8.4", name: "Mine", group: "Tech" })
+    assert state.click("version.0") && state.action == .Some(.Install { version: "2.8.4", name: "Mine", group: "Tech", profile: "", tweaks: [] })
     assert !state.click("version.0") && !state.click("version.1")
     state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .Some("no space") } })
     assert state.notes.lookup(INSTALL) == .Some("no space") && !state.install_busy
@@ -313,7 +366,7 @@ test "Tab goes through the fields that can be edited and wraps around" {
     keys(mut state, ["tab"])?
     assert state.focus == "name" && state.reveal == "name"
     // The memory fields are off, and so is everything else up to the copy's name.
-    keys(mut state, ["tab", "tab", "tab"])?
+    keys(mut state, ["tab", "tab", "tab", "tab"])?
     assert state.focus == COPY_NAME
     keys(mut state, ["tab"])?
     assert state.focus == "name"
@@ -405,6 +458,9 @@ test "a file is edited line by line, and kept until it's saved or dropped" {
     // Another instance's files wait for it.
     assert state.click("nav.home") && state.click("home.next") && state.click("home.files") && state.editing == "pack-0" && state.file.is_some()
     assert state.click("file.close") && state.file.is_some() && state.click("file.close") && state.file is .None
+    assert !state.click("file.find") && state.click("field.file_search")
+    keys(mut state, ["g", "t", "enter"])?
+    assert state.action == .Some(.FindFiles { id: "pack-0", dir: state.files_dir.clone(), wanted: "gt" })
 }
 
 priv fn open_text(state: LauncherState) -> str { (state.file ?? OpenFile.new("", "", "")).text() }
@@ -430,11 +486,12 @@ test "a Forge config is edited as settings" {
 
 test "a key combination plays an instance, or shows its log" {
     let state = sample(2)
-    keys(mut state, ["2", "ctrl-3"])?
+    let held = if std.os.macos() { "cmd" } else { "ctrl" }
+    keys(mut state, ["2", "$held-3"])?
     assert state.games.len() == 0
-    keys(mut state, ["ctrl-2"])?
+    keys(mut state, ["$held-2"])?
     assert state.action == .Some(.Play { id: "pack-1" }) && state.selected == 1
-    keys(mut state, ["ctrl-2"])?
+    keys(mut state, ["$held-2"])?
     assert state.tab == .Log && state.editing == "pack-1"
 }
 
@@ -603,4 +660,72 @@ test "the field's settings are only there with its theme" {
     assert state.click("hex.intensity.10")
     let .Some(.SaveHex { hex: hotter }) = state.action.clone() else { assert false; return }
     assert hotter.intensity == 100
+}
+
+test "backups in Google Drive are listed, fetched and deleted one at a time" {
+    let state = sample(1)
+    let id = state.library.instances[0].id.clone()
+    assert state.click("nav.preferences") && state.click("cloud.connect") && state.action == .Some(.Cloud { step: .Connect { client: "" } })
+    assert !state.click("cloud.connect")
+    state.hear(TaskEvent { id: CLOUD, news: .Drive { account: industrialis.backend.DriveAccount { client: "c", connected: true } } })
+    state.hear(TaskEvent { id: CLOUD, news: .Ended { problem: .None } })
+    state.action = .None
+    state.texts.insert(CLOUD_LIMIT.clone(), "0")
+    assert state.click("cloud.limit") && state.action is .None && !state.preferences_note.is_empty()
+    assert state.click("nav.home") && state.click("home.backups") && state.action == .Some(.ListBackups { id: id.clone() })
+    state.action = .None
+    state.list_cloud()
+    assert state.action == .Some(.Cloud { step: .List { id: id.clone() } })
+    state.action = .None
+    let found = industrialis.backend.CloudBackup { hash: "h", name: "w.zip", size_bytes: 1, made: "", status: .Stored }
+    state.hear(TaskEvent { id: CLOUD, news: .Cloud { id: id.clone(), found: [found] } })
+    state.hear(TaskEvent { id: CLOUD, news: .Ended { problem: .None } })
+    // The files on this computer are read again, but the list that just came isn't asked for twice.
+    assert state.action == .Some(.ListBackups { id: id.clone() })
+    state.action = .None
+    state.list_cloud()
+    assert state.action is .None && !state.click("cloud.confirm.0")
+    assert state.click("cloud.delete.0") && state.click("cloud.confirm.0") && state.action == .Some(.Cloud { step: .Delete { id: id.clone(), hash: "h" } })
+    assert !state.click("cloud.fetch.0")
+    state.hear(TaskEvent { id: CLOUD, news: .Ended { problem: .Some("offline") } })
+    assert state.notes.lookup(CLOUD) == .Some("offline") && state.click("cloud.fetch.0")
+}
+
+test "the library is shown in four layouts, searched, and keeps favorites and backgrounds" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1280.0), bloodui.px(800.0)))
+    let window = cx.open_window(bloodui.WindowOptions { bounds: .Windowed(bounds), title: "" })?
+    let state = sample(9)
+    assert state.click("nav.instances")
+    for (name, _) in LAYOUTS {
+        assert state.click("library.show.$name") && state.action == .Some(.Look { change: .Layout { name: name.clone() } })
+        state.library.workspace.layout = name.clone()
+        for (width, height) in [(1280.0f32, 800.0f32), (700.0, 400.0)] { let _ = cx.render_window(window, state.view(width, height))? }
+    }
+    assert state.click("instance.1") && state.click("library.star") && state.action == .Some(.Look { change: .Favorite { id: "pack-1", on: true } })
+    state.library.workspace.favorites = ["pack-1"]
+    assert state.click("library.star") && state.action == .Some(.Look { change: .Favorite { id: "pack-1", on: false } })
+    assert state.click("library.play.2") && state.selected == 2 && state.action == .Some(.Play { id: "pack-2" })
+    assert matches(state.library.instances[3], "pack 3") && !matches(state.library.instances[3], "pack 4")
+    // The same scene as the launcher always gave it.
+    assert sample(1).background_of("a") == "dusk.jpg"
+    state.library.workspace.backgrounds.insert("pack-2", "eclipse.jpg")
+    assert state.background_of("pack-2") == "eclipse.jpg" && state.click("home.settings") && state.click("background.0")
+    assert state.action == .Some(.Look { change: .Background { id: "pack-2", key: "dawn.jpg" } }) && !state.click("background.own") && !state.click("background.set")
+}
+
+test "a tweak sets all its settings in a profile, and a second click takes them out" {
+    let state = sample(1)
+    let own = industrialis.backend.ConfigEdit { file: "config/GregTech/WorldGeneration.cfg", key: "other", value: "1" }
+    state.profiles = [industrialis.backend.ConfigProfile { name: "P", edits: [own.clone()] }]
+    state.profile = "P"
+    assert state.click("profile.tweak.1.0")
+    let .Some(.SaveProfiles { profiles }) = state.action.clone() else { assert false; return }
+    assert profiles[0].edits.len() == 3 && profiles[0].edits[2].key == "generateUndergroundGravelGen" && tweaks()[1].value_in(profiles[0].edits) == .Some("false")
+    profiles[0].edits[2].value = "true"
+    assert tweaks()[1].value_in(profiles[0].edits) is .None
+    profiles[0].edits[2].value = "false"
+    state.profiles = profiles
+    assert state.click("profile.tweak.1.0") && state.action == .Some(.SaveProfiles { profiles: [industrialis.backend.ConfigProfile { name: "P", edits: [own] }] })
 }

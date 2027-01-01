@@ -2,9 +2,29 @@
 namespace industrialis.backend
 
 const ICON_LIMIT: u64 = 4 * MB
+pub const PACK_LOGO: str = "gtnh-logo.png"
 
-/// Copies a picture into the instance, or goes back to none when `source` is empty.
-/// shortcut: no shared library of pictures like the Rust launcher's; add it if picking the same file again gets tiresome
+/// The pictures every instance can use, which the Rust launcher shares.
+pub fn library_pictures(paths: LauncherPaths) -> Vec<str> needs { std.sys.Fs } {
+    [std.path.join(paths.icons_dir(), entry.name) for entry in entries(paths.icons_dir()) if entry.kind == .File && !icon_kind(entry.name).is_empty()]
+}
+
+/// Keeps a picture for the other instances, unless it's there already.
+priv fn keep_picture(paths: LauncherPaths, name: str, kind: str, raw: Vec<u8>) needs { std.sys.Fs } fails { BackendError } {
+    // The one that comes with the launcher goes by the same name as in the Rust launcher.
+    if name == PACK_LOGO { return write_if_changed(std.path.join(paths.icons_dir(), name), raw)? }
+    for path in library_pictures(paths) { if (try read_bytes(path)) is .Ok(known) { if known == raw { return } } }
+    let stem = ""
+    // A space, and what Windows allows in no name.
+    let unwanted: Vec<u32> = [32, 34, 42, 47, 58, 60, 62, 63, 92, 124]
+    for c in name[0..name.len() - kind.len()].clone().chars() { std.text.push_char(mut stem, if unwanted.contains(c) { std.text.Char(45) } else { c }) }
+    for n in 1..1000 {
+        let path = std.path.join(paths.icons_dir(), "custom-$stem${if n == 1 { "" } else { "-$n" }}$kind")
+        if kind_of(path) is .None { return write_if_changed(path, raw)? }
+    }
+}
+
+/// Copies a picture into the instance and the library, or goes back to none when `source` is empty.
 pub fn set_icon(paths: LauncherPaths, id: str, source: str) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
     refuse_unknown(paths, id)?
     refuse_running(paths, id)?
@@ -19,6 +39,7 @@ pub fn set_icon(paths: LauncherPaths, id: str, source: str) needs { std.sys.Fs, 
         // Named after what's in it, so a new picture is never mistaken for the old one.
         let file = "instance-icon-${std.enc.hex_32(std.crypto.sha256(raw.view_of()))[0..32]}$kind"
         write_if_changed(unlinked(instance, file)?, raw)?
+        keep_picture(paths, name, kind, raw)?
         icon = .Some(file)
     }
     let chosen = icon.clone()

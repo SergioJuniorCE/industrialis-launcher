@@ -1,0 +1,300 @@
+/// The player's own Google Drive, reached with their own OAuth client. See docs/cloud-backups.md.
+namespace industrialis.backend
+
+const DRIVE_FILES: str = "https://www.googleapis.com/drive/v3/files"
+const DRIVE_UPLOADS: str = "https://www.googleapis.com/upload/drive/v3/files"
+const GOOGLE_TOKEN: str = "https://oauth2.googleapis.com/token"
+const FOLDER_TYPE: str = "application/vnd.google-apps.folder"
+const NOT_CONNECTED: str = "Connect Google Drive in the launcher's settings first."
+
+
+@derive(Eq)
+pub struct DriveAccount {
+    /// The OAuth client ID, or empty.
+    pub client: str = ""
+    pub connected: bool = false
+}
+
+priv struct DriveFile { id: str, name: str, parent: str }
+
+priv fn drive_state(paths: LauncherPaths) -> std.json.Value needs { std.sys.Fs } fails { BackendError } {
+    let .Some(doc) = read_object(paths.google_drive_path())? else { return fields([("schema_version", std.json.Value.from_u64(1))]) }
+    if number_at(doc, "schema_version") != .Some(1u64) { fail BackendError { message: "A newer launcher saved the Google Drive settings, so this one leaves them alone." } }
+    doc
+}
+
+pub fn load_drive(paths: LauncherPaths) -> DriveAccount needs { std.sys.Fs } fails { BackendError } {
+    let doc = drive_state(paths)?
+    DriveAccount { client: text_at(doc, ["client_id"]) ?? "", connected: text_at(doc, ["refresh_token_encrypted"]).is_some() && text_at(doc, ["client_id"]).is_some() }
+}
+
+/// Without a `token` the account is disconnected.
+priv fn save_drive(paths: LauncherPaths, client: str, token: Option<str>) needs { std.sys.Fs, Keychain } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    // The Rust launcher remembered a folder, which belongs to the account that was connected.
+    let changes: Vec<(str, std.json.Value)> = [("client_id", text(client)), ("refresh_token_encrypted", if token is .Some(kept) { text(kept) } else { .Null }), ("root_folder_id", .Null)]
+    write_document(paths.google_drive_path(), with_fields(drive_state(paths)?, fields(changes)))?
+    if token != .Some(IN_KEYCHAIN) { Keychain.drop(keychain_name(paths)) }
+}
+
+pub fn disconnect_drive(paths: LauncherPaths) needs { std.sys.Fs, Keychain } fails { BackendError } { save_drive(paths, load_drive(paths)?.client, .None)? }
+
+priv fn random_text() -> str needs { std.sys.Random } fails { BackendError } {
+    let bytes = std.sys.Random.bytes(32) catch { std.os.Errno { .. } => fail BackendError { message: "The system has no random numbers." } }
+    std.enc.base64_str(bytes.view_of(), .UrlNoPad)
+}
+
+priv fn encoded(value: str) -> str { let out = ""; std.enc.push_percent(mut out, value, .Component); out }
+
+/// Opens Google's page in the browser and waits for its answer.
+pub fn connect_drive(paths: LauncherPaths, client_id: str) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, Dpapi, Keychain, SafeWeb, LaunchLog } fails { BackendError } {
+    let client = client_id.trim()
+    if client.len() < 30 || !client.ends_with(".apps.googleusercontent.com") { fail BackendError { message: "Enter the client ID of a Google OAuth desktop app. It ends in .apps.googleusercontent.com." } }
+    if load_drive(paths)?.client != client { save_drive(paths, client, .None)? }
+    let verifier = random_text()?
+    let state = random_text()?
+    let challenge = std.enc.base64_str(std.crypto.sha256(std.bytes.of_str(verifier).view_of()), .UrlNoPad)
+    let listener = std.sys.Net.listen(.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0u16 }, std.sys.ListenOptions {}) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not wait for Google's answer." } }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not wait for Google's answer." } }
+    let redirect = "http://127.0.0.1:$port/oauth2/callback"
+    LaunchLog.line("Finish connecting in your browser. This waits for five minutes.")
+    open_page("https://accounts.google.com/o/oauth2/v2/auth?client_id=${encoded(client)}&redirect_uri=${encoded(redirect)}&response_type=code&scope=${encoded("https://www.googleapis.com/auth/drive.file")}&access_type=offline&prompt=consent&state=$state&code_challenge=$challenge&code_challenge_method=S256")?
+    let code = await_code(listener, state)?
+    LaunchLog.line("Connecting…")
+    let answer = SafeWeb.ask([
+        ("url", GOOGLE_TOKEN), ("data-urlencode", "client_id=$client"), ("data-urlencode", "code=$code"), ("data-urlencode", "code_verifier=$verifier")
+        ("data-urlencode", "grant_type=authorization_code"), ("data-urlencode", "redirect_uri=$redirect")
+    ])?
+    let .Some(refresh) = text_at(answer.body, ["refresh_token"]) else { fail drive_refused("Google", answer) }
+    save_drive(paths, client, .Some(guard(paths, refresh)?))?
+}
+
+priv fn await_code(listener: std.os.Fd, state: str) -> str needs { std.sys.Net, std.sys.Clock, LaunchLog } fails { BackendError } {
+    let until = now_ms() + 300000
+    while now_ms() < until {
+        if LaunchLog.closing() { fail BackendError { message: "The launcher was closed." } }
+        let arrived: Option<std.os.Fd> = try { std.sys.Net.accept_nonblocking(listener)? }
+        let .Some(caller) = move arrived else { std.sys.Clock.sleep(std.time.Duration { ns: 100000000 }); continue }
+        let answer = read_callback(heard(caller), state)
+        let (status, said) = match answer {
+            .Other => ("404 Not Found", "")
+            .Denied => ("200 OK", "Google Drive was not connected. You can close this page.")
+            .Code { .. } => ("200 OK", "Google Drive is connected. You can close this page and return to the launcher.")
+        }
+        let reply = "HTTP/1.1 $status\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: ${said.len()}\r\nConnection: close\r\n\r\n$said"
+        let _: Option<()> = try { std.sys.Net.send(caller, std.bytes.of_str(reply).view_of())? }
+        std.sys.Net.close_quiet(move caller)
+        match answer { .Code { code } => return code.clone(), .Denied => fail BackendError { message: "Google Drive was not connected: the request was turned down." }, .Other => {} }
+    }
+    fail BackendError { message: "Google didn't answer in time. Try again." }
+}
+
+/// What a caller asks for, at most 8 KB and five seconds of it.
+priv fn heard(caller: std.os.Fd) -> str needs { std.sys.Net, std.sys.Clock } {
+    let raw = std.bytes.Bytes.new()
+    let _: Option<()> = try { std.sys.Net.set_nonblocking(caller, true)? }
+    let until = now_ms() + 5000
+    while now_ms() < until && raw.len() < 8192 {
+        let got: Option<u64> = try { std.sys.Net.recv_upto(caller, mut raw, 8192 - raw.len())? }
+        if got == .Some(0u64) || std.text.from_utf8_lossy(raw.view_of()).contains("\r\n\r\n") { break }
+        if got is .None { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+@derive(Eq)
+enum Callback { Other, Denied, Code { code: str } }
+
+/// Browsers also ask for an icon, and other programs may call here: only an answer that knows `state` counts.
+priv fn read_callback(request: str, state: str) -> Callback {
+    let words = request.split("\r\n")[0].split(" ")
+    if words.len() < 2 || words[0] != "GET" || !words[1].starts_with("/oauth2/callback?") { return .Other }
+    let known = false
+    let code = ""
+    let query = words[1][17..words[1].len()].clone()
+    for pair in query.split("&") {
+        if pair == "state=$state" { known = true }
+        if pair.starts_with("code=") { code = ""; std.enc.push_percent_decode_form_lossy(mut code, pair[5..pair.len()].clone()) }
+    }
+    if !known { .Other } else if code.is_empty() { .Denied } else { .Code { code } }
+}
+
+priv fn drive_refused(step: str, answer: WebAnswer) -> BackendError {
+    let why = text_at(answer.body, ["error", "message"]) ?? text_at(answer.body, ["error_description"]) ?? text_at(answer.body, ["error"]) ?? ""
+    BackendError { message: "$step refused this (HTTP ${answer.status}${if why.is_empty() { "" } else { ": $why" }})." }
+}
+
+/// A token for the next hour.
+priv fn drive_token(paths: LauncherPaths) -> str needs { std.sys.Fs, Dpapi, Keychain, SafeWeb } fails { BackendError } {
+    let doc = drive_state(paths)?
+    let .Some(client) = text_at(doc, ["client_id"]) else { fail BackendError { message: NOT_CONNECTED } }
+    let .Some(kept) = text_at(doc, ["refresh_token_encrypted"]) else { fail BackendError { message: NOT_CONNECTED } }
+    let answer = SafeWeb.ask([("url", GOOGLE_TOKEN), ("data-urlencode", "client_id=$client"), ("data-urlencode", "refresh_token=${unguard(paths, kept)?}"), ("data-urlencode", "grant_type=refresh_token")])?
+    if text_at(answer.body, ["error"]) == .Some("invalid_grant") { fail BackendError { message: "Google Drive no longer accepts your sign-in. Connect it again in the launcher's settings." } }
+    let .Some(token) = text_at(answer.body, ["access_token"]) else { fail drive_refused("Google", answer) }
+    token
+}
+
+priv fn drive_ask(token: str, step: Vec<(str, str)>) -> WebAnswer needs { SafeWeb } fails { BackendError } {
+    let options: Vec<(str, str)> = [("header", "Authorization: Bearer $token")]
+    for option in step { options.push(option.clone()) }
+    let answer = SafeWeb.ask(options)?
+    if answer.status < 200 || answer.status > 299 { fail drive_refused("Google Drive", answer) }
+    answer
+}
+
+/// Text inside a search on Drive.
+priv fn quoted(value: str) -> str { "'${value.replace("\\", "\\\\").replace("'", "\\'")}'" }
+
+priv fn drive_files(token: str, search: str) -> Vec<DriveFile> needs { SafeWeb } fails { BackendError } {
+    let found: Vec<DriveFile> = []
+    let page = ""
+    loop {
+        let options: Vec<(str, str)> = [("url", DRIVE_FILES), ("get", "true"), ("data-urlencode", "q=$search and trashed = false"), ("data-urlencode", "pageSize=1000"), ("data-urlencode", "fields=nextPageToken,files(id,name,parents)")]
+        if !page.is_empty() { options.push(("data-urlencode", "pageToken=$page")) }
+        let answer = drive_ask(token, options)?
+        for file in items_of(answer.body, "files") {
+            let parents = items_of(file, "parents")
+            found.push(DriveFile { id: text_at(file, ["id"]) ?? "", name: text_at(file, ["name"]) ?? "", parent: if parents.is_empty() { "" } else { parents[0].as_str() ?? "" } })
+        }
+        let .Some(next) = text_at(answer.body, ["nextPageToken"]) else { return found }
+        page = next
+    }
+}
+
+/// The folder at `path` in the player's Drive. `.None` when it isn't there and may not be made.
+priv fn drive_folder(token: str, path: Vec<str>, create: bool) -> Option<str> needs { SafeWeb } fails { BackendError } { folder_from(token, "root", path, create)? }
+
+priv fn folder_from(token: str, start: str, path: Vec<str>, create: bool) -> Option<str> needs { SafeWeb } fails { BackendError } {
+    let parent = start.clone()
+    for name in path {
+        let found = drive_files(token, "${quoted(parent)} in parents and name = ${quoted(name)} and mimeType = '$FOLDER_TYPE'")?
+        if !found.is_empty() { parent = found[0].id.clone(); continue }
+        if !create { return .None }
+        let made = fields([("name", text(name)), ("mimeType", text(FOLDER_TYPE)), ("parents", list_of([parent.clone()]))])
+        // Asked once: a lost answer would leave two of them.
+        let answer = drive_ask(token, [("url", "$DRIVE_FILES?fields=id"), ("retry", "0"), ("header", "Content-Type: application/json"), ("data-raw", made.encode())])?
+        let .Some(id) = text_at(answer.body, ["id"]) else { fail drive_refused("Google Drive", answer) }
+        parent = id
+    }
+    .Some(parent)
+}
+
+priv fn drive_folder_in(token: str, parent: str, name: str) -> Option<str> needs { SafeWeb } fails { BackendError } { folder_from(token, parent, [name.clone()], true)? }
+
+priv fn drive_child(token: str, parent: str, name: str) -> Option<str> needs { SafeWeb } fails { BackendError } {
+    let found = drive_files(token, "${quoted(parent)} in parents and name = ${quoted(name)}")?
+    if found.is_empty() { .None } else { .Some(found[0].id.clone()) }
+}
+
+/// Deletes for good, and a folder with everything in it.
+priv fn drive_delete(token: str, id: str) needs { SafeWeb } fails { BackendError } {
+    let answer = SafeWeb.ask([("header", "Authorization: Bearer $token"), ("url", "$DRIVE_FILES/$id"), ("request", "DELETE")])?
+    if answer.status != 404 && (answer.status < 200 || answer.status > 299) { fail drive_refused("Google Drive", answer) }
+}
+
+priv fn drive_document(token: str, id: str) -> std.json.Value needs { SafeWeb } fails { BackendError } { drive_ask(token, [("url", "$DRIVE_FILES/$id?alt=media"), ("max-filesize", "1048576")])?.body }
+
+/// The value of a header in what an answer began with.
+priv fn header_of(head: str, name: str) -> str {
+    for line in head.split("\r\n") { if std.text.ascii_lower_str(line).starts_with("$name:") { return line[name.len() + 1..line.len()].trim() } }
+    ""
+}
+
+/// How much of a file Google has, by its answer to a piece. Without a range it has nothing.
+priv fn bytes_kept(head: str) -> Option<u64> {
+    let range = header_of(head, "range")
+    if range.is_empty() { return .Some(0u64) }
+    if !range.starts_with("bytes=0-") { return .None }
+    let last = std.num.parse_u64(range[8..range.len()].clone()) catch { _ => return .None }
+    .Some(last + 1)
+}
+
+/// Sends the file at `path`, replacing one of that name in `parent`. `doing` starts the lines about progress.
+priv fn drive_upload(token: str, parent: str, name: str, path: str, kind: str, doing: str) needs { std.sys.Fs, std.sys.Random, std.sys.Clock, SafeWeb, LaunchLog } fails { BackendError } {
+    let source = open_archive(path)?
+    defer std.sys.Fs.close_quiet(move source)
+    let total = std.sys.Fs.size(source) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $path." } }
+    let about: Vec<(str, std.json.Value)> = [("name", text(name)), ("mimeType", text(kind))]
+    let there = drive_child(token, parent, name)?
+    if there is .None { about.push(("parents", list_of([parent.clone()]))) }
+    let begun = drive_ask(token, [
+        ("url", "$DRIVE_UPLOADS${if there is .Some(id) { "/$id" } else { "" }}?uploadType=resumable&fields=id"), ("request", if there is .Some(_) { "PATCH" } else { "POST" }), ("include", "true")
+        ("header", "Content-Type: application/json"), ("header", "X-Upload-Content-Type: $kind"), ("header", "X-Upload-Content-Length: $total"), ("data-raw", fields(about).encode())
+    ])?
+    let session = header_of(begun.head, "location")
+    if web_host([("url", session.clone())]) != "www.googleapis.com" || !session.starts_with("https://") { fail BackendError { message: "Google Drive named an unexpected address for the upload." } }
+    let piece = "$path.${random_text()?}.part"
+    let sent = try send_pieces(session, source, total, piece, doing)
+    let _ = try std.sys.Fs.remove(piece)
+    if sent is .Err(e) { fail e.clone() }
+}
+
+priv fn open_archive(path: str) -> std.os.Fd from {} needs { std.sys.Fs } fails { BackendError } {
+    std.sys.Fs.open(path, .Read) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $path." } }
+}
+
+/// Google takes pieces of a multiple of 256 KB. Between two of them the launcher can close.
+priv fn send_pieces(session: str, source: std.os.Fd, total: u64, piece: str, doing: str) needs { std.sys.Fs, std.sys.Clock, SafeWeb, LaunchLog } fails { BackendError } {
+    let offset: u64 = 0
+    let failures: u64 = 0
+    loop {
+        if LaunchLog.closing() { fail BackendError { message: "The launcher was closed." } }
+        LaunchLog.line("$doing ${if total == 0 { 100 } else { offset * 100 / total }}%")
+        let count = std.num.min(total - offset, PIECE)
+        let written: Option<()> = try { std.sys.Fs.write(piece, std.sys.Fs.read_exact_at(source, offset, count)?)? }
+        if written is .None { fail BackendError { message: "Could not read the backup." } }
+        let range = if count == 0 { "bytes */$total" } else { "bytes $offset-${offset + count - 1}/$total" }
+        let tried = try SafeWeb.ask([("url", session.clone()), ("retry", "0"), ("max-time", "900"), ("include", "true"), ("upload-file", piece.clone()), ("header", "Content-Range: $range")])
+        let good = false
+        if tried is .Ok(answer) {
+            if answer.status >= 200 && answer.status < 300 { return }
+            good = answer.status == 308
+            if !good && answer.status != 429 && answer.status < 500 { fail drive_refused("Google Drive", answer) }
+        }
+        // It may have kept some of a piece that failed, so it's asked where to go on.
+        if !good { std.sys.Clock.sleep(std.time.Duration { ns: 1000000000 * (failures + 1).to_i64() }) }
+        let asked = if good { tried } else { try SafeWeb.ask([("url", session.clone()), ("include", "true"), ("request", "PUT"), ("header", "Content-Range: bytes */$total"), ("data-raw", "")]) }
+        let kept = offset
+        match asked {
+            .Err(e) => { if failures >= 3 { fail e.clone() } }
+            .Ok(answer) => {
+                if answer.status >= 200 && answer.status < 300 { return }
+                if answer.status != 308 { fail drive_refused("Google Drive", answer) }
+                let .Some(reached) = bytes_kept(answer.head) else { fail BackendError { message: "Google Drive lost track of the upload." } }
+                if reached < offset || reached > offset + count { fail BackendError { message: "Google Drive lost track of the upload." } }
+                kept = reached
+            }
+        }
+        failures = if kept > offset { 0 } else { failures + 1 }
+        if failures > 3 { fail BackendError { message: "The upload was interrupted." } }
+        offset = kept
+    }
+}
+
+/// Fetches a file of `total` bytes into `path`, piece by piece.
+priv fn drive_download(token: str, id: str, total: u64, path: str, doing: str) needs { std.sys.Fs, std.sys.Clock, SafeWeb, LaunchLog } fails { BackendError } {
+    let piece = "$path.piece.part"
+    let opened: Option<std.os.Fd> = try { std.sys.Fs.open(path, .CreateNew)? }
+    let .Some(target) = move opened else { fail BackendError { message: "Could not write $path." } }
+    let offset: u64 = 0
+    let done = try {
+        while offset < total {
+            if LaunchLog.closing() { fail BackendError { message: "The launcher was closed." } }
+            LaunchLog.line("$doing ${offset * 100 / total}%")
+            let count = std.num.min(total - offset, PIECE)
+            let _ = drive_ask(token, [("url", "$DRIVE_FILES/$id?alt=media"), ("range", "$offset-${offset + count - 1}"), ("output", piece.clone()), ("max-filesize", "$PIECE"), ("max-time", "900")])?
+            let raw = read_bytes(piece)?
+            if raw.len() != count { fail BackendError { message: "The backup in Google Drive isn't whole." } }
+            let written = std.sys.Fs.write_at(target, offset, raw.view_of()) catch { std.sys.IoError { .. } => 0 }
+            if written != count { fail BackendError { message: "Could not write $path." } }
+            offset += count
+        }
+        std.sys.Fs.sync(target, .Stable) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not write $path." } }
+    }
+    std.sys.Fs.close_quiet(move target)
+    let _ = try std.sys.Fs.remove(piece)
+    if done is .Err(e) { fail e.clone() }
+}

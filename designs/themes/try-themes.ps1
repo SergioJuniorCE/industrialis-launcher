@@ -2,9 +2,9 @@
 param([string]$Theme = 'astra-fern-gully', [switch]$Light)
 $ErrorActionPreference = 'Stop'
 $launcher = Resolve-Path (Join-Path $PSScriptRoot '../../apps/launcher')
-$exe = Join-Path $launcher 'target/debug/industrialis-dev.exe'
+$exe = Join-Path $launcher 'target/debug/industrialis.exe'
 if (!(Test-Path -LiteralPath $exe)) {
-    cargo build --manifest-path (Join-Path $launcher 'Cargo.toml') -p industrialis-app --features dev-watch --bin industrialis-dev
+    node (Join-Path $launcher '../../scripts/dev-launcher.mjs') --build-only
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the native launcher.' }
 }
 $presets = @(foreach ($model in 'astra','opus','neon','deepseek') {
@@ -27,6 +27,7 @@ $mode = if ($Light) { 'light' } else { 'dark' }
 $settings = @{ custom_theme_presets=$presets; theme_preset=$Theme; theme_mode=$mode }
 [IO.File]::WriteAllText((Join-Path $profile 'launcher-settings.json'), ($settings | ConvertTo-Json -Depth 12), $utf8)
 $old = $env:INDUSTRIALIS_DATA_DIR
+$env:INDUSTRIALIS_ASSETS_DIR = Join-Path $launcher 'assets'
 try {
     $env:INDUSTRIALIS_DATA_DIR = $profile
     $process = Start-Process -FilePath $exe -WorkingDirectory $launcher -WindowStyle Normal -PassThru

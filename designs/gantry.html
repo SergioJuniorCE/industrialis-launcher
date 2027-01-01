@@ -24,7 +24,7 @@
     <div id="stage">
       <div class="window">
         <aside>
-          <img src="../apps/launcher/crates/app/assets/brand.png" width="34" alt="Industrialis" />
+          <img src="../apps/launcher/assets/brand.png" width="34" alt="Industrialis" />
           <div><i data-i="panels-top-left"></i>Home</div>
           <button class="active" onclick="selectInstance(current)"><i data-i="boxes"></i>Instances</button>
           <div><i data-i="activity"></i>Processes</div>
@@ -72,7 +72,7 @@
       let current = 0,
         light = false,
         variant = location.hash ? Number(location.hash.slice(1)) : 11;
-      const assets = "../apps/launcher/crates/app/assets/";
+      const assets = "../apps/launcher/assets/";
       document.querySelectorAll("[data-i]").forEach((i) => (i.style.backgroundImage = "url(" + assets + "icons/" + i.dataset.i + ".svg)"));
       function send(x) {
         items.forEach((item) => item.frame?.contentWindow.postMessage(x, "*"));

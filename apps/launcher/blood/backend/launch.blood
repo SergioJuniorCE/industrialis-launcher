@@ -2,7 +2,7 @@
 namespace industrialis.backend
 
 /// Everything starting a game touches.
-pub bundle GameHost = { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks, Kernel }
+pub bundle GameHost = { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks, Kernel, Dpapi, Keychain, SafeWeb }
 pub bundle LaunchHost = { GameHost, std.sys.Env, LaunchLog }
 
 /// Also writes each line to the instance's log. A full disk mustn't stop the game, so a failed write is let go.
@@ -53,8 +53,9 @@ priv fn launch_logged(paths: LauncherPaths, id: str) needs { LaunchHost } fails 
     let java = resolve_java(settings, launcher)?
     // Before the downloads, so a missing account is known at once.
     let account = choose_account(settings, launcher, load_accounts(paths)?)?
+    let token = game_token(paths, account)?
     let config = build_launch_config(instance)?
-    let args = launch_args(config, settings, account)?
+    let args = launch_args(config, settings, account, token)?
     sync_assets(config)?
     let own = CommandVars { id: id.clone(), name: settings.name.clone(), instance: native_path(instance), java: native_path(java) }
     let env: Map<str, str> = if settings.override_env { settings.env_vars.clone() } else { Map.new() }
@@ -68,7 +69,8 @@ priv fn launch_logged(paths: LauncherPaths, id: str) needs { LaunchHost } fails 
     if headless_java_warning(java) is .Some(warning) { LaunchLog.line(warning) }
     LaunchLog.line("Main class: ${config.main_class}")
     LaunchLog.line("Classpath: ${config.libraries.len()} libraries (${build_classpath(config.libraries).len()} chars)")
-    save_args(std.path.join(instance, "launch.arg"), args)?
+    // Players share this file when asking for help.
+    save_args(std.path.join(instance, "launch.arg"), if account.offline { args.clone() } else { [arg.replace(token, "<sign-in token>") for arg in args] })?
 
     let request = GameRequest { executable: java_gui_executable(java), args, cwd: config.game_dir.clone(), env, post_exit: .None }
     if settings.override_commands && !settings.wrapper_command.trim().is_empty() {

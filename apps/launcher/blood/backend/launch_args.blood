@@ -97,10 +97,10 @@ pub fn build_classpath(libraries: Vec<str>) -> str {
     out
 }
 
-/// Everything after `java`. Only offline accounts, so no sign-in token is ever in here.
-pub fn launch_args(config: LaunchConfig, settings: industrialis.core.InstanceSettings, account: Account) -> Vec<str> fails { BackendError } {
-    if !account.offline { fail BackendError { message: "Microsoft accounts can't start the game from this version yet. Use the Rust launcher, or choose an offline account." } }
-    if account.username.is_empty() || account.uuid.is_empty() { fail BackendError { message: "Offline account is missing a username." } }
+/// Everything after `java`. `token` is the sign-in token, so the result must not be kept or shown.
+pub fn launch_args(config: LaunchConfig, settings: industrialis.core.InstanceSettings, account: Account, token: str) -> Vec<str> fails { BackendError } {
+    if account.username.is_empty() || account.uuid.is_empty() { fail BackendError { message: "This account is missing a username." } }
+    let user_type = if account.offline { "legacy" } else { "msa" }
     let memory = settings.override_memory
     let args: Vec<str> = ["-Xms${if memory { settings.min_ram_mb } else { 4096 }}M", "-Xmx${if memory { settings.max_ram_mb } else { 6144 }}M"]
     if memory && settings.perm_gen_mb > 0 {
@@ -125,12 +125,12 @@ pub fn launch_args(config: LaunchConfig, settings: industrialis.core.InstanceSet
         let pairs: Vec<(str, str)> = [
             ("auth_player_name", account.username.clone()), ("version_name", version), ("game_directory", config.game_dir.clone()),
             ("assets_root", config.assets_dir.clone()), ("assets_index_name", index), ("auth_uuid", account.uuid.clone()),
-            ("auth_access_token", "0"), ("user_properties", "{}"), ("user_type", "legacy"),
+            ("auth_access_token", token.clone()), ("user_properties", "{}"), ("user_type", user_type),
         ]
         for (key, value) in pairs { values.insert(key.clone(), value.clone()) }
         for arg in expand_template(template, values) { args.push(arg.clone()) }
     } else {
-        let rest: Vec<str> = ["--username", account.username.clone(), "--version", version, "--gameDir", config.game_dir.clone(), "--assetsDir", config.assets_dir.clone(), "--accessToken", "0", "--uuid", account.uuid.clone(), "--userType", "legacy"]
+        let rest: Vec<str> = ["--username", account.username.clone(), "--version", version, "--gameDir", config.game_dir.clone(), "--assetsDir", config.assets_dir.clone(), "--accessToken", token.clone(), "--uuid", account.uuid.clone(), "--userType", user_type]
         for arg in rest { args.push(arg.clone()) }
     }
     args

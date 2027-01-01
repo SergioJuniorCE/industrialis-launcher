@@ -1,0 +1,355 @@
+/// What the launcher asks of the desktop itself: its own title bar, see-through backgrounds, dropped files, file dialogs
+/// and hiding. BloodUI has none of these on Windows.
+namespace industrialis.app
+
+@repr(C) struct Switch { on: i32 = 1 }
+@repr(C) struct Spot { x: i32 = 0, y: i32 = 0 }
+@repr(C) struct Edges { left: i32 = 0, top: i32 = 0, right: i32 = 0, bottom: i32 = 0 }
+/// Stands for the type of [[window_message]] in C.
+@derive(Copy) @repr(C, nopad) pub struct WindowMessage { priv tag: u8 }
+
+/// `OPENFILENAMEW`. Its pointers are to memory from [[lent]].
+@repr(C) struct FileQuestion {
+    size: u32 = 152, gap: u32 = 0, owner: u64 = 0, program: u64 = 0, filter: u64 = 0, own_filter: u64 = 0, own_length: u32 = 0, filter_at: u32 = 1
+    file: u64 = 0, file_length: u32 = 0, gap2: u32 = 0, name: u64 = 0, name_length: u32 = 0, gap3: u32 = 0, dir: u64 = 0, title: u64 = 0
+    flags: u32 = 0, offsets: u32 = 0, ending: u64 = 0, data: u64 = 0, hook: u64 = 0, template: u64 = 0, reserved: u64 = 0, reserved2: u32 = 0, more_flags: u32 = 0
+}
+
+/// `BROWSEINFOW`.
+@repr(C) struct FolderQuestion { owner: u64 = 0, root: u64 = 0, name: u64 = 0, title: u64 = 0, flags: u32 = 0, gap: u32 = 0, callback: u64 = 0, data: u64 = 0, image: i32 = 0, gap2: u32 = 0 }
+
+pub shareable extern service Desktop {
+    @target(os: "windows") fn parameters(action: u32, param: u32, mut value: Switch, flags: u32) -> i32 = "SystemParametersInfoW";
+    @target(os: "windows") fn find_window(@ptr class: [u16], @ptr title: [u16]) -> u64 = "FindWindowW";
+    @target(os: "windows") fn show_window(window: u64, how: i32) -> i32 = "ShowWindow";
+    @target(os: "windows") fn to_front(window: u64) -> i32 = "SetForegroundWindow";
+    @target(os: "windows") fn message_box(owner: u64, @ptr text: [u16], @ptr title: [u16], kind: u32) -> i32 = "MessageBoxW";
+    @target(os: "windows") fn beep(kind: u32) -> i32 = "MessageBeep";
+    @target(os: "windows") fn is_maximized(window: u64) -> i32 = "IsZoomed";
+    @target(os: "windows") fn is_minimized(window: u64) -> i32 = "IsIconic";
+    @target(os: "windows") fn dpi(window: u64) -> u32 = "GetDpiForWindow";
+    @target(os: "windows") fn outside(window: u64, mut edges: Edges) -> i32 = "GetWindowRect";
+    @target(os: "windows") fn inside(window: u64, mut edges: Edges) -> i32 = "GetClientRect";
+    @target(os: "windows") fn to_inside(window: u64, mut spot: Spot) -> i32 = "ScreenToClient";
+    @target(os: "windows") fn place(window: u64, after: u64, x: i32, y: i32, width: i32, height: i32, flags: u32) -> i32 = "SetWindowPos";
+    @target(os: "windows") fn style(window: u64, attribute: u32, value: Switch, size: u32) -> i32 = "DwmSetWindowAttribute";
+    @target(os: "windows") fn hook(window: u64, proc: std.ffi.CFn<WindowMessage>, id: u64, data: u64) -> i32 = "SetWindowSubclass";
+    @target(os: "windows") fn pass_on(window: u64, message: u32, wide: u64, long: i64) -> i64 = "DefSubclassProc";
+    @target(os: "windows") fn note(window: u64, @ptr name: [u16], value: u64) -> i32 = "SetPropW";
+    @target(os: "windows") fn noted(window: u64, @ptr name: [u16]) -> u64 = "GetPropW";
+    @target(os: "windows") fn forget(window: u64, @ptr name: [u16]) -> u64 = "RemovePropW";
+    @target(os: "windows") fn take_drops(window: u64, on: i32) = "DragAcceptFiles";
+    @target(os: "windows") fn dropped(drop: u64, which: u32, @ptr mut path: [u16], length: u32) -> u32 = "DragQueryFileW";
+    @target(os: "windows") fn dropped_at(drop: u64, mut spot: Spot) -> i32 = "DragQueryPoint";
+    @target(os: "windows") fn end_drop(drop: u64) = "DragFinish";
+    @target(os: "windows") fn ask_file(mut question: FileQuestion) -> i32 = "GetOpenFileNameW";
+    @target(os: "windows") fn ask_folder(question: FolderQuestion) -> u64 = "SHBrowseForFolderW";
+    @target(os: "windows") fn folder_path(item: u64, @ptr mut path: [u16]) -> i32 = "SHGetPathFromIDListW";
+    @target(os: "windows") fn free_item(item: u64) = "CoTaskMemFree";
+    @target(os: "windows") fn alloc(flags: u32, size: u64) -> u64 = "LocalAlloc";
+    @target(os: "windows") fn free(memory: u64) -> u64 = "LocalFree";
+    @target(os: "windows") fn put(to: u64, @ptr from: [u16], bytes: u64) = "RtlMoveMemory";
+    @target(os: "windows") fn take(@ptr mut to: [u16], from: u64, bytes: u64) = "RtlCopyMemory";
+    // Every message to an object of a Mac's own takes this way. One without an argument ignores it.
+    @target(os: "macos") fn class(@ptr name: [u8]) -> u64 = "objc_getClass";
+    @target(os: "macos") fn selector(@ptr name: [u8]) -> u64 = "sel_registerName";
+    @target(os: "macos") fn send(object: u64, selector: u64, argument: u64) -> u64 = "objc_msgSend";
+    @c_symbol("industrialis_window_message") fn message_handler() -> std.ffi.CFn<WindowMessage>
+}
+
+/// Name of what the hook leaves for the main loop.
+const DROP_NOTE: str = "Industrialis.Drop"
+/// The toolbar's buttons for the window, in the size they have at 100%.
+const WINDOW_BUTTONS: f32 = 138.0
+const RESIZE_EDGE: f32 = 6.0
+
+/// Which part of the window Windows should take a place for: 12 is the upper edge, 2 a title bar, 1 the inside.
+fn window_part(x: f32, y: f32, width: f32, maximized: bool) -> i64 {
+    if y < RESIZE_EDGE && !maximized { return 12 }
+    if y >= TOOLBAR_HEIGHT || x >= width - WINDOW_BUTTONS { 1 } else { 2 }
+}
+
+/// Both halves of an `LPARAM`, which are signed: another screen can be to the left.
+fn halves(long: i64) -> (i32, i32) {
+    let low = long & 0xFFFF
+    let high = (long >> 16) & 0xFFFF
+    ((if low >= 0x8000 { low - 0x10000 } else { low }).to_i32(), (if high >= 0x8000 { high - 0x10000 } else { high }).to_i32())
+}
+
+/// Sees every message to the window before BloodUI does. Whatever it leaves for the main loop, it follows with a mouse
+/// move, which wakes that loop.
+@c_fn("industrialis_window_message")
+pub fn window_message(window: u64, message: u32, wide: u64, long: i64, id: u64, data: u64) -> i64 {
+    provide { Desktop } { answer_message(window, message, wide, long) }
+}
+
+priv fn answer_message(window: u64, message: u32, wide: u64, long: i64) -> i64 needs { Desktop } {
+    if std.os.target() is .Windows {
+        match message {
+            // WM_NCCALCSIZE: the inside begins where the title bar would.
+            0x83u32 => if wide != 0 && long > 0 {
+                let edges: Vec<u16> = [0u16 for _ in 0..8u64]
+                Desktop.take(mut edges, long.to_u64(), 16)
+                let done = Desktop.pass_on(window, message, wide, long)
+                let top: Vec<u16> = [edges[2], edges[3]]
+                // A maximized window reaches past the screen by its frame.
+                if Desktop.is_maximized(window) != 0 {
+                    let moved = (top[0].to_u32() + top[1].to_u32() * 65536).wrapping_add(8 * Desktop.dpi(window) / 96)
+                    top = [(moved % 65536).to_u16(), (moved / 65536).to_u16()]
+                }
+                Desktop.put(long.to_u64() + 4, top.view_of(), 4)
+                return done
+            }
+            // WM_NCHITTEST
+            0x84u32 => {
+                let part = Desktop.pass_on(window, message, wide, long)
+                if part != 1 { return part }
+                let (x, y) = halves(long)
+                let spot = Spot { x, y }
+                let edges = Edges {}
+                let _ = Desktop.to_inside(window, mut spot)
+                let _ = Desktop.inside(window, mut edges)
+                let scale = Desktop.dpi(window).to_f32() / 96.0
+                return window_part(spot.x.to_f32() / scale, spot.y.to_f32() / scale, edges.right.to_f32() / scale, Desktop.is_maximized(window) != 0)
+            }
+            // WM_DROPFILES
+            0x233u32 => {
+                let spot = Spot {}
+                let _ = Desktop.dropped_at(wide, mut spot)
+                // One that wasn't looked at yet makes room.
+                let before = Desktop.forget(window, industrialis.backend.utf16(DROP_NOTE).view_of())
+                if before != 0 { Desktop.end_drop(before) }
+                let _ = Desktop.note(window, industrialis.backend.utf16(DROP_NOTE).view_of(), wide)
+                return Desktop.pass_on(window, 0x200u32, 0, (spot.y.to_i64() << 16) | (spot.x.to_i64() & 0xFFFF))
+            }
+            _ => {}
+        }
+        return Desktop.pass_on(window, message, wide, long)
+    }
+    0
+}
+
+/// Gives the window with this title the launcher's own title bar. Its handle, or 0 where it keeps the system's.
+fn take_window(title: str, maximized: bool) -> u64 needs { Desktop } {
+    if std.os.target() is .Windows {
+        let window = find(title)
+        if window == 0 { return 0 }
+        let (before, after) = (Edges {}, Edges {})
+        let _ = Desktop.inside(window, mut before)
+        if Desktop.hook(window, Desktop.message_handler(), 1, 0) == 0 { return 0 }
+        Desktop.take_drops(window, 1)
+        // 0x37: only look at the frame again.
+        let _ = Desktop.place(window, 0, 0, 0, 0, 0, 0x37u32)
+        // The height that was asked for is the inside's, and that has just grown.
+        let outer = Edges {}
+        let _ = Desktop.inside(window, mut after)
+        let _ = Desktop.outside(window, mut outer)
+        let _ = Desktop.place(window, 0, 0, 0, outer.right - outer.left, outer.bottom - outer.top - (after.bottom - before.bottom), 0x16u32)
+        if maximized { let _ = Desktop.show_window(window, 3) }
+        return window
+    }
+    0
+}
+
+priv fn find(title: str) -> u64 needs { Desktop } {
+    if std.os.target() is .Windows { return Desktop.find_window(industrialis.backend.utf16("BloodUiWindowClass").view_of(), industrialis.backend.utf16(title).view_of()) }
+    0
+}
+
+/// What the player did with the window's own buttons, or what a game's start or end calls for.
+@derive(Copy, Eq)
+pub enum WindowStep { Minimize, Maximize, Restore }
+
+fn step_window(window: u64, step: WindowStep) needs { Desktop } {
+    if std.os.target() is .MacOs {
+        let app = tell_mac(mac_class("NSApplication"), "sharedApplication", 0)
+        match step {
+            .Minimize => { let _ = tell_mac(app, "hide:", 0) }
+            .Restore => if tell_mac(app, "isHidden", 0) % 256 != 0 { let _ = tell_mac(app, "unhide:", 0) }
+            .Maximize => {}
+        }
+    }
+    if std.os.target() is .Windows {
+        if window == 0 { return }
+        match step {
+            .Minimize => { let _ = Desktop.show_window(window, 6) }
+            .Maximize => { let _ = Desktop.show_window(window, if Desktop.is_maximized(window) != 0 { 9 } else { 3 }) }
+            .Restore => if Desktop.is_minimized(window) != 0 { let _ = Desktop.show_window(window, 9); let _ = Desktop.to_front(window) }
+        }
+    }
+}
+
+priv fn mac_class(name: str) -> u64 needs { Desktop } {
+    if std.os.target() is .MacOs { return Desktop.class(std.bytes.of_str("$name\0").view_of()) }
+    0
+}
+
+/// What `object` answers, 0 for nothing. Of a yes or no only the lowest byte counts.
+priv fn tell_mac(object: u64, message: str, argument: u64) -> u64 needs { Desktop } {
+    if std.os.target() is .MacOs { return Desktop.send(object, Desktop.selector(std.bytes.of_str("$message\0").view_of()), argument) }
+    0
+}
+
+/// What's behind the window's see-through parts, and whether its frame is light or dark.
+fn dress_window(window: u64, material: industrialis.core.WindowMaterial, light: bool) needs { Desktop } {
+    if std.os.target() is .Windows {
+        if window == 0 { return }
+        let backdrop: i32 = match material { .Opaque => 1, .Mica => 2, .Frosted => 3 }
+        let _ = Desktop.style(window, 20u32, Switch { on: if light { 0 } else { 1 } }, 4u32)
+        // Windows before 11 22H2 doesn't know this one, and stays opaque.
+        let _ = Desktop.style(window, 38u32, Switch { on: backdrop }, 4u32)
+    }
+}
+
+/// The files dropped on the window since this was last asked.
+fn dropped_files(window: u64) -> Vec<str> needs { Desktop } {
+    let found: Vec<str> = []
+    if std.os.target() is .Windows {
+        if window == 0 { return found }
+        let drop = Desktop.forget(window, industrialis.backend.utf16(DROP_NOTE).view_of())
+        if drop == 0 { return found }
+        let none: Vec<u16> = [0u16]
+        let count = Desktop.dropped(drop, 0xFFFFFFFFu32, mut none, 0u32)
+        for i in 0..count {
+            let path: Vec<u16> = [0u16 for _ in 0..32768u64]
+            let length = Desktop.dropped(drop, i, mut path, 32768u32)
+            found.push(from_utf16(path[0..length.to_u64()].to_vec()))
+        }
+        Desktop.end_drop(drop)
+    }
+    found
+}
+
+/// Half a letter becomes a question mark, as no file can be found under it.
+fn from_utf16(units: Vec<u16>) -> str {
+    let out = ""
+    let high: u32 = 0
+    for unit in units {
+        let code = unit.to_u32()
+        if code >= 0xD800 && code < 0xDC00 { high = code; continue }
+        let whole = if code >= 0xDC00 && code < 0xE000 { if high == 0 { 63 } else { 0x10000 + (high - 0xD800) * 0x400 + code - 0xDC00 } } else { code }
+        high = 0
+        let builder = std.text.Builder.new()
+        let _ = builder.push_scalar(whole)
+        out = "$out${builder.finish()}"
+    }
+    out
+}
+
+/// What a file dialog gives back: one path, or a folder and the names of several files in it.
+fn picked_files(units: Vec<u16>) -> Vec<str> {
+    let parts: Vec<str> = []
+    let part: Vec<u16> = []
+    for unit in units {
+        if unit != 0 { part.push(unit); continue }
+        if part.is_empty() { break }
+        parts.push(from_utf16(part))
+        part = []
+    }
+    if parts.len() < 2 { return parts }
+    let dir = if parts[0].ends_with("\\") { parts[0].clone() } else { "${parts[0]}\\" }
+    ["$dir${parts[i]}" for i in 1..parts.len()]
+}
+
+/// A copy Windows can be pointed to. To be freed.
+priv fn lent(text: Vec<u16>) -> u64 needs { Desktop } {
+    if std.os.target() is .Windows {
+        let memory = Desktop.alloc(0x40u32, text.len() * 2)
+        if memory != 0 { Desktop.put(memory, text.view_of(), text.len() * 2) }
+        return memory
+    }
+    0
+}
+
+/// KDE's file dialog, for a desktop without GNOME's.
+fn kde_dialog(title: str, endings: Vec<str>, several: bool) -> Vec<str> {
+    let command: Vec<str> = ["kdialog", "--title", title.clone()]
+    if several { command.push("--multiple"); command.push("--separate-output") }
+    command.push(if endings.is_empty() { "--getexistingdirectory" } else { "--getopenfilename" })
+    command.push(".")
+    if !endings.is_empty() && endings != ["*"] { command.push("$title (${std.text.join(["*.$ending" for ending in endings], " ")})") }
+    command
+}
+
+/// Lets the player choose files, or a folder when there are no `endings`. Nothing when they change their mind, and
+/// `.None` when the system has no such dialog.
+fn ask_for(window: u64, title: str, endings: Vec<str>, several: bool) -> Option<Vec<str>> needs { Desktop, std.sys.Process, ui.WindowHost } {
+    if std.os.target() is .Windows {
+        let name = lent(industrialis.backend.utf16(title))
+        defer { let _ = Desktop.free(name) }
+        if endings.is_empty() {
+            // 0x41: only real folders, and a dialog that can be resized.
+            let item = Desktop.ask_folder(FolderQuestion { owner: window, title: name, flags: 0x41u32 })
+            if item == 0 { return .Some([]) }
+            let path: Vec<u16> = [0u16 for _ in 0..1024u64]
+            let known = Desktop.folder_path(item, mut path) != 0
+            Desktop.free_item(item)
+            return .Some(if known { picked_files(path) } else { [] })
+        }
+        let length: u64 = 65536
+        let kinds = std.text.join(["*.$ending" for ending in endings], ";")
+        // Each part ends with a zero, and the last with two.
+        let filter = industrialis.backend.utf16(kinds)
+        for unit in industrialis.backend.utf16(kinds) { filter.push(unit) }
+        filter.push(0u16)
+        let (chosen, wanted) = (Desktop.alloc(0x40u32, length * 2), lent(filter))
+        defer { let _ = Desktop.free(chosen); let _ = Desktop.free(wanted) }
+        if chosen == 0 { return .Some([]) }
+        // Existing files, and leaves the launcher's folder alone.
+        let question = FileQuestion { owner: window, filter: if endings == ["*"] { 0 } else { wanted }, file: chosen, file_length: length.to_u32(), title: name, flags: if several { 0x81A0Cu32 } else { 0x8180Cu32 } }
+        if Desktop.ask_file(mut question) == 0 { return .Some([]) }
+        let path: Vec<u16> = [0u16 for _ in 0..length]
+        Desktop.take(mut path, chosen, length * 2)
+        return .Some(picked_files(path))
+    }
+    let filters: Vec<bloodui.FileFilter> = if endings.is_empty() || endings == ["*"] { [] } else { [bloodui.FileFilter { name: title.clone(), extensions: endings.clone() }] }
+    let wanted = bloodui.FileDialogOptions { title: .Some(title.clone()), filters, multiple: several, directories: endings.is_empty() }
+    for command in [bloodui.file_dialog_open_command(if std.os.macos() { .MacOS } else { .Linux }, wanted), kde_dialog(title, endings, several)] {
+        let cmd = std.sys.command(command[0])
+        for arg in command[1..command.len()] { std.sys.arg(mut cmd, arg) }
+        // A day, since someone may walk away from it.
+        cmd.timeout_ns = 86400000000000
+        match (try std.sys.Process.run_status(cmd)) {
+            .Ok(done) => return .Some(bloodui.parse_file_dialog_output(done.stdout))
+            .Err(std.sys.IoError { kind: .NotFound, .. }) => {}
+            // They changed their mind.
+            .Err(_) => return .Some([])
+        }
+    }
+    .None
+}
+
+/// The sound of something long that's done.
+fn chime() needs { Desktop } { if std.os.target() is .Windows { let _ = Desktop.beep(0u32) } }
+
+/// Says why the launcher can't start. The installed one has no console on Windows.
+/// shortcut: only on a terminal elsewhere; show a window there too once BloodUI can before the launcher's own
+fn explain(problem: str) needs { Desktop, std.sys.Stdio } {
+    std.sys.Stdio.eprintln(problem)
+    // 0x10 is the error sign.
+    if std.os.target() is .Windows { let _ = Desktop.message_box(0, industrialis.backend.utf16(problem).view_of(), industrialis.backend.utf16("Industrialis").view_of(), 0x10u32) }
+}
+
+/// Brings the window with that title to the front, if it's open already.
+fn show_open_launcher(title: str) -> bool needs { Desktop } {
+    if std.os.target() is .Windows {
+        let window = find(title)
+        if window == 0 { return false }
+        if Desktop.is_minimized(window) != 0 { let _ = Desktop.show_window(window, 9) }
+        let _ = Desktop.to_front(window)
+        return true
+    }
+    false
+}
+
+/// Whether the player told the system to show no animations. shortcut: only asks at the start; ask again once someone
+/// misses that. Linux has no one place for it
+fn shows_no_animations() -> bool needs { Desktop } {
+    if std.os.target() is .Windows {
+        let shown = Switch {}
+        // SPI_GETCLIENTAREAANIMATION
+        return Desktop.parameters(0x1042u32, 0u32, mut shown, 0u32) != 0 && shown.on == 0
+    }
+    if std.os.target() is .MacOs { return tell_mac(tell_mac(mac_class("NSWorkspace"), "sharedWorkspace", 0), "accessibilityDisplayShouldReduceMotion", 0) % 256 != 0 }
+    false
+}

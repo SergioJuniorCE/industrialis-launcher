@@ -1,4 +1,4 @@
-/// The archives the game makes of its worlds. Sending them to Google Drive stays with the Rust launcher.
+/// The archives the game makes of its worlds.
 namespace industrialis.backend
 
 pub struct WorldBackup {
@@ -6,6 +6,7 @@ pub struct WorldBackup {
     pub size_bytes: u64
     /// In UTC, down to the minute.
     pub made: str
+    pub modified: std.time.Timestamp
 }
 
 /// Newest first.
@@ -19,7 +20,7 @@ pub fn list_backups(paths: LauncherPaths, id: str) -> Vec<WorldBackup> needs { s
         if lower.ends_with(".tmp") || lower.ends_with(".part") || lower.ends_with(".partial") || lower.ends_with(".crdownload") { continue }
         let path = std.path.join(dir, name)
         let stat = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $path." } }
-        found.push((0 - stat.modified.ns, WorldBackup { name: name.clone(), size_bytes: stat.len, made: std.time.format_civil(std.time.at_offset(stat.modified, 0), "%Y-%m-%d %H:%M") }))
+        found.push((0 - stat.modified.ns, WorldBackup { name: name.clone(), size_bytes: stat.len, made: std.time.format_civil(std.time.at_offset(stat.modified, 0), "%Y-%m-%d %H:%M"), modified: stat.modified }))
     }
     found.sort_by_key(|entry| entry.0)
     [entry.1.clone() for entry in found]

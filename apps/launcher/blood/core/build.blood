@@ -1,0 +1,6 @@
+/// What this build is. The packaging scripts fill these in.
+namespace industrialis.core
+
+pub const LAUNCHER_VERSION: str = "0.9.0"
+/// The GitHub release it's published as, or empty for a build made by hand.
+pub const BUILD_TAG: str = ""

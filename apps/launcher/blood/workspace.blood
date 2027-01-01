@@ -1,7 +1,7 @@
-/// The Blood port of the desktop launcher. The Rust crates beside it still ship until this reaches parity.
+/// The desktop launcher.
 Workspace {
     members: ["core", "backend", "cli", "app"]
-    toolchain: "0.0.23"
+    toolchain: "0.0.24"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] },
         Grant { via: ["http", "tls"], caps: [.Fs] },

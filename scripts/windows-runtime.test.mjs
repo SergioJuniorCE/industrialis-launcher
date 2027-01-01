@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { verifyWindowsRuntime, verifyWindowsSigningEffect, windowsPackageEnvironment } from "./windows-runtime.mjs";
+import { verifyWindowsRuntime, verifyWindowsSigningEffect } from "./windows-runtime.mjs";
 
 function executable(dependency, delay = false) {
   const bytes = Buffer.alloc(1024);
@@ -35,15 +35,6 @@ test("Windows package rejects ordinary and delay-loaded external MSVC runtimes",
   const invalid = executable("KERNEL32.dll");
   invalid.writeUInt32LE(0x9000, 512 + 12);
   assert.throws(() => verifyWindowsRuntime(invalid), /outside file-backed/);
-});
-
-test("Windows package flags retain existing flags and enable static CRT last", () => {
-  assert.equal(windowsPackageEnvironment({ CARGO_ENCODED_RUSTFLAGS: "" }).CARGO_ENCODED_RUSTFLAGS, "-C\x1ftarget-feature=+crt-static");
-  assert.equal(windowsPackageEnvironment({ RUSTFLAGS: "-C debuginfo=1" }).CARGO_ENCODED_RUSTFLAGS, "-C\x1fdebuginfo=1\x1f-C\x1ftarget-feature=+crt-static");
-  const original = { RUSTFLAGS: "ignored", CARGO_ENCODED_RUSTFLAGS: "-C\x1ftarget-feature=-crt-static" };
-  const result = windowsPackageEnvironment(original);
-  assert.equal(result.CARGO_ENCODED_RUSTFLAGS, "-C\x1ftarget-feature=-crt-static\x1f-C\x1ftarget-feature=+crt-static");
-  assert.equal(original.CARGO_ENCODED_RUSTFLAGS, "-C\x1ftarget-feature=-crt-static");
 });
 
 test("signed Windows launcher may differ from the build only in Authenticode fields", () => {

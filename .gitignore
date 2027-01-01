@@ -21,7 +21,7 @@ out
 artifacts/
 *.local
 
-# Rust
+# Launcher builds
 target/
 
 # Cursor agent background shell logs (not part of the project)

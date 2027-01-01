@@ -119,8 +119,21 @@ pub fn save_default_java(paths: LauncherPaths, raw: str) -> industrialis.core.La
     change_launcher_settings(paths) { mut settings => settings.default_java_path = if path.is_empty() { .None } else { .Some(path.clone()) } }?
 }
 
+pub fn save_update_channel(paths: LauncherPaths, channel: industrialis.core.UpdateChannel) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings => settings.update_channel = .Some(channel) }?
+}
+
+/// How many backups of an instance are kept in the cloud, unless it says otherwise.
+pub fn save_cloud_limit(paths: LauncherPaths, limit: u64) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings => settings.backup_retention_limit = limit }?
+}
+
 pub fn save_window(paths: LauncherPaths, window: industrialis.core.LauncherWindowSettings) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
     change_launcher_settings(paths) { mut settings => settings.window = window }?
+}
+
+pub fn save_material(paths: LauncherPaths, material: industrialis.core.WindowMaterial, opacity: u64) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {
+    change_launcher_settings(paths) { mut settings => settings.window_material = material; settings.window_tint_opacity = opacity }?
 }
 
 pub fn save_hex(paths: LauncherPaths, hex: industrialis.core.HexSettings) -> industrialis.core.LauncherSettings needs { std.sys.Fs } fails { BackendError } {

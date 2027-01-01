@@ -1,6 +1,6 @@
 @font-face {
   font-family: Barlow;
-  src: url(../apps/launcher/crates/app/assets/fonts/BarlowCondensed-Bold.ttf);
+  src: url(assets/fonts/BarlowCondensed-Bold.ttf);
   font-weight: 700;
 }
 :root {

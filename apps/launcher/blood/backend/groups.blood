@@ -15,6 +15,8 @@ pub enum GroupChange {
     /// Makes the group if it isn't there. An empty one means none.
     Assign { id: str, group: str }
     Move { id: str, up: bool }
+    /// Takes the place of the instance `at`, or the last one when that is empty.
+    Place { id: str, group: str, at: str }
     Rename { old: str, name: str }
     /// Its instances stay, ungrouped.
     Delete { group: str }
@@ -109,6 +111,21 @@ priv fn Groups.apply(mut groups: Groups, change: GroupChange) fails { BackendErr
                 groups.members.insert(name.clone(), ids)
                 return
             }
+        }
+        .Place { id, group, at } => {
+            let ids = groups.members.lookup(group) ?? []
+            // Going down, it lands behind the one it was dropped on, which moves up.
+            let down = false
+            for other in ids { if other == id { down = true }; if other == at { break } }
+            let placed: Vec<str> = []
+            for other in ids {
+                if other == at && !down { placed.push(id.clone()) }
+                if other != id { placed.push(other.clone()) }
+                if other == at && down { placed.push(id.clone()) }
+            }
+            if !placed.contains(id) { placed.push(id.clone()) }
+            for name in groups.members.keys() { groups.members.insert(name.clone(), [other.clone() for other in groups.members.lookup(name) ?? [] if other != id]) }
+            groups.members.insert(group.clone(), placed)
         }
         .Rename { old, name: raw } => {
             let name = raw.trim()

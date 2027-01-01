@@ -1,0 +1,93 @@
+namespace industrialis.backend
+
+/// Answers as Microsoft, Xbox and Minecraft do; `denied` refuses the saved sign-in. The first code, d1, is used up when
+/// it's asked about a second time; the next one works then.
+layer FakeSignIn(denied: bool): SafeWeb needs { std.sys.Fs } {
+    fn ask(options: Vec<(str, str)>) -> WebAnswer fails { BackendError } {
+        let url = ""
+        let sent = ""
+        for (name, value) in options { if name == "url" { url = value.clone() } else { sent = "$sent$value\n" } }
+        let answer: (u64, str) = if url == MSA_CODE_URL {
+            let second = is_file("/asked-d1")
+            (200, "{\"device_code\":\"${if second { "d2" } else { "d1" }}\",\"user_code\":\"${if second { "TWO" } else { "ONE" }}\",\"verification_uri\":\"${if second { "https://m/link" } else { "file:///bad" }}\",\"interval\":1,\"expires_in\":900}")
+        } else if url == MSA_TOKEN_URL && sent.contains("device_code=") {
+            let marker = if sent.contains("device_code=d2") { "/asked-d2" } else { "/asked-d1" }
+            if !is_file(marker) {
+                let written: Option<()> = try { std.sys.Fs.write(marker, std.bytes.of_str(""))? }
+                if written is .None { fail BackendError { message: "no marker" } }
+                (400, r#"{"error":"authorization_pending"}"#)
+            } else if denied { (400, r#"{"error":"authorization_declined"}"#)
+            } else if marker == "/asked-d1" { (400, r#"{"error":"invalid_grant"}"#)
+            } else { (200, r#"{"access_token":"msa","refresh_token":"first-refresh","expires_in":3600}"#) }
+        } else if url == MSA_TOKEN_URL {
+            if denied || !sent.contains("refresh_token=old-refresh") { (400, r#"{"error":"invalid_grant"}"#) } else { (200, r#"{"access_token":"msa","refresh_token":"new-refresh","expires_in":3600}"#) }
+        } else if url.contains("user.auth") && sent.contains("d=msa") { (200, r#"{"Token":"xbl","NotAfter":"2026-12-31T00:00:00.1234567Z","DisplayClaims":{"xui":[{"uhs":"h"}]}}"#)
+        } else if url.contains("xsts") && sent.contains("[\"xbl\"]") { (200, r#"{"Token":"xsts","NotAfter":"2026-12-31T00:00:00Z","DisplayClaims":{"xui":[{"uhs":"h"}]}}"#)
+        } else if url.contains("launcher/login") { (403, r#"{"error":"FORBIDDEN"}"#)
+        } else if url.contains("login_with_xbox") && sent.contains("XBL3.0 x=h;xsts") { (200, r#"{"access_token":"game","expires_in":86400}"#)
+        } else if !sent.contains("Bearer game") { (500, "{}")
+        } else if url.contains("license") { (200, r#"{"items":[{"name":"game_minecraft"}]}"#)
+        } else { (200, r#"{"id":"u","name":"Alex"}"#) }
+        WebAnswer { status: answer.0, body: std.json.Value.parse(answer.1) catch { _ => .Null } }
+    }
+    fn download(url: str, path: str, limit: u64) fails { BackendError } { let _ = path; let _ = limit; fail BackendError { message: url.clone() } }
+}
+
+priv fn saved_account(expires: i64) -> str { "[{\"id\":\"other\",\"format_version\":9},{\"format_version\":3,\"account_type\":\"msa\",\"id\":\"a\",\"later\":1,\"msa_token\":{\"access_token\":\"x\",\"refresh_token\":\"old-refresh\",\"expires_at\":0,\"kept\":2},\"yggdrasil_token\":{\"token\":\"saved\",\"expires_at\":$expires},\"minecraft_profile\":{\"id\":\"u\",\"name\":\"Steve\"}}]" }
+
+test "a Microsoft account reuses its game token, then renews it" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, LaunchLog.Silent } {
+        let paths = LauncherPaths { base: "/p" }
+        let now = (now_ms() / 1000).to_i64()
+        put("/p/accounts.json", saved_account(now + 7200))?
+        let account = load_accounts(paths)?[0].clone()
+        provide { FakeSignIn(true) } { assert game_token(paths, account)? == "saved" }
+
+        put("/p/accounts.json", saved_account(now + 60))?
+        let before = std.sys.Fs.read_text("/p/accounts.json")?
+        provide { FakeSignIn(true) } { assert (try game_token(paths, account)) is .Err(_) }
+        assert std.sys.Fs.read_text("/p/accounts.json")? == before
+        provide { FakeSignIn(false) } { assert game_token(paths, account)? == "game" }
+        let rows = account_rows(paths)?
+        assert rows.len() == 2 && number_at(rows[1], "later") == .Some(1u64)
+        assert text_at(rows[1], ["msa_token", "refresh_token"]) == .Some("new-refresh") && rows[1].encode().contains("\"kept\"")
+        assert load_accounts(paths)?[0].username == "Alex"
+        // The renewed one is good for the next launch.
+        provide { FakeSignIn(true) } { assert game_token(paths, account)? == "game" }
+    }
+}
+
+test "signing in shows a second code when the first is used up, and keeps an account that was there" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, LaunchLog.Silent } {
+        let paths = LauncherPaths { base: "/p" }
+        put("/p/accounts.json", "[]")?
+        provide { FakeSignIn(true) } { assert (try sign_in(paths, |_| {})) is .Err(_) }
+        assert load_accounts(paths)?.is_empty()
+        std.sys.Fs.remove("/asked-d1")?
+
+        let shown: Vec<SignInCode> = []
+        provide { FakeSignIn(false) } {
+            let added = sign_in(paths, |code| shown.push(code.clone()))?
+            assert added.username == "Alex" && !added.offline
+            assert load_launcher_settings(paths)?.account_id() == .Some(added.id.clone())
+        }
+        assert shown == [SignInCode { code: "ONE", page: "https://www.microsoft.com/link" }, SignInCode { code: "TWO", page: "https://m/link", again: true }]
+        assert text_at(account_rows(paths)?[0], ["msa_token", "refresh_token"]) == .Some("first-refresh")
+
+        // The same player signs in again: same id, nothing lost, and the starred account stays.
+        put("/p/accounts.json", saved_account(0))?
+        set_default_account(paths, "a")?
+        provide { FakeSignIn(false) } { assert sign_in(paths, |_| {})?.id == "a" }
+        let rows = account_rows(paths)?
+        assert rows.len() == 2 && number_at(rows[1], "later") == .Some(1u64) && rows[1].encode().contains("\"kept\"")
+        assert text_at(rows[1], ["yggdrasil_token", "token"]) == .Some("game") && load_launcher_settings(paths)?.account_id() == .Some("a")
+    }
+}
+
+test "curl gets its options quoted and its answer is read" {
+    assert curl_config([("data-raw", "{\"a\":\"b\\c\"}\nurl = \"x\"")]).ends_with("data-raw = \"{\\\"a\\\":\\\"b\\\\c\\\"}\\nurl = \\\"x\\\"\"\n")
+    let answer = parse_answer("{\"error\":\"no\"}\n403")
+    assert answer.is_some()
+    if answer is .Some(found) { assert found.status == 403 && text_at(found.body, ["error"]) == .Some("no") }
+    assert parse_answer("\n000") is .None && parse_answer("") is .None
+}

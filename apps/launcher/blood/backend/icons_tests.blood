@@ -12,6 +12,12 @@ test "a new picture takes the place of the old one, and a bad one changes nothin
             set_icon(profile(), "a", "/a.PNG")?
             let shown = load_instance(profile(), "a")?.icon_path ?? ""
             assert text_of(shown) == "one" && !is_file("/p/instances/a/instance-icon.png")
+            // Kept once, for the other instances.
+            assert library_pictures(profile()) == ["/p/icons/custom-a.png"] && text_of("/p/icons/custom-a.png") == "one"
+            set_icon(profile(), "a", "/p/icons/custom-a.png")?
+            put("/other/a.png", "three")?
+            set_icon(profile(), "a", "/other/a.png")?
+            assert library_pictures(profile()) == ["/p/icons/custom-a-2.png", "/p/icons/custom-a.png"]
             set_icon(profile(), "a", "")?
             assert load_instance(profile(), "a")?.icon_path is .None
         }

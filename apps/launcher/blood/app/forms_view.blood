@@ -9,6 +9,9 @@ const MOD_ROW: f32 = 40.0
 @derive(Copy)
 pub struct CaretPlace { pub caret: f32 = 0.0, pub anchor: f32 = 0.0 }
 
+/// Behind selected text.
+fn selection_color(t: industrialis.core.ThemeTokens) -> bloodui.Rgba { bloodui.Rgba { a: 0.35, ..hex_color(t.primary) } }
+
 fn text_field(state: LauncherState, name: str, hint: str, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
     let focused = state.focus == name
     let text = state.field_text(name)
@@ -20,7 +23,7 @@ fn text_field(state: LauncherState, name: str, hint: str, width: f32, t: industr
     if focused && state.caret.caret != state.caret.anchor {
         let from = std.num.min(state.caret.caret, state.caret.anchor)
         inner = inner.child(bloodui.div().absolute().top(.Px(2.0)).left(.Px(from - shift)).w(.Px(std.num.max(state.caret.caret, state.caret.anchor) - from)).h(.Px(20.0))
-            .bg(tinted(hex_color(t.primary), hex_color(t.background))).border(1.0).border_color(hex_color(t.primary)))
+            .bg(selection_color(t)).border(1.0).border_color(hex_color(t.primary)))
     }
     let empty = text.is_empty()
     let faded = empty || !state.can_edit(name)
@@ -59,16 +62,42 @@ fn accounts(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.D
         let chosen = default == .Some(account.id.clone())
         page = page.child(bloodui.div().items_center().gap(12.0).px(14.0).h(.Px(58.0)).flex_shrink_0().rounded(8.0)
             .bg(if chosen { tinted(hex_color(t.primary), hex_color(t.card)) } else { hex_color(t.card) }).border(1.0).border_color(hex_color(if chosen { t.primary } else { t.border }))
+            .child(account_face(state, account, 34.0, t))
             .child(bloodui.div().flex_1().flex_col().gap(2.0)
                 .child(label(if account.username.is_empty() { "Unnamed" } else { account.username }, 14.0, .Semibold, foreground))
-                .child(label(if account.offline { "Offline" } else { "Microsoft: plays only from the Rust launcher" }, 12.0, .Normal, muted)))
+                .child(label(if account.offline { "Offline" } else { "Microsoft" }, 12.0, .Normal, muted)))
             .child(bloodui.div().id(bloodui.ElementId.new("account.default.$i")).items_center().justify_center().size(.Px(34.0), .Px(34.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded)
                 .child(glyph(if chosen { "star-filled" } else { "star" }, 17.0, if chosen { hex_color(t.primary) } else { muted })))
             .child(button("account.remove.$i", "Remove", t)))
     }
-    page.child(panel("Add an offline account", t)
+    page.child(microsoft(state, t)).child(panel("Add an offline account", t)
         .child(sentence("Plays without signing in. Up to 16 letters, numbers and underscores.", muted))
         .child(bloodui.div().items_center().gap(8.0).child(text_field(state, ACCOUNT_NAME, "Steve", 320.0, t)).child(button("account.add", "Add", t))))
+}
+
+/// What the picture of an account is registered under, before the name of its skin.
+const FACE: str = "face:"
+
+fn account_face(state: LauncherState, account: industrialis.backend.Account, size: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let box = bloodui.div().size(.Px(size), .Px(size)).flex_shrink_0().items_center().justify_center()
+    let name = "$FACE${account.skin}"
+    if state.icons.lookup(name) == .Some(true) { box.child(bloodui.Img.new(name, bloodui.size(bloodui.px(size), bloodui.px(size)))) } else { box.child(glyph("user-circle", size * 0.7, hex_color(t.muted_foreground))) }
+}
+
+fn microsoft(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let shown = panel("Sign in with Microsoft", t)
+    if state.sign_in_code is .Some(wanted) {
+        return shown.child(paragraph(if wanted.again { "Microsoft closed the last code before the launcher received the sign-in. Enter this new one to finish." } else { "Enter this code on the page that opened in your browser, then sign in with the account that owns Minecraft." }, muted))
+            .child(bloodui.div().items_center().gap(8.0)
+                .child(bloodui.div().items_center().justify_center().px(20.0).h(.Px(48.0)).flex_shrink_0().rounded(6.0).bg(hex_color(t.background)).border(1.0).border_color(hex_color(t.primary))
+                    .child(label(wanted.code, 22.0, .Bold, hex_color(t.foreground))))
+                .child(button("account.code", "Copy code", t)).child(button("account.page", "Open the page", t)))
+            .child(sentence(wanted.page, muted)).child(sentence(state.code_note, muted))
+    }
+    let said = state.notes.lookup(SIGN_IN) ?? if state.signing_in { "Starting…" } else { "For playing online. If your sign-in has expired, sign in with the same account again." }
+    shown = shown.child(paragraph(said, muted))
+    if state.signing_in { shown } else { shown.child(bloodui.div().child(button("account.microsoft", "Sign in", t))) }
 }
 
 fn toggle(state: LauncherState, key: str, name: str, t: industrialis.core.ThemeTokens) -> bloodui.Div { checkbox("set.$key", name, state.is_on(key), state.can_edit(key), t) }
@@ -108,9 +137,9 @@ fn settings(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) 
     if !state.settings_note.is_empty() { page = page.child(message(state.settings_note, hex_color(t.destructive), t)) }
     let own = panel("Instance", t).child(setting(state, "name", "Name", info.id, wide, t))
     if state.sets_version() { own = own.child(setting(state, "pack_version", "GTNH version it's on, for updating", "Not known, so it can't be updated", 320.0, t)) }
-    own = own.child(label("Picture", 12.0, .Normal, muted)).child(bloodui.div().items_center().gap(8.0).child(instance_icon(state, info, 40.0, t)).child(text_field(state, ICON_PATH, "Path to a picture", std.num.clamp(width - 340.0, 160.0, 520.0), t))
-        .child(button("icon.set", "Use", t)).child(button("icon.remove", "Remove", t)))
-    page = page.child(own)
+    own = own.child(label("Picture", 12.0, .Normal, muted)).child(bloodui.div().items_center().gap(8.0).child(instance_icon(state, info, 40.0, t)).child(text_field(state, ICON_PATH, "Path to a picture", std.num.clamp(width - 450.0, 160.0, 520.0), t)).child(browse(state, ICON_PATH, t))
+        .child(button("icon.set", "Use", t)).child(button("icon.remove", "Remove", t))).child(gallery(state, wide, t))
+    page = page.child(own).child(background_panel(state, info.id, width, t))
     if info.can_sync() {
         page = page.child(panel("Keybinds and resource packs", t).child(toggle(state, "sync_options", "Sync with other GTNH instances", t)).child(sentence(sync_hint(state), muted)))
     }
@@ -118,7 +147,7 @@ fn settings(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) 
     page = page.child(panel("Memory", t).child(toggle(state, "override_memory", "Use other limits than 4096 to 6144 MB", t))
         .child(bloodui.div().gap(12.0).child(setting(state, "min_ram_mb", "Minimum (MB)", "4096", 150.0, t)).child(setting(state, "max_ram_mb", "Maximum (MB)", "6144", 150.0, t))
             .child(setting(state, "perm_gen_mb", "PermGen (MB)", "128", 150.0, t))))
-    let java = panel("Java", t).child(toggle(state, "override_java_location", "Use another Java than the launcher's", t)).child(setting(state, "java_path", "Path to java", "", wide, t))
+    let java = panel("Java", t).child(toggle(state, "override_java_location", "Use another Java than the launcher's", t)).child(bloodui.div().items_end().gap(8.0).child(setting(state, "java_path", "Path to java", "", wide - 110.0, t)).child(browse(state, "java_path", t)))
         .child(toggle(state, "override_java_args", "Add Java arguments", t)).child(setting(state, "jvm_args", "Arguments", "-XX:+UseG1GC", wide, t))
     page = page.child(java)
     let account = panel("Account", t).child(toggle(state, "override_account", "Use another account than the starred one", t))
@@ -132,6 +161,7 @@ fn settings(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) 
     page.child(account)
         .child(panel("Game window", t).child(toggle(state, "override_window", "Choose the size, and what the launcher does", t))
             .child(bloodui.div().gap(12.0).child(setting(state, "window_width", "Width", "854", 150.0, t)).child(setting(state, "window_height", "Height", "480", 150.0, t)))
+            .child(if !std.os.linux() { toggle(state, "close_after_launch", if std.os.macos() { "Hide the launcher when the game starts" } else { "Minimize the launcher when the game starts" }, t) } else { bloodui.div() })
             .child(toggle(state, "quit_after_game_stop", "Quit the launcher when the game closes", t)))
         .child(panel("Server", t).child(toggle(state, "join_server_on_launch", "Join a server when the game starts", t)).child(setting(state, "join_server_address", "Address", "play.example.com", wide, t)))
         .child(panel("Play time", t).child(toggle(state, "show_game_time", "Show the play time", t))
@@ -144,6 +174,36 @@ fn settings(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) 
             .child(setting(state, "post_exit_command", "After it ends", "", wide, t))
             .child(sentence("These can use $$INST_NAME, $$INST_ID, $$INST_DIR, $$INST_MC_DIR and $$INST_JAVA.", muted)))
         .child(copy_or_delete(state, info, wide, t))
+}
+
+/// The pictures that are there already. One click takes one.
+priv fn gallery(state: LauncherState, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let shown = bloodui.div().flex_col().gap(6.0)
+    let line = bloodui.div().gap(6.0)
+    let fit = std.num.max((wide / 50.0).to_u64(), 1)
+    let count: u64 = 0
+    let paths = state.gallery()
+    for i in 0..paths.len() {
+        if state.icons.lookup(paths[i]) != .Some(true) { continue }
+        if count > 0 && count % fit == 0 { shown = shown.child(line); line = bloodui.div().gap(6.0) }
+        count += 1
+        line = line.child(bloodui.div().id(bloodui.ElementId.new("icon.pick.$i")).size(.Px(44.0), .Px(44.0)).flex_shrink_0().items_center().justify_center().rounded(6.0).border(1.0).border_color(hex_color(t.border)).cursor(.Pointer).hover(faded)
+            .child(bloodui.Img.new(paths[i].clone(), bloodui.size(bloodui.px(34.0), bloodui.px(34.0))).object_fit(.Contain)))
+    }
+    shown.child(line)
+}
+
+/// Adds rows of options to choose one from, each by its id, name and whether it's chosen. BloodUI doesn't wrap rows.
+fn options(move shown: bloodui.Div, rows: Vec<(str, str, bool)>, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let line = bloodui.div().gap(8.0)
+    let used: f32 = 0.0
+    for (id, name, chosen) in rows {
+        let room = name.char_count().to_f32() * 8.0 + 40.0
+        if used > 0.0 && used + room > wide { shown = shown.child(line); line = bloodui.div().gap(8.0); used = 0.0 }
+        used += room
+        line = line.child(option(id, name, chosen, t))
+    }
+    shown.child(line)
 }
 
 /// Marks the option that's chosen.
@@ -164,18 +224,13 @@ fn variables(state: LauncherState, wide: f32, t: industrialis.core.ThemeTokens) 
 
 fn group_panel(state: LauncherState, current: str, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
     let shown = panel("Group", t)
-    // BloodUI doesn't wrap rows.
-    let options = bloodui.div().gap(8.0)
-    let used: f32 = 0.0
+    let rows: Vec<(str, str, bool)> = []
     for g in 0..state.library.groups.len() {
         let group = state.library.groups[g]
         let name = if group.is_empty() { state.library.ungrouped_name.clone() } else { group.clone() }
-        let room = name.char_count().to_f32() * 8.0 + 40.0
-        if used > 0.0 && used + room > wide { shown = shown.child(options); options = bloodui.div().gap(8.0); used = 0.0 }
-        used += room
-        options = options.child(option("group.put.$g", name, group == current, t))
+        rows.push(("group.put.$g", name, group == current))
     }
-    shown = shown.child(options).child(bloodui.div().items_center().gap(8.0).child(text_field(state, GROUP_NEW, "New group", 320.0, t)).child(button("group.new", "Add", t)))
+    shown = options(shown, rows, wide, t).child(bloodui.div().items_center().gap(8.0).child(text_field(state, GROUP_NEW, "New group", 320.0, t)).child(button("group.new", "Add", t)))
     if state.group_note.is_empty() { shown } else { shown.child(paragraph(state.group_note, hex_color(t.destructive))) }
 }
 
@@ -206,7 +261,7 @@ fn mods(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> b
     if state.locked() { page = page.child(message("Mods can't be changed while the instance is in use.", hex_color(t.border), t)) }
     if !state.mods_note.is_empty() { page = page.child(message(state.mods_note, hex_color(t.destructive), t)) }
     page = page.child(panel("Add your own", t).child(sentence("Paste the path of a .jar or .zip file, or put files in the mods folder. The game gets them when it next starts, also after pack updates.", muted))
-        .child(bloodui.div().items_center().gap(8.0).child(text_field(state, MOD_PATH, "Path to a mod", std.num.clamp(width - 510.0, 160.0, 520.0), t)).child(button("mod.add", "Add", t)).child(button("mod.find", "Find mods", t))
+        .child(bloodui.div().items_center().gap(8.0).child(text_field(state, MOD_PATH, "Path to a mod", std.num.clamp(width - 620.0, 160.0, 520.0), t)).child(browse(state, MOD_PATH, t)).child(button("mod.add", "Add", t)).child(button("mod.find", "Find mods", t))
             .child(button("mod.folder", "Open mods folder", t)).child(button("mod.refresh", "Refresh", t))))
         .child(bloodui.div().pt(8.0).flex_shrink_0().child(text_field(state, MOD_SEARCH, "Search mods", 320.0, t)))
     page = page.child(bloodui.div().child(button("mod.packs", "Resource packs", t)))
@@ -260,7 +315,7 @@ fn packs(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> 
     if state.locked() { page = page.child(message("Resource packs can't be changed while the instance is in use.", hex_color(t.border), t)) }
     if !state.packs_note.is_empty() { page = page.child(message(state.packs_note, hex_color(t.destructive), t)) }
     if state.notes.lookup(INSTALL) is .Some(note) { page = page.child(message(note, hex_color(t.border), t)) }
-    page = page.child(panel("Add your own", t).child(bloodui.div().items_center().gap(8.0).child(text_field(state, PACK_PATH, "Path to a .zip file", std.num.clamp(width - 400.0, 160.0, 520.0), t)).child(button("pack.add", "Add", t))
+    page = page.child(panel("Add your own", t).child(bloodui.div().items_center().gap(8.0).child(text_field(state, PACK_PATH, "Path to a .zip file", std.num.clamp(width - 510.0, 160.0, 520.0), t)).child(browse(state, PACK_PATH, t)).child(button("pack.add", "Add", t))
         .child(button("pack.folder", "Open folder", t)).child(button("pack.refresh", "Refresh", t))))
     if state.packs.is_empty() { page = page.child(sentence("No resource packs here.", muted)) }
     for i in 0..state.packs.len() {
@@ -295,12 +350,47 @@ fn backups(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Di
         .child(bloodui.div().gap(8.0).pt(4.0).flex_shrink_0().child(button("backups.folder", "Open backups folder", t)).child(button("backups.refresh", "Refresh", t)))
     if !state.backups_note.is_empty() { page = page.child(message(state.backups_note, hex_color(t.destructive), t)) }
     if state.backups.is_empty() { page = page.child(sentence("No backups yet.", muted)) }
-    for found in state.backups {
-        page = page.child(bloodui.div().items_center().gap(12.0).px(14.0).h(.Px(MOD_ROW)).flex_shrink_0().rounded(6.0).bg(hex_color(t.card)).border(1.0).border_color(hex_color(t.border))
-            .child(sentence(found.name, hex_color(t.foreground))).child(bloodui.div().flex_1())
-            .child(label("${found.made} UTC", 12.0, .Normal, muted)).child(label(format_bytes(found.size_bytes), 12.0, .Normal, muted)))
+    let sends = state.drive.connected && state.is_on("backups_enabled")
+    for i in 0..state.backups.len() {
+        let found = state.backups[i]
+        let row = backup_row(found.name, "${found.made} UTC", found.size_bytes, t)
+        page = page.child(if sends && !state.cloud_busy { row.child(button("cloud.send.$i", "Send", t).h(.Px(28.0))) } else { row })
     }
-    page
+    page.child(cloud_backups(state, t))
+}
+
+fn backup_row(name: str, about: str, size: u64, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    bloodui.div().items_center().gap(12.0).px(14.0).h(.Px(MOD_ROW)).flex_shrink_0().rounded(6.0).bg(hex_color(t.card)).border(1.0).border_color(hex_color(t.border))
+        .child(sentence(name, hex_color(t.foreground))).child(bloodui.div().flex_1()).child(label(about, 12.0, .Normal, muted)).child(label(format_bytes(size), 12.0, .Normal, muted))
+}
+
+fn cloud_backups(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let shown = panel("In Google Drive", t)
+    if !state.drive.connected { return shown.child(sentence("Connect Google Drive in the launcher's settings to keep copies there.", muted)) }
+    if !state.settings_note.is_empty() { shown = shown.child(message(state.settings_note, hex_color(t.destructive), t)) }
+    shown = shown.child(toggle(state, "backups_enabled", "Send new backups of this instance", t)).child(setting(state, "backup_retention_override", "Backups to keep there", "${state.settings.backup_retention_limit}", 200.0, t))
+    if state.notes.lookup(CLOUD) is .Some(note) { shown = shown.child(paragraph(note, muted)) }
+    let known = state.cloud_of == state.editing
+    if known && state.cloud.is_empty() { shown = shown.child(sentence("Nothing there yet.", muted)) }
+    let failed = false
+    if known {
+        for i in 0..state.cloud.len() {
+            let found = state.cloud[i]
+            if state.removing == found.hash {
+                shown = shown.child(row_box(t).child(two_lines(found.name, "Delete it from Google Drive? A copy on this computer stays.", t)).child(button("cloud.confirm.$i", "Delete", t).border_color(hex_color(t.destructive))).child(button("cloud.keep", "Keep", t)))
+                continue
+            }
+            let day = found.made[0..std.num.min(found.made.len(), 16)].clone().replace("T", " ")
+            let row = backup_row(found.name, match found.status { .Stored => "$day UTC", .Waiting => "Waiting to be sent", .Failed { .. } => "Not sent" }, found.size_bytes, t)
+            if found.status is .Failed { why } { failed = true; shown = shown.child(row).child(paragraph(why, hex_color(t.destructive))); continue }
+            shown = shown.child(if state.cloud_busy || found.status != .Stored { row } else { row.child(button("cloud.fetch.$i", "Download", t).h(.Px(28.0))).child(button("cloud.delete.$i", "Delete", t).h(.Px(28.0))) })
+        }
+    }
+    if state.cloud_busy { return shown }
+    let buttons = bloodui.div().gap(8.0).child(button("cloud.list", "Refresh", t))
+    shown.child(if failed { buttons.child(button("cloud.retry", "Try again", t)) } else { buttons })
 }
 
 const LOG_HEAD: f32 = 60.0

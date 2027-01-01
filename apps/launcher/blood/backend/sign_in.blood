@@ -1,0 +1,318 @@
+/// Signs in to a Microsoft account, and keeps it signed in: the game's token is reused while it lasts and renewed after that.
+namespace industrialis.backend
+
+/// Prism Launcher's public Microsoft application ID, as the Rust launcher uses.
+const MSA_CLIENT_ID: str = "c36a9fb6-4f2a-41ff-90bd-ae7cc92031eb"
+const MSA_TOKEN_URL: str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
+const MSA_CODE_URL: str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/devicecode"
+const MSA_SCOPE: str = "scope=XboxLive.SignIn XboxLive.offline_access"
+pub const SIGN_IN_EXPIRED: str = "Your Microsoft sign-in has expired. Sign in with Microsoft again in Accounts."
+/// Minecraft limits how often one may sign in, so a token with this much life left is reused.
+const GAME_TOKEN_MIN_SECONDS: i64 = 3600
+
+/// What the player types in at `page`.
+@derive(Eq)
+pub struct SignInCode {
+    pub code: str
+    pub page: str
+    /// The one before was used up without signing in.
+    pub again: bool = false
+}
+
+struct WebAnswer {
+    status: u64
+    body: std.json.Value
+    /// The headers, when `include` asked for them.
+    head: str = ""
+}
+
+/// Sends one request, written as curl options, and answers whatever the server said.
+pub shareable service SafeWeb {
+    /// Without one it tries again, unless `retry` is 0.
+    fn ask(options: Vec<(str, str)>) -> WebAnswer fails { BackendError }
+    /// Saves a file of at most `limit` bytes. The caller checks that it's the right one.
+    fn download(url: str, path: str, limit: u64) fails { BackendError }
+}
+
+/// Runs the system's curl, since Blood's own TLS hasn't been audited and these requests hold sign-in tokens, or bring a
+/// program to run. They go through its input because other programs can read a command line.
+pub layer SafeWeb.Curl: SafeWeb needs { std.sys.Process, std.sys.Clock } {
+    fn ask(options: Vec<(str, str)>) -> WebAnswer fails { BackendError } {
+        let tries: u64 = 3
+        let seconds: u64 = 30
+        for (name, _) in options { if name == "retry" { tries = 1 }; if name == "max-time" { seconds = 900 } }
+        for attempt in 1..tries + 1 {
+            if (try run_curl(curl_config(options), seconds + 10)) is .Ok(output) { if parse_answer(output) is .Some(answer) { return answer } }
+            if attempt < tries { std.sys.Clock.sleep(std.time.Duration { ns: 500000000 * attempt.to_i64() }) }
+        }
+        fail BackendError { message: "Could not reach ${web_host(options)}. Check your internet connection and try again." }
+    }
+    fn download(url: str, path: str, limit: u64) fails { BackendError } {
+        let options: Vec<(str, str)> = [("url", url.clone()), ("location", "true"), ("proto-redir", "=https"), ("max-filesize", "$limit"), ("output", path.clone()), ("max-time", "900")]
+        let said = run_curl(curl_config(options), 910) catch { _ => fail BackendError { message: "Could not download $url." } }
+        if !said.trim().ends_with("200") { fail BackendError { message: "Could not download $url. Check your internet connection and try again." } }
+    }
+}
+
+priv fn curl_config(options: Vec<(str, str)>) -> str {
+    let out = "silent\nproto = \"=https\"\nmax-time = 30\nuser-agent = \"IndustrialisLauncher\"\nwrite-out = \"\\n%{http_code}\"\n"
+    for (name, value) in options {
+        let quoted = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
+        out = "$out$name = \"$quoted\"\n"
+    }
+    out
+}
+
+priv fn web_host(options: Vec<(str, str)>) -> str {
+    for (name, value) in options { if name == "url" { let parts = value.split("/"); if parts.len() > 2 { return parts[2].clone() } } }
+    "the server"
+}
+
+priv fn run_curl(config: str, seconds: u64) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    // shortcut: expects Windows on C:, since background work can't read the environment; look it up at startup once
+    // someone has it elsewhere
+    // `-q` keeps the user's own curl settings out.
+    run_quietly(if std.os.windows() { "C:\\Windows\\System32\\curl.exe" } else { "/usr/bin/curl" }, ["-q", "-K", "-"], config, seconds)?.stdout
+}
+
+/// Runs a program that gets `input` and whose errors nobody sees.
+priv fn run_quietly(program: str, args: Vec<str>, input: str, seconds: u64) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    cmd.timeout_ns = seconds * 1000000000
+    // Detached, so Windows opens no console window for it.
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+    if (try std.sys.IoChild.write_all(mut child, std.bytes.of_str(input).view_of())) is .Err(e) { std.sys.IoChild.abort(move child); fail e }
+    std.sys.IoChild.close(move child)?
+}
+
+/// The body, then the HTTP status on a line of its own. `.None` when no server answered.
+priv fn parse_answer(output: str) -> Option<WebAnswer> {
+    let lines = output.trim().split("\n")
+    let last = lines[lines.len() - 1].trim()
+    let status: u64 = 0
+    for i in 0..last.len() { if !is_digit(last.byte(i)) || status > 999 { return .None }; status = status * 10 + (last.byte(i) - 48).to_u64() }
+    if status < 100 { return .None }
+    let raw = output.trim()
+    let rest = raw[0..raw.len() - lines[lines.len() - 1].len()].clone()
+    let head = ""
+    // A server may send word before its answer, with headers of its own.
+    while rest.starts_with("HTTP/") {
+        let end = rest.find("\r\n\r\n") catch { std.NotFound => break }
+        head = rest[0..end].clone()
+        rest = rest[end + 4..rest.len()].clone()
+    }
+    let body = std.json.Value.parse(rest.trim()) catch { _ => .Null }
+    .Some(WebAnswer { status, body, head })
+}
+
+/// The token the game needs for `account`.
+priv fn game_token(paths: LauncherPaths, account: Account) -> str needs { std.sys.Fs, std.sys.Clock, SafeWeb, LaunchLog } fails { BackendError } {
+    if account.offline { return "0" }
+    let row: std.json.Value = .Null
+    for found in account_rows(paths)? { if text_at(found, ["id"]) == .Some(account.id.clone()) { row = found.clone() } }
+    if row.get_view("minecraft_entitlement") is .Some(owned) {
+        if owned.get_view("can_play_minecraft") is .Some(can) { if can.as_bool() == .Some(false) { fail BackendError { message: "This Microsoft account does not own Minecraft Java Edition." } } }
+    }
+    if account.username.is_empty() || account.uuid.is_empty() { fail BackendError { message: "This Microsoft account has no Minecraft profile yet. Set a username in the official launcher first." } }
+    let now = (now_ms() / 1000).to_i64()
+    if row.get_view("yggdrasil_token") is .Some(saved) {
+        let expires = if saved.get_view("expires_at") is .Some(at) { at.as_i64() ?? 0 } else { 0 }
+        if expires - now > GAME_TOKEN_MIN_SECONDS { if text_at(row, ["yggdrasil_token", "token"]) is .Some(token) { if !token.is_empty() { return token } } }
+    }
+    let .Some(refresh) = text_at(row, ["msa_token", "refresh_token"]) else { fail BackendError { message: SIGN_IN_EXPIRED } }
+    LaunchLog.line("Renewing your Microsoft sign-in…")
+    let changes = renew(refresh, now)?
+    save_sign_in(paths, account.id, changes)?
+    text_at(changes, ["yggdrasil_token", "token"]) ?? ""
+}
+
+/// Fails with what the server said about the problem, never the whole answer, which could hold a token.
+priv fn refused(step: str, answer: WebAnswer) -> BackendError {
+    if answer.status == 429 { return BackendError { message: "Minecraft is limiting sign-ins. Wait a minute and try again." } }
+    let why = text_at(answer.body, ["error"]) ?? text_at(answer.body, ["Message"]) ?? ""
+    BackendError { message: "$step failed (HTTP ${answer.status}${if why.is_empty() { "" } else { ", $why" }})." }
+}
+
+priv fn ask_json(url: str, body: std.json.Value) -> WebAnswer needs { SafeWeb } fails { BackendError } {
+    SafeWeb.ask([("url", url.clone()), ("header", "Content-Type: application/json"), ("header", "Accept: application/json"), ("header", "x-xbl-contract-version: 1"), ("data-raw", body.encode())])?
+}
+
+priv fn ask_minecraft(path: str, token: str) -> WebAnswer needs { SafeWeb } fails { BackendError } {
+    SafeWeb.ask([("url", "https://api.minecraftservices.com/$path"), ("header", "Authorization: Bearer $token")])?
+}
+
+priv fn fields(pairs: Vec<(str, std.json.Value)>) -> std.json.Value {
+    let o = std.json.object()
+    for (key, value) in pairs { o.push(key, value.clone()) }
+    o.finish()
+}
+
+/// One Xbox step: its token as it's saved, and the user hash that goes with it.
+priv fn xbox_token(step: str, url: str, party: str, properties: std.json.Value) -> (std.json.Value, str, str) needs { SafeWeb } fails { BackendError } {
+    let answer = ask_json(url, fields([("Properties", properties.clone()), ("RelyingParty", text(party)), ("TokenType", text("JWT"))]))?
+    let hash = ""
+    if answer.body.get_view("DisplayClaims") is .Some(claims) {
+        if claims.get_view("xui") is .Some(users) { if users.to_owned() is .List { items } { if items.len() > 0 { hash = text_at(items[0], ["uhs"]) ?? "" } } }
+    }
+    let token = text_at(answer.body, ["Token"]) ?? ""
+    if token.is_empty() || hash.is_empty() {
+        let reason = match number_at(answer.body, "XErr") ?? 0 {
+            2148916233 => "This Microsoft account has no Xbox profile. Create one at https://www.xbox.com first."
+            2148916235 => "Xbox Live is unavailable in your region."
+            2148916236 | 2148916237 => "This account needs adult verification on Xbox Live."
+            2148916238 => "This account is a child account and must be added to a family."
+            _ => refused(step, answer).message
+        }
+        fail BackendError { message: reason }
+    }
+    let until = std.time.parse_rfc3339(text_at(answer.body, ["NotAfter"]) ?? "") catch { std.Malformed { .. } => std.time.Timestamp { ns: 0 } }
+    (fields([("token", text(token)), ("expires_at", std.json.Value.from_i64(until.ns / 1000000000)), ("extra", fields([("uhs", text(hash))]))]), token, hash)
+}
+
+/// Signs in to a Microsoft account and saves it. `show` gets the code to type in at Microsoft, and maybe a second one.
+pub fn sign_in(paths: LauncherPaths, show: |SignInCode| -> ()) -> Account needs { std.sys.Fs, std.sys.Clock, std.sys.Random, SafeWeb, LaunchLog } fails { BackendError } {
+    for again in [false, true] {
+        LaunchLog.line("Asking Microsoft for a code…")
+        let asked = SafeWeb.ask([("url", MSA_CODE_URL), ("data-urlencode", "client_id=$MSA_CLIENT_ID"), ("data-urlencode", MSA_SCOPE)])?
+        let .Some(device) = text_at(asked.body, ["device_code"]) else { fail refused("Asking Microsoft for a code", asked) }
+        let .Some(code) = text_at(asked.body, ["user_code"]) else { fail refused("Asking Microsoft for a code", asked) }
+        let named = text_at(asked.body, ["verification_uri"]) ?? ""
+        // It's handed to the system to open, so nothing but a web page.
+        let page = if named.starts_with("https://") { named } else { "https://www.microsoft.com/link" }
+        LaunchLog.line("Open $page and enter the code $code")
+        show(SignInCode { code, page, again })
+        let .Some(signed) = await_sign_in(device, asked.body)? else { continue }
+        LaunchLog.line("Signing in to Minecraft…")
+        return add_sign_in(paths, game_sign_in(signed, "", (now_ms() / 1000).to_i64())?)?
+    }
+    fail BackendError { message: "Microsoft closed the code before the launcher received the sign-in. Check your internet connection, VPN or proxy, then try again." }
+}
+
+/// Asks until the player has typed the code in. `.None` when it's used up: an answer that got lost can't be had again.
+priv fn await_sign_in(device: str, asked: std.json.Value) -> Option<WebAnswer> needs { std.sys.Clock, SafeWeb, LaunchLog } fails { BackendError } {
+    let until = now_ms() + (number_at(asked, "expires_in") ?? 900) * 1000
+    let pause = std.num.max(number_at(asked, "interval") ?? 5, 1u64)
+    while now_ms() < until {
+        for _ in 0..pause * 4 {
+            if LaunchLog.closing() { fail BackendError { message: "The launcher was closed." } }
+            std.sys.Clock.sleep(std.time.Duration { ns: 250000000 })
+        }
+        let answer = SafeWeb.ask([
+            ("url", MSA_TOKEN_URL), ("data-urlencode", "client_id=$MSA_CLIENT_ID"), ("data-urlencode", "device_code=$device")
+            ("data-urlencode", "grant_type=urn:ietf:params:oauth:grant-type:device_code")
+        ])?
+        if text_at(answer.body, ["access_token"]) is .Some(_) { return .Some(answer) }
+        match text_at(answer.body, ["error"]) ?? "" {
+            "authorization_pending" => {}
+            "slow_down" => pause += 5
+            "invalid_grant" => return .None
+            "expired_token" => break
+            "access_denied" | "authorization_declined" => fail BackendError { message: "The sign-in was turned down at Microsoft." }
+            _ => fail refused("Microsoft sign-in", answer)
+        }
+    }
+    fail BackendError { message: "The code expired before it was entered. Try again." }
+}
+
+/// A new account becomes the default. Signing in again keeps the account's id, which the settings refer to.
+priv fn add_sign_in(paths: LauncherPaths, changes: std.json.Value) -> Account needs { std.sys.Fs, std.sys.Random } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = account_rows(paths)?
+    let player = text_at(changes, ["minecraft_profile", "id"]) ?? ""
+    let new_id = std.Uuid.v4() catch { std.os.Errno { .. } => fail BackendError { message: "The system has no random numbers." } }
+    let id = new_id.text()
+    let at = rows.len()
+    for i in 0..rows.len() {
+        if parse_account(rows[i]) is .Some(known) { if at == rows.len() && !known.offline && !player.is_empty() && known.uuid == player { at = i; id = known.id.clone() } }
+    }
+    let row = with_fields(fields([("format_version", std.json.Value.from_u64(3)), ("account_type", text("msa")), ("id", text(id))]), changes)
+    let added = at == rows.len()
+    if !added { rows[at] = with_fields(rows[at], row) } else { rows.push(row.clone()) }
+    write_document(accounts_path(paths), .List { items: rows.items })?
+    let accounts = load_accounts(paths)?
+    let _ = change_launcher_settings(paths) { mut settings =>
+        let known = false
+        if !added { for account in accounts { if settings.account_id() == .Some(account.id.clone()) { known = true } } }
+        if !known { settings.default_account_id = .Some(id.clone()); settings.active_account_id = .None }
+    }?
+    let .Some(account) = parse_account(row) else { fail BackendError { message: "Could not save the account." } }
+    account
+}
+
+priv fn renew(refresh: str, now: i64) -> std.json.Value needs { SafeWeb } fails { BackendError } {
+    let signed = SafeWeb.ask([
+        ("url", MSA_TOKEN_URL), ("data-urlencode", "client_id=$MSA_CLIENT_ID"), ("data-urlencode", "refresh_token=$refresh")
+        ("data-urlencode", "grant_type=refresh_token"), ("data-urlencode", MSA_SCOPE)
+    ])?
+    if text_at(signed.body, ["access_token"]) is .None {
+        fail if text_at(signed.body, ["error"]) == .Some("invalid_grant") { BackendError { message: SIGN_IN_EXPIRED } } else { refused("Microsoft sign-in", signed) }
+    }
+    game_sign_in(signed, refresh, now)?
+}
+
+/// Everything in the saved account that signing in changes. `refresh` stays if `signed` brings no newer one.
+priv fn game_sign_in(signed: WebAnswer, refresh: str, now: i64) -> std.json.Value needs { SafeWeb } fails { BackendError } {
+    let msa = text_at(signed.body, ["access_token"]) ?? ""
+    let (user, user_token, _) = xbox_token("Xbox sign-in", "https://user.auth.xboxlive.com/user/authenticate", "http://auth.xboxlive.com",
+        fields([("AuthMethod", text("RPS")), ("SiteName", text("user.auth.xboxlive.com")), ("RpsTicket", text("d=$msa"))]))?
+    let tokens: Vec<std.json.Value> = [text(user_token)]
+    let (services, services_token, hash) = xbox_token("Xbox authorization", "https://xsts.auth.xboxlive.com/xsts/authorize", "rp://api.minecraftservices.com/",
+        fields([("SandboxId", text("RETAIL")), ("UserTokens", .List { items: tokens.items })]))?
+
+    let identity = "XBL3.0 x=$hash;$services_token"
+    let game = ask_json("https://api.minecraftservices.com/launcher/login", fields([("xtoken", text(identity)), ("platform", text("PC_LAUNCHER"))]))?
+    if text_at(game.body, ["access_token"]) is .None && (game.status == 408 || game.status == 429 || game.status >= 500 || text_at(game.body, ["error"]) == .Some("FORBIDDEN")) {
+        game = ask_json("https://api.minecraftservices.com/authentication/login_with_xbox", fields([("identityToken", text(identity))]))?
+    }
+    let .Some(token) = text_at(game.body, ["access_token"]) else { fail refused("Minecraft sign-in", game) }
+
+    let licence = ask_minecraft("entitlements/license?requestId=00000000-0000-0000-0000-000000000000", token)?
+    if licence.status < 200 || licence.status > 299 { fail refused("Checking that you own Minecraft", licence) }
+    let owns = false
+    let can_play = false
+    if licence.body.get_view("items") is .Some(items) {
+        if items.to_owned() is .List { items: products } {
+            for i in 0..products.len() {
+                let name = text_at(products[i], ["name"]) ?? ""
+                if name == "product_minecraft" || name == "game_minecraft" { owns = true; can_play = true }
+                if name == "product_game_pass_pc" { can_play = true }
+            }
+        }
+    }
+    let profile = ask_minecraft("minecraft/profile", token)?
+    if profile.status != 404 && (profile.status < 200 || profile.status > 299) { fail refused("Reading your Minecraft profile", profile) }
+
+    let changes: Vec<(str, std.json.Value)> = [
+        ("msa_token", fields([("access_token", text(msa)), ("refresh_token", text(text_at(signed.body, ["refresh_token"]) ?? refresh)), ("expires_at", std.json.Value.from_i64(now + (number_at(signed.body, "expires_in") ?? 3600).to_i64()))]))
+        ("user_token", user), ("mojangservices_token", services)
+        ("yggdrasil_token", fields([("token", text(token)), ("expires_at", std.json.Value.from_i64(now + (number_at(game.body, "expires_in") ?? 86400).to_i64()))]))
+        ("minecraft_entitlement", fields([("owns_minecraft", .Bool { value: owns }), ("can_play_minecraft", .Bool { value: can_play })]))
+    ]
+    if text_at(profile.body, ["id"]) is .Some(_) { changes.push(("minecraft_profile", profile.body.clone())) }
+    fields(changes)
+}
+
+/// `changes` over `raw`, at every level.
+priv fn with_fields(raw: std.json.Value, changes: std.json.Value) -> std.json.Value {
+    let .Object { keys: new_keys, values: new_values } = changes else { return changes.clone() }
+    let .Object { keys, values } = raw else { return changes.clone() }
+    let out = std.json.object()
+    for i in 0..keys.len() { out.push(keys[i], if changes.get_view(keys[i]) is .Some(new) { with_fields(values[i], new.to_owned()) } else { values[i].clone() }) }
+    for i in 0..new_keys.len() { if raw.get_view(new_keys[i]) is .None { out.push(new_keys[i], new_values[i]) } }
+    out.finish()
+}
+
+/// Puts the new tokens in the saved account; the other accounts, and fields this version doesn't know, stay.
+priv fn save_sign_in(paths: LauncherPaths, id: str, changes: std.json.Value) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let rows = account_rows(paths)?
+    for i in 0..rows.len() {
+        if text_at(rows[i], ["id"]) != .Some(id.clone()) { continue }
+        rows[i] = with_fields(rows[i], changes)
+        return write_document(accounts_path(paths), .List { items: rows.items })?
+    }
+    fail BackendError { message: "The account was removed while signing in. Add it again in Accounts." }
+}

@@ -137,7 +137,7 @@ priv fn run_broker(path: str, dir: str) needs { std.sys.Fs, std.sys.Env, std.sys
 priv fn now_ms() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / 1000000).to_u64() }
 
 /// Starts the broker and waits until the game runs. Answers the game's number and id.
-priv fn spawn_game(request: GameRequest, dir: str) -> (u32, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { BackendError } {
+priv fn spawn_game(request: GameRequest, dir: str) -> (u32, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Kernel } fails { BackendError } {
     let path = std.path.join(dir, "request.json")
     write_document(path, request.to_json())?
     let started = try spawn_broker(path, dir)
@@ -146,13 +146,37 @@ priv fn spawn_game(request: GameRequest, dir: str) -> (u32, str) needs { std.sys
     started?
 }
 
-priv fn spawn_broker(path: str, dir: str) -> (u32, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { BackendError } {
+/// What the broker left: the game, or `.Some(.None)` and the `problem`. `.None` while there's nothing yet.
+priv fn broker_answer(dir: str, mut problem: str) -> Option<Option<(u32, str)>> needs { std.sys.Fs } {
+    if is_file(std.path.join(dir, "ready.json")) {
+        if (try read_object(std.path.join(dir, "ready.json"))) is .Ok(.Some(doc)) { return .Some(.Some(((number_at(doc, "pid") ?? 0).to_u32(), text_at(doc, ["creation_id"]) ?? ""))) }
+        return .Some(.None)
+    }
+    let told: Option<str> = try { std.sys.Fs.read_text(std.path.join(dir, "startup-error.json"))? }
+    let .Some(raw) = told else { return .None }
+    problem = raw.trim().replace("\"", "")
+    .Some(.None)
+}
+
+priv fn spawn_broker(path: str, dir: str) -> (u32, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Kernel } fails { BackendError } {
     let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail BackendError { message: "Could not find this program's own file." } }
+    if start_apart(program, [BROKER_FLAG.clone(), path.clone()]) is .Some(pid) {
+        let problem = "Game broker exited before game startup"
+        let id = creation_id(pid) ?? ""
+        for _ in 0..1200 {
+            // Asked first, so that an answer written just before it ended still counts.
+            let running = is_running(pid, id)
+            match broker_answer(dir, mut problem) { .Some(.Some(game)) => return game, .Some(.None) => break, .None => {} }
+            if !running { break }
+            std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
+        }
+        fail BackendError { message: problem }
+    }
+    // shortcut: where a Windows job forbids leaving it, the game ends with the job; start the broker through WMI, as the
+    // Rust launcher did, if anyone runs into that
     let cmd = std.sys.command(program)
     std.sys.arg(mut cmd, BROKER_FLAG)
     std.sys.arg(mut cmd, path)
-    // shortcut: stays in the Windows job this launcher runs in, so a terminal or tool that ends its whole job on closing
-    // also ends the game; leave the job, as the Rust launcher does, before this ships
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
     let broker = std.sys.spawn_io(cmd, options) catch { e => fail BackendError { message: "Could not start the game broker: $e" } }
     let answer: Option<(u32, str)> = .None
@@ -160,14 +184,7 @@ priv fn spawn_broker(path: str, dir: str) -> (u32, str) needs { std.sys.Fs, std.
     // Half a minute.
     for _ in 0..1200 {
         let ended: Option<Option<std.sys.Exit>> = try { broker.try_wait()? }
-        if is_file(std.path.join(dir, "ready.json")) {
-            if (try read_object(std.path.join(dir, "ready.json"))) is .Ok(found) {
-                if found is .Some(doc) { answer = .Some(((number_at(doc, "pid") ?? 0).to_u32(), text_at(doc, ["creation_id"]) ?? "")) }
-            }
-            break
-        }
-        let told: Option<str> = try { std.sys.Fs.read_text(std.path.join(dir, "startup-error.json"))? }
-        if told is .Some(raw) { problem = raw.trim().replace("\"", ""); break }
+        match broker_answer(dir, mut problem) { .Some(found) => { answer = found; break }, .None => {} }
         if ended != .Some(.None) { break }
         std.sys.Clock.sleep(std.time.Duration { ns: 25000000 })
     }

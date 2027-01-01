@@ -1,10 +1,10 @@
 import { spawnSync, execFileSync } from "node:child_process";
-import { copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readCargoVersion, validateVersion } from "./launcher-version.mjs";
-import { collectDistributionNotices } from "./notices.mjs";
-import { verifyWindowsRuntime, verifyWindowsSigningEffect, windowsPackageEnvironment } from "./windows-runtime.mjs";
+import { readBuild, validateVersion } from "./launcher-version.mjs";
+import { collectNotices } from "./notices.mjs";
+import { verifyWindowsRuntime, verifyWindowsSigningEffect, STATIC_RUNTIME } from "./windows-runtime.mjs";
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = path.join(repo, "apps/launcher");
@@ -21,7 +21,7 @@ function option(name) {
 const skipBuild = args.includes("--skip-build");
 const channel = option("--channel") ?? "preview";
 if (!["preview", "nightly", "stable"].includes(channel)) throw new Error("Channel must be preview, nightly or stable");
-if (channel === "stable" && skipBuild) throw new Error("Stable packaging requires compiling the stable-updates feature; --skip-build is not allowed");
+if (channel === "stable" && skipBuild) throw new Error("Stable packaging requires compiling the launcher; --skip-build is not allowed");
 const replacement = args.includes("--replacement") || channel === "stable";
 const windowsInstaller =
   {
@@ -47,14 +47,13 @@ if (
   throw new Error("INDUSTRIALIS_WINDOWS_SIGNER must be the absolute path to a PowerShell signer script");
 }
 const version = validateVersion(JSON.parse(await readFile(path.join(app, "package.json"), "utf8")).version);
-const cargo = await readFile(path.join(app, "crates/app/Cargo.toml"), "utf8");
-if (readCargoVersion(cargo) !== version) throw new Error("Cargo/package versions differ; run launcher-version.mjs");
+const build = await readBuild(app);
+if (build.version !== version) throw new Error("package.json and the Blood files name different versions; run launcher-version.mjs");
 if (
   ![
     ["win32", "x64"],
     ["linux", "x64"],
     ["darwin", "arm64"],
-    ["darwin", "x64"],
   ].some(([os, arch]) => process.platform === os && process.arch === arch)
 )
   throw new Error("Supported builds: Windows x64, Linux x64, macOS arm64");
@@ -63,42 +62,38 @@ function run(command, parameters, cwd = app, env = process.env) {
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`${command} failed with exit ${result.status}`);
 }
-if (!skipBuild)
-  run(
-    "cargo",
-    [
-      "build",
-      "--release",
-      "--locked",
-      "--jobs",
-      "1",
-      "-p",
-      "industrialis-app",
-      ...(process.platform === "darwin" ? ["--target", "aarch64-apple-darwin"] : []),
-      "--features",
-      channel === "stable" ? "stable-updates" : "packaged-updates",
-    ],
-    app,
-    process.platform === "win32" ? windowsPackageEnvironment(process.env) : process.env,
-  );
 if (option("--binary") && !skipBuild) throw new Error("--binary requires --skip-build (packaging smoke tests only)");
-const releaseDir = process.platform === "darwin" ? "target/aarch64-apple-darwin/release" : "target/release";
-const binary = path.resolve(option("--binary") ?? path.join(app, releaseDir, process.platform === "win32" ? "industrialis.exe" : "industrialis"));
-if (!(await stat(binary)).isFile()) throw new Error("Launcher executable not found");
-if (process.platform === "win32") verifyWindowsRuntime(await readFile(binary));
-await mkdir(out, { recursive: true });
+const executable = process.platform === "win32" ? "industrialis.exe" : "industrialis";
+const releaseDir = path.join(app, "target/release");
 await mkdir(path.join(app, "target/package-staging"), { recursive: true });
 const staging = await mkdtemp(path.join(app, "target/package-staging/build-"));
-const triple = { win32: "x86_64-pc-windows-msvc", darwin: "aarch64-apple-darwin", linux: "x86_64-unknown-linux-gnu" }[process.platform];
-const metadata = JSON.parse(
-  execFileSync(
-    "cargo",
-    ["metadata", "--locked", "--offline", "--format-version", "1", "--filter-platform", triple, "--manifest-path", path.join(app, "Cargo.toml")],
-    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-  ),
-);
+if (!skipBuild) {
+  await mkdir(releaseDir, { recursive: true });
+  // Without this it needs a processor from 2013 or later.
+  const env = { ...process.env, BLOOD_CPU: "generic" };
+  if (process.platform === "win32") env.LINK = STATIC_RUNTIME;
+  const blood = path.join(app, "blood");
+  run("blood", ["pkg", "fetch"], blood, env);
+  run("blood", ["build", "--release", "industrialis.app.main", "-o", path.join(releaseDir, executable)], blood, env);
+}
+const binary = path.resolve(option("--binary") ?? path.join(releaseDir, executable));
+if (!(await stat(binary)).isFile()) throw new Error("Launcher executable not found");
+if (process.platform === "win32") verifyWindowsRuntime(await readFile(binary));
+if (process.platform === "linux" && !skipBuild) {
+  // Blood leaves out what it finds no headers for, and the launcher would have no window or no text.
+  const linked = execFileSync("ldd", [binary], { encoding: "utf8" });
+  const missing = ["libwayland-client", "libxkbcommon", "libxcb-randr", "libharfbuzz", "libfontconfig", "libfreetype"].filter((name) => !linked.includes(name));
+  if (!(await readFile(binary)).includes("wgpu-core")) missing.push("wgpu-native");
+  if (missing.length) throw new Error(`The launcher was built without ${missing.join(", ")}; see "Build on Linux" in apps/launcher/README.md`);
+}
+await mkdir(out, { recursive: true });
+// On Windows Blood's licenses are beside its bin folder, elsewhere beside the program its link leads to.
+const program = await realpath(execFileSync(process.platform === "win32" ? "where" : "which", ["blood"], { encoding: "utf8" }).split(/\r?\n/)[0]);
 const notices = path.join(staging, "THIRD_PARTY_NOTICES.txt");
-await writeFile(notices, await collectDistributionNotices(metadata, app));
+await writeFile(notices, await collectNotices(path.join(path.dirname(program), process.platform === "win32" ? ".." : "."), app));
+// The pictures the launcher draws. Its name is unique, because the installer deletes the folder as a whole.
+const assets = path.join(staging, "industrialis-assets");
+await cp(path.join(app, "assets"), assets, { recursive: true, filter: (file) => !file.endsWith(".icns") });
 const license = path.join(app, "LICENSE");
 const ps = (s) => `'${s.replaceAll("'", "''")}'`;
 if (process.platform === "win32") {
@@ -120,6 +115,7 @@ if (process.platform === "win32") {
     await copyFile(packagedBinary, path.join(portable, "industrialis.exe"));
     await copyFile(notices, path.join(portable, "THIRD_PARTY_NOTICES.txt"));
     await copyFile(license, path.join(portable, "LICENSE"));
+    await cp(assets, path.join(portable, "industrialis-assets"), { recursive: true });
     await writeFile(
       path.join(portable, "README.txt"),
       `Industrialis Launcher ${version}\r\nPortable builds use manual launcher updates. Instances/settings use the normal app-data directory.\r\n`,
@@ -136,7 +132,8 @@ if (process.platform === "win32") {
       `/DAPPVERSION=${version}`,
       `/DBINARY=${packagedBinary}`,
       `/DOUTFILE=${installer}`,
-      `/DICONFILE=${path.join(app, "crates/app/assets/icon.ico")}`,
+      `/DICONFILE=${path.join(app, "blood/app/icon.ico")}`,
+      `/DASSETS=${assets}`,
       `/DNOTICEFILE=${notices}`,
       `/DLICENSEFILE=${license}`,
       ...(windowsSigner ? [`/DSIGN_WINDOWS_ARTIFACT=${signingScript}`] : []),
@@ -157,9 +154,10 @@ if (process.platform === "win32") {
   await mkdir(path.join(contents, "Resources"));
   await copyFile(binary, path.join(contents, "MacOS/industrialis"));
   run("chmod", ["+x", path.join(contents, "MacOS/industrialis")]);
-  await copyFile(path.join(app, "crates/app/assets/icon.icns"), path.join(contents, "Resources/icon.icns"));
+  await copyFile(path.join(app, "assets/icon.icns"), path.join(contents, "Resources/icon.icns"));
   await copyFile(notices, path.join(contents, "Resources/THIRD_PARTY_NOTICES.txt"));
   await copyFile(license, path.join(contents, "Resources/LICENSE"));
+  await cp(assets, path.join(contents, "Resources/industrialis-assets"), { recursive: true });
   await copyFile(notices, path.join(distribution, "THIRD_PARTY_NOTICES.txt"));
   await writeFile(
     path.join(contents, "Info.plist"),
@@ -193,15 +191,16 @@ if (process.platform === "win32") {
   await copyFile(binary, path.join(folder, "industrialis"));
   await copyFile(notices, path.join(folder, "THIRD_PARTY_NOTICES.txt"));
   await copyFile(license, path.join(folder, "LICENSE"));
+  await cp(assets, path.join(folder, "industrialis-assets"), { recursive: true });
   run("chmod", ["+x", path.join(folder, "industrialis")]);
-  await copyFile(path.join(app, "crates/app/assets/brand.png"), path.join(folder, "icon.png"));
+  await copyFile(path.join(app, "assets/brand.png"), path.join(folder, "icon.png"));
   await writeFile(
     path.join(folder, "industrialis-launcher.desktop"),
     `[Desktop Entry]\nType=Application\nName=Industrialis Launcher\nExec=industrialis %u\nIcon=industrialis-launcher\nCategories=Game;\nTerminal=false\n${replacement ? "MimeType=x-scheme-handler/industrialislauncher;\n" : ""}`,
   );
   await writeFile(
     path.join(folder, "README.txt"),
-    `Industrialis Launcher ${version}\nRun ./industrialis. Requires a graphical desktop, Vulkan or OpenGL drivers, Fontconfig, X11 or Wayland libraries. Launcher updates are manual.\nIf an older Mesa software driver shows a black window, try: VK_DRIVER_FILES=/dev/null VK_ICD_FILENAMES=/dev/null LIBGL_ALWAYS_SOFTWARE=1 ./industrialis\nDesktop installation: put this directory on PATH, install icon.png as industrialis-launcher, and copy industrialis-launcher.desktop to ~/.local/share/applications/. ${replacement ? "Register it with: xdg-mime default industrialis-launcher.desktop x-scheme-handler/industrialislauncher" : "Preview desktop files do not register the original launcher protocol."}\n`,
+    `Industrialis Launcher ${version}\nRun ./industrialis. Requires a graphical desktop, a Vulkan driver, curl, and the Fontconfig, FreeType, HarfBuzz, xkbcommon, XCB and Wayland libraries. Launcher updates are manual.\nDesktop installation: put this directory on PATH, install icon.png as industrialis-launcher, and copy industrialis-launcher.desktop to ~/.local/share/applications/. ${replacement ? "Register it with: xdg-mime default industrialis-launcher.desktop x-scheme-handler/industrialislauncher" : "Preview desktop files do not register the original launcher protocol."}\n`,
   );
   run("tar", ["-czf", path.join(out, "IndustrialisLauncher-linux-x64.tar.gz"), "-C", staging, "industrialis-launcher"]);
 }

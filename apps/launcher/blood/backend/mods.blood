@@ -191,8 +191,18 @@ pub fn open_launcher_folder(paths: LauncherPaths) needs { std.sys.Fs, std.sys.Pr
 
 priv fn open_folder(dir: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } {
     std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $dir." } }
+    show(native_path(dir))?
+}
+
+/// Shows a web page in the player's browser.
+pub fn open_page(url: str) needs { std.sys.Process } fails { BackendError } {
+    if !url.starts_with("https://") { fail BackendError { message: "Could not open $url." } }
+    show(url)?
+}
+
+priv fn show(what: str) needs { std.sys.Process } fails { BackendError } {
     let cmd = std.sys.command(if std.os.windows() { "explorer.exe" } else if std.os.linux() { "xdg-open" } else { "open" })
-    std.sys.arg(mut cmd, native_path(dir))
+    std.sys.arg(mut cmd, what)
     // Explorer reports a failure even when it worked.
-    let _ = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not open $dir." } }
+    let _ = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not open $what." } }
 }

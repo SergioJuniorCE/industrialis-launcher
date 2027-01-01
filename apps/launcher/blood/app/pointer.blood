@@ -1,0 +1,223 @@
+/// What the mouse does besides clicking: the right button's menu, dragging instances to another place, files dropped on
+/// the window and the window's own buttons. Also choosing files.
+namespace industrialis.app
+
+const MENU_WIDTH: f32 = 224.0
+const MENU_ROW: f32 = 32.0
+/// How far the mouse moves before a press becomes a drag.
+const DRAG_START: f32 = 6.0
+
+/// The menu of the right mouse button, where it was opened. Choosing a row does what a click on its id does.
+pub struct Menu { pub x: f32, pub y: f32, pub rows: Vec<(str, str)> }
+
+@derive(Copy)
+pub struct MousePlace { pub x: f32 = 0.0, pub y: f32 = 0.0 }
+
+/// What's being dragged, by its id.
+pub struct Drag { pub id: str, pub name: str, pub x: f32, pub y: f32 }
+
+/// The instance a card is for.
+priv fn LauncherState.card_of(state: LauncherState, element: str) -> Option<u64> {
+    for i in 0..state.library.instances.len() { if element == "instance.$i" { return .Some(i) } }
+    .None
+}
+
+priv fn LauncherState.file_of(state: LauncherState, element: str) -> Option<u64> {
+    for i in 0..state.files.len() { if element == "file.open.$i" { return .Some(i) } }
+    .None
+}
+
+/// Opens the menu for what the mouse is over.
+pub fn LauncherState.open_menu(mut state: LauncherState, width: f32, height: f32) {
+    let over = state.over.clone()
+    let rows: Vec<(str, str)> = []
+    if over.starts_with("field.") || over.starts_with("file.line.") {
+        if over != "field.${state.focus}" && !(over.starts_with("file.line.") && state.focus == FILE_LINE) { let _ = state.click(over) }
+        if state.focus.is_empty() { return }
+        rows = [("menu.cut", "Cut"), ("menu.copy", "Copy"), ("menu.paste", "Paste"), ("menu.all", "Select all")]
+    } else if state.card_of(over) is .Some(i) {
+        state.selected = i
+        let info = state.library.instances[i]
+        match state.games.lookup(info.id) { .Some(.Running) => rows.push(("home.play", "Stop")), .None => rows.push(("home.play", "Play")), _ => {} }
+        for (id, name) in [("home.settings", "Settings"), ("home.mods", "Mods"), ("home.files", "Files"), ("home.backups", "Backups"), ("home.log", "Log")] { rows.push((id.clone(), name.clone())) }
+        if state.can_update(info) { rows.push(("home.update", "Change version")) }
+        rows.push(("library.star", if state.is_favorite(info.id) { "Remove star" } else { "Star" }))
+        rows.push(("menu.folder", "Open folder"))
+        if state.games.lookup(info.id) is .None && !state.install_busy { rows.push(("menu.duplicate", "Copy")); rows.push(("menu.delete", "Delete…")) }
+    } else if state.file_of(over) is .Some(i) {
+        state.menu_file = if state.files_dir.is_empty() { state.files[i].name.clone() } else { "${state.files_dir}/${state.files[i].name}" }
+        rows.push((over, "Open"))
+        if !state.files[i].folder { if state.files[i].editable { rows.push(("menu.window", "Open in its own window")) }; rows.push(("menu.editor", "Open in another editor")) }
+        for (id, name) in [("menu.relative", "Copy relative path"), ("menu.absolute", "Copy full path"), ("menu.show", "Show in its folder")] { rows.push((id.clone(), name.clone())) }
+    } else if state.tab == .Instances {
+        for g in 0..state.library.groups.len() {
+            if over != "group.fold.$g" { continue }
+            rows.push((over.clone(), if state.library.folded.contains(state.library.groups[g]) { "Unfold" } else { "Fold" }))
+            rows.push(("group.rename.$g", "Rename"))
+            if !state.library.groups[g].is_empty() { rows.push(("group.delete.$g", "Delete")) }
+        }
+        rows.push(("install.open", "New instance"))
+        rows.push(("prism.open", "Import from Prism"))
+    } else if state.tab == .Log { rows = [("log.copy", "Copy the log")] }
+    if rows.is_empty() { state.menu = .None; return }
+    // All of it in the window.
+    let at = state.pointer
+    state.menu = .Some(Menu { x: std.num.max(0.0, std.num.min(at.x, width - MENU_WIDTH - 8.0)), y: std.num.max(0.0, std.num.min(at.y, height - rows.len().to_f32() * MENU_ROW - 20.0)), rows })
+}
+
+/// The rows that no button does.
+fn LauncherState.click_menu(mut state: LauncherState, name: str) -> bool {
+    let id = if state.selected < state.library.instances.len() { state.library.instances[state.selected].id.clone() } else { "" }
+    match name {
+        "cut" => state.clipboard = .Some(.Cut)
+        "copy" => state.clipboard = .Some(.Copy)
+        "paste" => state.clipboard = .Some(.Paste)
+        "all" => if state.focus == FILE_LINE { state.select_file() } else { state.field.select_all() }
+        "folder" => state.action = .Some(.OpenGameFolder { id, dir: "" })
+        "duplicate" => { if !state.click("home.settings") { return false }; return state.click("instance.copy") }
+        "delete" => { if !state.click("home.settings") { return false }; state.reveal = COPY_NAME.clone(); return state.click("instance.delete") }
+        "relative" => { state.to_copy = .Some(state.menu_file.clone()) }
+        "window" => state.action = .Some(.UseFile { id: state.editing.clone(), path: state.menu_file.clone(), step: .Window })
+        "editor" => state.action = .Some(.UseFile { id: state.editing.clone(), path: state.menu_file.clone(), step: .Edit })
+        "absolute" => state.action = .Some(.UseFile { id: state.editing.clone(), path: state.menu_file.clone(), step: .Path })
+        "show" => state.action = .Some(.UseFile { id: state.editing.clone(), path: state.menu_file.clone(), step: .Show })
+        _ => {}
+    }
+    true
+}
+
+/// Follows the mouse. Whether there's something new to show.
+pub fn LauncherState.move_mouse(mut state: LauncherState, x: f32, y: f32, over: str, held: bool) -> bool {
+    state.pointer = MousePlace { x, y }
+    let changed = state.over != over
+    state.over = over.clone()
+    if !held { let dragged = state.drag.is_some(); state.drag = .None; return changed || dragged }
+    if state.drag is .None && state.tab == .Instances && state.pressed_at is .Some(from) {
+        let away = std.num.max(std.num.max(x - from.x, from.x - x), std.num.max(y - from.y, from.y - y))
+        if away > DRAG_START && state.card_of(state.pressed) is .Some(i) {
+            let info = state.library.instances[i]
+            state.drag = .Some(Drag { id: info.id.clone(), name: info.display_name(), x, y })
+        }
+    } else if state.drag is .Some(drag) { state.drag = .Some(Drag { x, y, ..drag.clone() }) }
+    changed || state.drag.is_some()
+}
+
+/// The left button goes up over `name`. Whether that was a click on it that places a caret still has to follow.
+pub fn LauncherState.release(mut state: LauncherState, name: str) -> bool {
+    let same = state.pressed == name
+    let in_text = state.pressed.starts_with("file.line.")
+    state.pressed = ""
+    if state.drop_dragged() { return false }
+    // The editor took the line when the button went down, and text may be selected since, also over other lines.
+    if in_text { return false }
+    let _ = state.click(if same { name } else { "" })
+    same
+}
+
+/// Lets go of what's dragged: on a card it takes that place, on a group it goes last. Whether there was anything.
+pub fn LauncherState.drop_dragged(mut state: LauncherState) -> bool {
+    let .Some(drag) = state.drag.clone() else { return false }
+    state.drag = .None
+    if state.card_of(state.over) is .Some(i) {
+        let target = state.library.instances[i]
+        if target.id != drag.id { state.action = .Some(.Group { change: .Place { id: drag.id, group: target.group.clone(), at: target.id.clone() } }) }
+        return true
+    }
+    for g in 0..state.library.groups.len() { if state.over == "group.fold.$g" { state.action = .Some(.Group { change: .Place { id: drag.id.clone(), group: state.library.groups[g].clone(), at: "" } }) } }
+    true
+}
+
+/// Mods and resource packs go to the instance whose screen is open, or else the selected one; a picture becomes its icon.
+pub fn LauncherState.drop_files(mut state: LauncherState, paths: Vec<str>) {
+    if paths.is_empty() { return }
+    let mods = [path.clone() for path in paths if path.lower().ends_with(".jar") || path.lower().ends_with(".litemod")]
+    let packs = [path.clone() for path in paths if path.lower().ends_with(".zip")]
+    let about = state.tab == .Settings || state.tab == .Mods || state.tab == .FindMods || state.tab == .Packs || state.tab == .Files || state.tab == .Backups || state.tab == .Log
+    if about { for i in 0..state.library.instances.len() { if state.library.instances[i].id == state.editing { state.selected = i } } }
+    if state.selected >= state.library.instances.len() { state.said = "Make an instance first, then drop files on it."; return }
+    if mods.is_empty() && packs.is_empty() {
+        if state.tab == .Settings && !state.locked() { state.action = .Some(.SetIcon { id: state.editing.clone(), path: paths[0].clone() }) } else { state.said = "Drop mods (.jar) or resource packs (.zip) here." }
+        return
+    }
+    // Takes the screen there, so it's seen where they went.
+    if mods.is_empty() && state.tab != .Packs { let _ = state.click("home.mods"); let _ = state.click("mod.packs") }
+    if !mods.is_empty() && state.tab != .Mods { let _ = state.click("home.mods") }
+    if state.locked() { state.said = "The instance is in use, so nothing was added."; return }
+    let both = !mods.is_empty() && !packs.is_empty()
+    state.action = .Some(if mods.is_empty() { .AddPack { id: state.editing.clone(), paths: packs } } else { .AddMod { id: state.editing.clone(), paths: mods } })
+    if both { state.said = "Only the mods were added. Drop the resource packs on their own." }
+}
+
+/// The field a file dialog is for: its title, the files it shows, and whether several can be taken. No endings ask for a folder.
+pub fn picker_of(field: str) -> (str, Vec<str>, bool) {
+    match field {
+        "mod_path" => ("Choose mods", ["jar", "litemod"], true)
+        "pack_path" => ("Choose resource packs", ["zip"], true)
+        "icon_path" => ("Choose a picture", ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"], false)
+        "background_path" => ("Choose a picture", ["png", "jpg", "jpeg", "webp", "bmp"], false)
+        "prism_dir" => ("Choose Prism's folder", [], false)
+        _ => if std.os.windows() { ("Choose java.exe or javaw.exe", ["exe"], false) } else { ("Choose the java program", ["*"], false) }
+    }
+}
+
+/// Takes in what was chosen, as if it had been typed and the button beside it pressed.
+pub fn LauncherState.picked(mut state: LauncherState, field: str, paths: Vec<str>) {
+    if paths.is_empty() || !state.can_edit(field) { return }
+    let id = state.editing.clone()
+    let path = paths[0].clone()
+    match field {
+        "mod_path" => state.action = .Some(.AddMod { id, paths: paths.clone() })
+        "pack_path" => state.action = .Some(.AddPack { id, paths: paths.clone() })
+        "icon_path" => state.action = .Some(.SetIcon { id, path })
+        "java_path" => state.change_setting("java_path", .Str { value: path })
+        "launcher_java" => state.action = .Some(.UseJava { path })
+        _ => {
+            state.texts.insert(field.clone(), path)
+            let _ = state.click(if field == PRISM_DIR { "prism.look" } else { "background.set" })
+        }
+    }
+}
+
+/// What the window is dressed in: [[dress_window]] does it again when this changes.
+pub fn LauncherState.dress(state: LauncherState) -> (industrialis.core.WindowMaterial, bool) { (state.settings.window_material, state.settings.light) }
+
+/// Whether the launcher can close. Text that isn't saved is shown first, and asked about.
+pub fn LauncherState.may_close(mut state: LauncherState) -> bool {
+    let .Some(file) = state.file.clone() else { return true }
+    if !file.changed() { return true }
+    state.editing = file.id.clone()
+    state.tab = .Files
+    state.removing = file.path.clone()
+    state.leaving = true
+    false
+}
+
+fn browse(state: LauncherState, field: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let shown = button("pick.$field", "Browse…", t)
+    if state.can_edit(field) { shown } else { shown.opacity(0.5) }
+}
+
+/// The window's buttons, where the launcher has its own title bar. [[window_part]] knows where they are.
+fn window_buttons(t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let ink = hex_color(t.foreground)
+    bloodui.div().flex_shrink_0().child(window_button("window.minimize").child(bloodui.div().w(.Px(10.0)).h(.Px(1.5)).bg(ink)))
+        .child(window_button("window.maximize").child(bloodui.div().size(.Px(10.0), .Px(10.0)).border(1.0).border_color(ink)))
+        .child(window_button("window.close").child(glyph("x", 15.0, ink)))
+}
+
+priv fn window_button(id: str) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).items_center().justify_center().w(.Px(WINDOW_BUTTONS / 3.0)).h(.Px(TOOLBAR_HEIGHT)).cursor(.Pointer).hover(faded)
+}
+
+fn menu_over(menu: Menu, width: f32, height: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let list = bloodui.div().absolute().left(.Px(menu.x)).top(.Px(menu.y)).w(.Px(MENU_WIDTH)).flex_col().p(6.0).rounded(8.0).bg(hex_color(t.card)).border(1.0).border_color(hex_color(t.border))
+    for i in 0..menu.rows.len() {
+        list = list.child(bloodui.div().id(bloodui.ElementId.new("menu.row.$i")).items_center().px(10.0).w_full().h(.Px(MENU_ROW)).flex_shrink_0().rounded(5.0).cursor(.Pointer).hover(faded)
+            .child(label(menu.rows[i].1, 13.0, .Normal, hex_color(t.foreground))))
+    }
+    bloodui.div().id(bloodui.ElementId.new("menu.away")).absolute().left(.Px(0.0)).top(.Px(0.0)).size(.Px(width), .Px(height)).child(list)
+}
+
+fn dragged_over(drag: Drag, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().absolute().left(.Px(drag.x + 12.0)).top(.Px(drag.y + 12.0)).items_center().px(12.0).h(.Px(34.0)).rounded(6.0).bg(hex_color(t.primary)).child(label(drag.name, 13.0, .Semibold, hex_color(t.primary_foreground)))
+}

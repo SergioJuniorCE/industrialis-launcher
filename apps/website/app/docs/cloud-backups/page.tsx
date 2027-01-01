@@ -33,11 +33,11 @@ const setupSteps = [
   },
   {
     title: "Connect the launcher",
-    body: "Open Launcher Settings → Backups, paste the client ID, choose Save ID, then Connect. In the browser, sign in with the Google account where you want to store your backups.",
+    body: "Open Settings → Google Drive backups, paste the client ID, then choose Connect. In the browser, sign in with the Google account where you want to store your backups.",
   },
   {
     title: "Enable each instance",
-    body: "Open Instance Settings → General and turn on Cloud backups. Stable files in that instance's backups folder are uploaded automatically.",
+    body: "Open the instance's Backups screen and turn on Send new backups of this instance. Stable files in that instance's backups folder are uploaded automatically.",
   },
 ] as const;
 

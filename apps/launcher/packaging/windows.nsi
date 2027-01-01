@@ -200,6 +200,13 @@ extract:
 !ifdef LICENSEFILE
   File /oname=LICENSE "${LICENSEFILE}"
 !endif
+!ifdef ASSETS
+  ; Only the launcher's own pictures are in this folder.
+  RMDir /r "$INSTDIR\industrialis-assets"
+  SetOutPath "$INSTDIR\industrialis-assets"
+  File /r "${ASSETS}\*.*"
+  SetOutPath "$INSTDIR"
+!endif
 !ifndef SMOKE_TEST
   WriteRegStr HKCU "${APP_REGKEY}" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "Industrialis Launcher"
@@ -250,6 +257,7 @@ extract:
       Delete "$LegacyDir\Uninstall.exe"
       Delete "$LegacyDir\THIRD_PARTY_NOTICES.txt"
       Delete "$LegacyDir\LICENSE"
+      RMDir /r "$LegacyDir\industrialis-assets"
       RMDir "$LegacyDir"
     ${EndIf}
   ${EndIf}
@@ -278,6 +286,7 @@ app_already_removed:
   Delete "$INSTDIR\${LEGACY_INSTALL_MARKER}"
   Delete "$INSTDIR\THIRD_PARTY_NOTICES.txt"
   Delete "$INSTDIR\LICENSE"
+  RMDir /r "$INSTDIR\industrialis-assets"
   Delete "$INSTDIR\Uninstall.exe"
 !ifndef SMOKE_TEST
   ReadRegStr $R0 HKCU "${APP_REGKEY}" "InstallDir"

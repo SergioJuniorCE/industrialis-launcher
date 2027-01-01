@@ -1,5 +1,7 @@
 # Replacement acceptance and source removal
 
+> This is the record of the earlier Rust launcher, which was replaced by the one in [blood/](blood/README.md). File paths, commands and results here are about that version.
+
 ## Stable cutover authorized 2026-10-17
 
 The owner explicitly chose **Replace Electron in stable**, accepting the remaining

@@ -16,9 +16,16 @@ test "a config profile is saved, and applied as far as the pack has its settings
             save_profiles(profile(), [ConfigProfile { name: "Mine", edits }])?
             put("/p/instances/a/.minecraft/config/a.cfg", "x=1\ny=1\n")?
             put("/p/instances/a/persistent-minecraft/config/a.cfg", "y=1\n")?
-            assert apply_profile(profile(), "a", "Mine")?.starts_with("Mine: 2 of 4 ")
+            let (said, undo) = apply_profile(profile(), "a", "Mine")?
+            assert said.starts_with("Mine: 2 of 4 ")
             assert text_of("/p/instances/a/.minecraft/config/a.cfg") == "x=2\ny=2\n" && text_of("/p/instances/a/persistent-minecraft/config/a.cfg") == "y=2\n"
             assert load_instance(profile(), "a")?.settings.config_profile == .Some("Mine")
+            put("/p/instances/a/persistent-minecraft/config/a.cfg", "y=3\n")?
+            assert (try undo_profile(profile(), undo)) is .Err(_) && text_of("/p/instances/a/.minecraft/config/a.cfg") == "x=2\ny=2\n"
+            put("/p/instances/a/persistent-minecraft/config/a.cfg", "y=2\n")?
+            undo_profile(profile(), undo)?
+            assert text_of("/p/instances/a/.minecraft/config/a.cfg") == "x=1\ny=1\n" && text_of("/p/instances/a/persistent-minecraft/config/a.cfg") == "y=1\n"
+            assert load_instance(profile(), "a")?.settings.config_profile is .None
             for bad in ["../x", "/x", "C:/x", "a\\b", ""] { assert (try save_profiles(profile(), [ConfigProfile { name: "Bad", edits: [ConfigEdit { file: bad.clone(), key: "k", value: "" }] }])) is .Err(_) }
             assert (try save_profiles(profile(), [ConfigProfile { name: "A", edits: [] }, ConfigProfile { name: "a ", edits: [] }])) is .Err(_)
             assert (try apply_profile(profile(), "a", "Gone")) is .Err(_) && load_profiles(profile())?[0].name == "Mine"

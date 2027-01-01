@@ -145,28 +145,18 @@ are untouched by preference/account/group edits.
 
 ## Save ownership
 
-`backend/profile_owner.rs` acquires cross-process ownership before Launcher startup
-reads (which can also prune PID state). The guard outlives the backend runtime.
-CLI commands that can write acquire operation ownership; read-only inspection
-remains available while a launcher runs. A second launcher signals the owner and
-exits. Launcher polls the activation signal on the UI executor and activates or
-restores its existing window. Signals received during startup wait for window
-creation. On Windows the Rust client identifies the owner PID, calls
-[`AllowSetForegroundWindow`](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-allowsetforegroundwindow),
-then requests activation. OS foreground policy can still restrict focus.
+`backend/profile_owner.blood` claims the profile before anything in it is read, and
+keeps the claim until the launcher ends. CLI commands that write claim it too;
+ones that only read work while a launcher runs. On Windows a second launcher brings
+the open window to the front and ends.
 
 Ownership is the exclusive binding of a loopback TCP listener, released by the
 kernel on process exit or crash. The canonical profile path (with Windows prefix,
 separator and case normalization) is hashed with SHA-256. The first two hash bytes
-select a port in 20000–39999; the complete hash identifies the profile in bounded
-128-byte messages. The protocol accepts only probe/focus requests and replies with
-owner kind/PID; it never carries credentials, deep links or profile documents.
-An occupied endpoint that cannot identify the profile blocks startup/writes;
-there is no alternate-port fallback that could admit a second writer. Independent
-profiles can rarely collide on a port and fail closed. Requests have bounded
-timeouts. This is an ownership mechanism, not an access-control boundary against
-unrelated tools editing files directly. See the primary API reference:
-[Rust TCP listener](https://doc.rust-lang.org/std/net/struct.TcpListener.html).
+select a port in 20000–39999. An occupied port blocks startup and writes; there is
+no other port to fall back to, which could let in a second writer. Independent
+profiles can rarely collide on a port and fail closed. This is not protection
+against unrelated tools editing the files directly.
 
 Only launcher processes that implement this protocol participate; the listener is
 released on normal exit or crash. Verification of physical minimized-window focus
@@ -222,41 +212,11 @@ and F28 work.
 
 ## Verification boundaries
 
-`crates/backend/tests/profile_persistence.rs` creates a legacy-shaped profile
-with synthetic current/legacy credentials, copies it, edits the copy, and checks
-preservation of extension fields and untouched resource bytes. It also covers
-concurrent preferences/default/removal/group operations, corrupt documents and
-failed account-default writes. Backend tests exercise simultaneous readers,
-read-only and Windows sharing failures, retry and caller cancellation. A Launcher
-pointer/close test exercises failure retention, the Retry button and saved values.
-
-Run from `apps/launcher`:
-
-```sh
-cargo test --workspace --locked --offline
-cargo build -p industrialis-app --locked --offline
-```
-
-These are fixture and Windows checks. Synthetic copies are test fixtures only;
-copying a real profile is not part of the product.
-`cargo run -p industrialis-cli -- verify-profile` reads the existing profile in place
-and reports counts/read issues without writing files or printing credentials.
-macOS/Linux runtime paths and permissions, existing encrypted cloud credentials
-and crash/power-loss rehearsal still need verification. Cloud support must consume
-the existing credential store without reauthentication (F16).
-The mutex alone does not lock other processes; the ownership endpoint protects the
-current Launcher and CLI entry points. Do not run write rehearsals against live profiles.
-
-Process ownership is covered by backend tests and the CLI/app process examples:
-
-```sh
-cargo build -p industrialis-cli -p industrialis-app -p industrialis-backend --bin industrialis-cli --example profile_owner --example profile_ownership_smoke --locked --offline
-```
-
-The separate app example links the same app source without replacing a running
-development executable. Tests cover competing writers, read-only inspection,
-activation handoff, simultaneous launches, graceful/forced-exit release and
-unrecognized endpoints. Full physical foreground behavior is not proven by IPC tests.
+`blood test backend`, from `apps/launcher/blood`, covers saving without losing unknown
+fields, damaged files staying as they are, failed writes and groups.
+`industrialis-cli verify-profile` reads the existing profile in place and reports
+counts and problems without writing files or printing credentials. Power loss while
+saving hasn't been rehearsed. Don't try out writes on your own profile.
 
 ## Game lifetime and shutdown
 

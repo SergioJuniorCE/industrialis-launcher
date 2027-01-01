@@ -1,0 +1,1104 @@
+/// What the config preset `aditya` puts into an instance, by path inside `.minecraft`. The same
+/// files the Rust launcher had.
+namespace industrialis.backend
+
+priv const PRESET_FILES: [(str, str); 9] = [
+    ("config/salisarcana.cfg", r##"# Configuration file
+
+general {
+    # Check for new versions of Salis Arcana on startup [default: true]
+    B:enableversionChecking=true
+}
+
+
+modules {
+    # Fixes for miscellaneous Thaumcraft addons. [default: true]
+    B:"Enable addons group"=true
+
+    # Fixes for bugs in TC4 [default: true]
+    B:"Enable bugfixes group"=true
+
+    # Helper and admin commands. [default: true]
+    B:"Enable commands group"=true
+
+    # Features and enhancements for Thaumcraft [default: true]
+    B:"Enable enhancements group"=true
+
+    # Integrations and compatibility with other mods. [default: true]
+    B:"Enable mod_integrations group"=true
+
+    # Additional configuration options for Thaumcraft [default: true]
+    B:"Enable thaumcraft_configuration group"=true
+}
+
+
+"##)
+    ("config/salisarcana/addons.cfg", r##"# Configuration file
+
+automagy {
+    # Prevents a crash when using the Automagy boiler with fake players, like Autonomous Activators. [default: true]
+    B:automagyBoilerFakePlayer=true
+}
+
+
+"##)
+    ("config/salisarcana/bugfixes.cfg", r##"# Configuration file
+
+general {
+    # Saves additional NBT data to the advanced alchemical furnace for more consistent behavior. [default: true]
+    B:advAlchemicalFurnaceSaveNbt=true
+
+    # Allows players to craft after the wand in the GUI runs out of vis and is recharged by a Vis Charge Relay. [default: true]
+    B:arcaneWorkbenchAllowRechargeCrafting=true
+
+    # Causes each Arcane Workbench to keep a cache of the last valid recipe, massively improving the performance of bulk crafts & the GUI. [default: true]
+    B:arcaneWorkbenchCache=true
+
+    # When performing a mundane crafting recipe in an Arcane Workbench, it will pretend to be a normal crafting table when sending the Forge event. Prevents the Spellbinding Cloth item duplication glitch. [default: true]
+    B:arcaneWorkbenchForgeEventBridge=true
+
+    # Fixes ghost items being crafted in the arcane workbench after the wand runs out of vis during a shift-click craft. [default: true]
+    B:arcaneWorkbenchGhostItemFix=true
+
+    # Prevents bugs related to multiple players opening an Arcane Workbench's GUI at the same time. [default: true]
+    B:arcaneWorkbenchMultiContainer=true
+
+    # Prevent Banners from dropping items when broken in Creative. [default: true]
+    B:bannerNoCreativeDrops=true
+
+    # Causes the banner to give the actual banner item when pick-block is used, instead of giving a Crimson Cult Banner. Also fixes the icon of the banner in WAILA. [default: true]
+    B:bannerPickBlock=true
+
+    # Applying patterns to banners will only consume the essentia, and not the phial in which it is stored. [default: true]
+    B:bannerReturnPhials=true
+
+    # Which metadata values of BlockCosmeticSolid are considered beacon base blocks. Default: 4 (Thaumium Block).
+    I:beaconBlockMetadataValues <
+        4
+     >
+
+    # Fixes several crashes with invalid candle metadata [default: true]
+    B:candleMetadataCrash=true
+
+    # Prevents the "Vis in Wand" GUI when the wand is held from showing impossible bars when the wand holds impossible amounts of vis. [default: true]
+    B:clampWandOverlayVis=true
+
+    # Thaumcraft will correctly insert items into inventories - prevents double-counting slots when testing for space and allows insertion of items into an empty slot of the other side of a double chest. [default: true]
+    B:correctItemInsertion=true
+
+    # Adds a safety check in case of a fake player not being castable to EntityPlayerMP. [default: true]
+    B:crimsonRitesFakePlayerCheck=true
+
+    # Prevent multiple Crucibles from melting/crafting the same item entity in the same tick. [default: true]
+    B:crucibleDeadItemDupe=true
+
+    # Prevents eldritch crabs, all taintacles, and thaumic slimes from attacking during their death animation. [default: true]
+    B:deadMobsDontAttack=true
+
+    # Prevent large item stacks from partially dissolving into aspects if the Crucible runs out of water while crafting. [default: true]
+    B:earlyTerminateCrucibleCraft=true
+
+    # Requires the spark blocks left behind by Wand Focus: Shock with the Earth Shock upgrade to have a solid block beneath them to exist. [default: true]
+    B:earthShockRequireSolidGround=true
+
+    # Enable beaconBlockMetadataValues? [default: true]
+    B:enableBeaconBlockMetadataValues=true
+
+    # Fixes a bug where you couldn't break blocks if you were holding the equal trade focus item. [default: true]
+    B:equalTradeBreaksBlocks=true
+
+    # Thaumcraft will correctly save ethereal bloom counters to disk, preventing the growth animation from looping on relog and stopping the cleanse timer from restarting. [default: true]
+    B:etherealBloomSaveNBT=true
+
+    # Causes the upgraded vis cost of Wand Focus: Excavation to be dependent solely on the applied upgrade rather than which upgrade loaded first in any game session. [default: true]
+    B:excavationFocusDeterministicCost=true
+
+    # Use a larger packet for sending the ID of the focus upgrade being selected, allowing the use of focus upgrade IDs > 127 on multiplayer servers. [default: true]
+    B:extendUpgradeFocusPacket=true
+
+    # Arcane Keys will now save the dimension and the creator of the key when linked to a warded object, and will check those values before granting permission. [default: true]
+    B:extraSecureArcaneKeys=true
+
+    # Fixes numerous bugs related to collision boxes & block bounds, including glitchiness when standing on Essentia Reservoirs & falling through Old Urns & Abandoned Crates while mining them. [default: true]
+    B:fixBlockBoundsAlterations=true
+
+    # Make all messages displayed get localized on the client. [default: true]
+    B:fixClientSideLocalization=true
+
+    # Fixes several recipes to work with EFR versions of blocks, like trapdoors, if EFR is installed [default: true]
+    B:fixEFRRecipes=true
+
+    # Fixes a bug where some GUIs would render the wrong aspects when shifting over a slot. Also improves the performance of this overlay. [default: true]
+    B:fixInventoryAspects=true
+
+    # Prevent Node ticking code from triggering constant chunk loading on the server. [default: true]
+    B:fixNodeTriggeringChunkLoading=true
+
+    # Fix Thaumcraft's particle engine leaking the world instance [default: true]
+    B:fixParticleEngineLeak=true
+
+    # Fix Thaumcraft's tile entity renderers leaking the world instance [default: true]
+    B:fixTESRWorldLeak=true
+
+    # Fix a world object memory leak in the TeleporterThaumcraft class [default: true]
+    B:fixTeleporterThaumcraftLeak=true
+
+    # Fix Thaumcraft's tree generators leaking the world instance [default: true]
+    B:fixTreeGenWorldLeak=true
+
+    # Prevents players from putting on conflicting or out-of-order upgrades onto a focus by swapping the focus being modified during the upgrade process. [default: true]
+    B:focalManipulatorForbidSwaps=true
+
+    # Golems equipped with Dart Launchers & Visors will be able to cause player kills using their darts. [default: true]
+    B:golemVisorAffectDartLauncher=true
+
+    # When right-clicking a Research Note made from Knowledge Fragments, will not generate a research note you already have in your inventory. [default: true]
+    B:hiddenResearchCheckInventory=true
+
+    # Fixes a smelting duplication glitch with the Infernal Furnace [default: true]
+    B:infernalFurnaceDupeFix=true
+
+    # Calculate infusion stabilizers with integer math instead of floating-point math. This eliminates a rounding error that sometimes makes an infusion altar slightly less stable than it should be. Also corrects a logic error causing the Infusion Matrix to check the wrong coordinates for a symmetrical stabilizer. [default: true]
+    B:integerInfusionMatrixMath=true
+
+    # Add a safety check to several Thaumcraft items to prevent crashes when creating those items with invalid metadata. [default: true]
+    B:itemMetadataFix=true
+
+    # Prevent Warded Jars and Node in a Jar from dropping items when broken in Creative. [default: true]
+    B:jarNoCreativeDrops=true
+
+    # Causes Warded Jars and Node in a Jar to create an item with the current contents of the jar when pick-block is used. Also fixes the WAILA tooltip for those blocks. [default: true]
+    B:jarPickBlock=true
+
+    # Prevent warp sounds from blasting out your eardrums when you obtains lots of warp in an instant. [default: true]
+    B:muteExcessiveWarpSounds=true
+
+    # Fixes a theoretical bug where, if billions of bosses were spawned, only the golem boss would be able to spawn. [default: true]
+    B:negativeBossSpawnCount=true
+
+    # Unloaded nodes will regenerate based on game time, not real life time. [default: true]
+    B:nodesRechargeInGameTime=true
+
+    # Nodes will remember being drained, preventing rapidly loading, draining, then unloading nodes exploiting nodes' catch-up recharging. [default: true]
+    B:nodesRememberBeingDrained=true
+
+    # Prevents useful airy blocks (nodes, energized nodes, and the blocks of the Outer Lands boss room door) from being replaced by buckets with liquid. [default: true]
+    B:preventBlockAiryFluidReplacement=true
+
+    # Prevent players from disassembling golems that have already been killed in order to duplicate their held item. [default: true]
+    B:preventGolemDropDuplication=true
+
+    # Prevent wands with invalid foci NBT (from uninstalling add-ons, for example) from crashing the game. [default: true]
+    B:preventInvalidFociOnWands=true
+
+    # Fixes an issue with ores where they don't get rendered as normal blocks, not allowing you to push a redstone signal through them. [default: true]
+    B:renderRedstoneFix=true
+
+    # Runed Stone (shock traps in Outer Lands) will not attempt to shock players in Creative Mode. [default: true]
+    B:runedStoneIgnoreCreative=true
+
+    # Fixes a crash with invalid shard metadata [default: true]
+    B:shardMetadataCrash=true
+
+    # Allows Thaumcraft crystal clusters to be harvested with Silk Touch, preventing them from dropping as shards. [default: true]
+    B:silkTouchCrystalClusters=true
+
+    # Non-vertical silverwood logs will be correctly named "Silverwood Log" in WAILA. [default: true]
+    B:silverwoodLogCorrectName=true
+
+    # Reduce the burn time of Thaumcraft's greatwood and silverwood slabs to match that of Minecraft's wooden slabs. [default: true]
+    B:slabBurnTimeFix=true
+
+    # Runic Matrices which are too stable will not fly far out from the center of the multiblock. [default: true]
+    B:stableRunicMatrixAnimation=true
+
+    # Fixes a graphical error where focus effects would appear below the tip of a staff. [default: true]
+    B:staffFocusEffectFix=true
+
+    # Check the infusion matrix's center item more strictly. Prevents an exploit with infusion enchanting. [default: true]
+    B:strictInfusionMatrixInputChecks=true
+
+    # Fixes some possible bugs caused by multiple players interacting with a Thaumatorium at the same time. [default: true]
+    B:thaumatoriumMultiContainer=true
+
+    # Remove gold coins from the gold nugget ore dictionary. [default: false]
+    B:unOredictGoldCoin=false
+
+    # Prevents wand items from crashing everything when they contain a component which hasn't been registered by any mod. [default: true]
+    B:unknownWandComponentSupport=true
+
+    # Biome changes will correctly update the color of grass in chunks without needing a block to change. [default: true]
+    B:updateBiomeColorRendering=true
+
+    # Makes certain upgraded foci (ex. Wand Focus: Fire with Fireball upgrade) spend the upgraded vis cost rather than the default. [default: true]
+    B:upgradedFocusVisCost=true
+
+    # Use Forge's fishing lists to determine what a fishing golem catches. [default: true]
+    B:useForgeFishingLists=true
+
+    # Adds a safety check to prevent warp effects from trying to send packets to fake players. [default: true]
+    B:warpFakePlayerCheck=true
+}
+
+
+tools {
+    # Allows the pickaxe of the core to correctly detect vanilla lapis ore.
+    # 
+    # Fixes a bug with the pickaxe of the core that caused it to rely on the damage value of a block's dropped item to
+    # identify a block instead of its in-world metadata when scanning for ores. [default: true]
+    B:detectLapisOre=true
+
+    # Works around limitation with Forge that prevents the pickaxe of the core fom detecting lit redstone ore by treating it
+    # as identical to regular redstone ore. [default: true]
+    B:detectLitRedstoneOre=true
+
+    # Fixes an oversight with the Pickaxe of the Core that prevents it from displaying detected ores with no aspects. [default: true]
+    B:detectZeroAspectBlocks=true
+}
+
+
+"##)
+    ("config/salisarcana/commands.cfg", r##"# Configuration file
+
+##########################################################################################################
+# create_node
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-create-node | Create a node at specified coordinates, optionally with specified brightness, type, and aspects.
+##########################################################################################################
+
+create_node {
+    # Secondary names that refer to this command. [default: [create-node]]
+    S:aliases <
+        create-node
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 2]
+    I:permissionLevel=2
+}
+
+
+##########################################################################################################
+# forget_aspect
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-forget-aspect | Forget one or more aspects from a player's knowledge.
+##########################################################################################################
+
+forget_aspect {
+    # Secondary names that refer to this command. [default: [forget-aspect]]
+    S:aliases <
+        forget-aspect
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 2]
+    I:permissionLevel=2
+}
+
+
+##########################################################################################################
+# forget_research
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-forget-research | Remove one or more research item's from a player's knowledge.
+##########################################################################################################
+
+forget_research {
+    # Secondary names that refer to this command. [default: [forget-research]]
+    S:aliases <
+        forget-research
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 2]
+    I:permissionLevel=2
+}
+
+
+##########################################################################################################
+# forget_scanned
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-forget-scanned | Remove entries from a player's list of scanned things
+##########################################################################################################
+
+forget_scanned {
+    # Secondary names that refer to this command. [default: [forget-scanned]]
+    S:aliases <
+        forget-scanned
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 2]
+    I:permissionLevel=2
+}
+
+
+##########################################################################################################
+# help
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-help | Get help information about Salis Arcana's commands.
+##########################################################################################################
+
+help {
+    # Secondary names that refer to this command. [default: [arcana-help]]
+    S:aliases <
+        arcana-help
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 0]
+    I:permissionLevel=0
+}
+
+
+##########################################################################################################
+# infusion_symmetry
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-infusion-symmetry | Get the symmetry of the nearest runic matrix within 8 blocks, or at the specified coordinates.
+##########################################################################################################
+
+infusion_symmetry {
+    # Secondary names that refer to this command. [default: [infusion-symmetry]]
+    S:aliases <
+        infusion-symmetry
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 0]
+    I:permissionLevel=0
+}
+
+
+##########################################################################################################
+# list_research
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-list-research | List and filter through TC4's research.
+##########################################################################################################
+
+list_research {
+    # Secondary names that refer to this command. [default: [list-research]]
+    S:aliases <
+        list-research
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 0]
+    I:permissionLevel=0
+
+    # The permission level required to list another player's research. [range: 0 ~ 4, default: 2]
+    I:permissionLevel_ListOthersResearch=2
+}
+
+
+##########################################################################################################
+# prereqs
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-prereqs | Lists the prerequisites to unlock a specific research, or the research required to craft a specific item.
+##########################################################################################################
+
+prereqs {
+    # Secondary names that refer to this command. [default: [prereqs]]
+    S:aliases <
+        prereqs
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 0]
+    I:permissionLevel=0
+}
+
+
+##########################################################################################################
+# update_node
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-update-node | Update the properties of a node at the specified coordinates.
+##########################################################################################################
+
+update_node {
+    # Secondary names that refer to this command. [default: [update-node]]
+    S:aliases <
+        update-node
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 2]
+    I:permissionLevel=2
+}
+
+
+##########################################################################################################
+# upgrade_focus
+#--------------------------------------------------------------------------------------------------------#
+# /salisarcana-upgrade-focus | 
+##########################################################################################################
+
+upgrade_focus {
+    # Secondary names that refer to this command. [default: [upgrade-focus]]
+    S:aliases <
+        upgrade-focus
+     >
+
+    # Enable or disable the command. [default: true]
+    B:commandEnabled=true
+
+    # The permission level required to execute the command. [range: 0 ~ 4, default: 2]
+    I:permissionLevel=2
+}
+
+
+"##)
+    ("config/salisarcana/enhancements.cfg", r##"# Configuration file
+
+focus_disenchanting {
+    # Research to unlock Focus Disenchanting in the Focal Manipulator. [default: true]
+    B:_enabledfocusDisenchantingResearch=true
+
+    # Allow players to use the Focal Manipulator to remove focus enchantments and refund XP. [default: true]
+    B:enableFocusDisenchanting=true
+
+    # Percentage of XP points refunded upon removing an enchantment from a focus, calculated as levels from 0 XP. [range: 0 ~ 100, default: 75]
+    I:focusDisenchantingRefundPercentage=75
+
+    # The aspects required for the research entry [default: [auram:4], [praecantatio:6], [vacuos:8], [perditio:4]]
+    S:focusDisenchantingResearchAspects <
+        auram:4
+        praecantatio:6
+        vacuos:8
+        perditio:4
+     >
+
+    # Whether the research should automatically unlock as soon as its parents are researched. [default: false]
+    B:focusDisenchantingResearchAutoUnlock=false
+
+    # The tab in the Thaumonomicon in which the research should appear [default: THAUMATURGY]
+    S:focusDisenchantingResearchCategory=THAUMATURGY
+
+    # The column in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: -2]
+    I:focusDisenchantingResearchCol=-2
+
+    # The research entry IDs of the parent research entries [default: [FOCALMANIPULATION]]
+    S:focusDisenchantingResearchParents <
+        FOCALMANIPULATION
+     >
+
+    # Whether the research should be purchasable with aspects instead of the normal minigame [default: false]
+    B:focusDisenchantingResearchPurchasable=false
+
+    # The row in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: -8]
+    I:focusDisenchantingResearchRow=-8
+
+    # How much warp is applied upon researching this research. [range: 0 ~ 100, default: 0]
+    I:focusDisenchantingResearchWarp=0
+}
+
+
+general {
+    # While viewing the Thaumonomicon, enables ctrl + scroll to quick switch tabs [default: true]
+    B:"Enable Scrollwheel"=true
+
+    # While viewing the Thaumonomicon, inverts the scrolling for tab switching [default: false]
+    B:"Inverse Scrolling"=false
+
+    # While viewing the Thaumonomicon, right clicking in a research will take you back to the previous research, or back to the Thaumonomicon. [default: true]
+    B:"Right-Click Navigation"=true
+
+    # When closing the Thaumonomicon, it will remember the page you are on when it is reopened. Requires Right-Click Navigation to be enabled. [default: false]
+    B:"Save Thaumonomicon Page"=false
+
+    # While viewing the Thaumonomicon, allows you to view the internal name and coordinates of a research while hovering over it and holding control [default: true]
+    B:"Show Research Key"=true
+
+    # Allows wand pedestals to draw from centivis instead of just regular nodes [default: true]
+    B:"Wand Pedestal CV Support"=true
+
+    # Adds crafting recipes to empty a phial or jar of essentia. [default: true]
+    B:addEmptyPhialJarRecipes=true
+
+    # Applying patterns to banners not consume the phial or the essentia. Overrides bannerReturnPhials in the bugfixes module. [default: false]
+    B:bannerFreePatterns=false
+
+    # Allow Creative players to use Infusion Enchanting without the necessary XP. [default: true]
+    B:creativeNoXPInfusionEnchanting=true
+
+    # Allow Creative players to use the Focal Manipulator without the necessary XP. [default: true]
+    B:creativeNoXPManipulator=true
+
+    # While in creative mode, ctrl + left click on a research in the Thaumonomicon to complete it. [default: true]
+    B:creativeOpThaumonomicon=true
+
+    # If enabled, the Deadly Gaze effect will only affect mobs that are not invulnerable or immune to wither [default: true]
+    B:deadlyGazeMobCheck=true
+
+    # Prevent tainted goo and taint tendrils from decaying for players in creative mode. [default: true]
+    B:disableCreativeTaintedItemDecay=true
+
+    # Override how eldritch altars pick where to try spawning crimson knights and eldritch guardians. Valid values: null [default: DEFAULT]
+    S:eldritchAltarSpawningMethod=DEFAULT
+
+    # The maximum stack size for Eldritch Objects (Primordial Pearl, Eldritch Eye, Crimson Rites, Eldritch Obelisk Placer, Runed Tablet). [range: 1 ~ 64, default: 16]
+    I:eldritchObjectStackSize=16
+
+    # Add look-a-like greatwood and silverwood planks that behave as normal planks, instead of the weirdness of TC4's planks. [default: true]
+    B:enableLookalikePlanks=true
+
+    # Enable nodeModifierWeights? [default: false]
+    B:enableNodeModifierWeights=false
+
+    # Enable nodeTypeWeights? [default: false]
+    B:enableNodeTypeWeights=false
+
+    # Allows kills from fake players to drop loot bags from champion mobs. [default: true]
+    B:fakePlayersDropLootbags=true
+
+    # If an upgrade fails to complete or is cancelled, the XP spent will get returned to the player. [default: true]
+    B:focalDisenchanterReturnXP=true
+
+    # Enable ore dictionary support for crucible and thaumatorium heat sources. [default: true]
+    B:heatSourceOreDict=true
+
+    # Allow wands to have infinite vis in creative mode. [default: true]
+    B:infiniteCreativeVis=true
+
+    # Fixes some general jankiness with levitators, however, non-player entities will no longer be able to be lowered. [default: true]
+    B:levitatorShiftFix=true
+
+    # The chance for a mana bean to grow when a mana pod is updated. Lower values are more likely to grow, with 0 growing every random tick. [range: 0 ~ 100, default: 30]
+    I:manaBeanGrowthChance=30
+
+    # List of entities that can not generate vis orbs when killed.
+    S:mobVisDropBlacklist <
+     >
+
+    # If enabled, the blacklist will be treated as a whitelist instead instead. [default: false]
+    B:mobVisDropWhitelist=false
+
+    # Node Modifier Worldgen Weights (normal, bright, pale, fading)
+    I:nodeModifierWeights <
+        972222
+        9259
+        9259
+        9259
+     >
+
+    # Node Type Worldgen Weights (normal, unstable, dark, pure, hungry)
+    I:nodeTypeWeights <
+        944444
+        16666
+        16666
+        16666
+        5555
+     >
+
+    # Allow players with "Research Duplication" researched to create duplicates out of the Thaumonomicon. [default: true]
+    B:nomiconDuplicateResearch=true
+
+    # Displays a "missing research" message to the player when a crucible recipe fails for lack of research. [default: true]
+    B:notifyMissingResearchCrucible=true
+
+    # Displays a "missing research" message to the player when an infusion recipe fails for lack of research. [default: true]
+    B:notifyMissingResearchInfusion=true
+
+    # Displays a "missing research" message in the Arcane Workbench GUI when recipe fails for lack of research. [default: true]
+    B:notifyMissingResearchWorkbench=true
+
+    # Allows the primal crusher to 3x3 mine blocks registered as stone, cobblestone, or stoneBricks in the ore dictionary. [default: true]
+    B:primalCrusherMinesOredictionaryStone=true
+
+    # By default, pure nodes only change the biome around them if they are either in tainted lands or inside of a silverwood tree. This setting allows pure nodes to change the biome around them regardless of their location. [default: true]
+    B:pureNodeAlwaysMagicalForest=true
+
+    # Research duplication (in the Research Table and the Thaumonomicon if nomiconDuplicateResearch is enabled) does not cost any research aspects. [default: false]
+    B:researchDuplicationFree=false
+
+    # Adds additional functionality to internal research data. Used for compatibility with other mods (e.g. Automagy, Thaumic Tinkerer). [default: true]
+    B:researchItemExtensions=true
+
+    # Hovering over an unknown aspect inside the Research Table will show a tooltip with a hint about where you can find it. [default: true]
+    B:researchTableAspectHints=true
+
+    # Causes staffters to use their own translation string rather than being called "Staff" in the tooltip. [default: true]
+    B:staffterNameTooltip=true
+
+    # Prevent eldritch eyes and phials of essentia from being consumed when used in creative mode. [default: true]
+    B:stopCreativeModeItemConsumption=true
+
+    # Prevent random warp events from firing for players in creative mode. [default: true]
+    B:suppressWarpEventsInCreative=true
+
+    # The probability each tick that tainted goo and taint tendrils will decay. Lower numbers are more probable, higher numbers are less probable. Set to -1 to disable decay entirely. [range: -1 ~ 2147483647, default: 4321]
+    I:taintedItemDecayChance=4321
+
+    # Enable tab completion for Thaumcraft commands. [default: true]
+    B:thaumcraftCommandTabCompletion=true
+
+    # Allow the use of `ALL` as an argument for the warp command. [default: true]
+    B:thaumcraftCommandWarpArgAll=true
+
+    # Enable the ability to scan items in inventories using the Thaumometer. Replaces the Thaumic Inventory Scanning mod. [default: true]
+    B:thaumicInventoryScanning=true
+
+    # The duration in ticks that the thaumometer takes to scan an object. [range: 1 ~ 2147483647, default: 20]
+    I:thaumometerDuration=20
+
+    # Enables support for mods that increase the number of baubles slots. [default: true]
+    B:useAllBaublesSlots=true
+
+    # If enabled, amulets will check and recharge wands in the entire inventory instead of just the player's hand. [default: true]
+    B:visAmuletCheckInventory=true
+
+    # The rate in ticks at which vis amulets recharge themselves and other items. [range: 1 ~ 2147483647, default: 5]
+    I:visAmuletRechargeSpeed=5
+
+    # The amount of cv which an amulet can receive or move to other items in one transfer. [range: 1 ~ 2147483647, default: 5]
+    I:visAmuletTransferRate=5
+
+    # The amount to expand the bounding box of vis relays. This is used to increase the range at which amulets are charged. [range: 0.0 ~ 3.4028235E38, default: 5.0]
+    S:visRelayBoxExpansion=5.0
+
+    # Wands equipped with renamed foci will display the custom name within the tooltip of the wand. [default: true]
+    B:wandDisplayFociCustomNames=true
+
+    # Wand caps & wand rods will show information about their vis capacity & discount in their tooltips. [default: true]
+    B:wandPartStatsTooltip=true
+}
+
+
+harvestlevels {
+    # Override the harvest level of the primal crusher. [range: 0 ~ 2147483647, default: 5]
+    I:crusherHarvestLevel=5
+
+    # Override the harvest level of elemental tools. [range: 0 ~ 2147483647, default: 3]
+    I:elementalHarvestLevel=3
+
+    # Override the harvest level of the equal trade focus. -1 ignores harvest levels (vanilla Thaumcraft behavior). [range: -1 ~ 2147483647, default: -1]
+    I:equalTradeFocusHarvestLevel=-1
+
+    # Override the harvest level of the excavation focus. -1 ignores harvest levels (vanilla Thaumcraft behavior). [range: -1 ~ 2147483647, default: -1]
+    I:excavationFocusHarvestLevel=-1
+
+    # If enabled, the potency level of an equal trade or excavation focus will modify its harvest level by one level per level of potency. [default: true]
+    B:potencyModifiesHarvestLevel=true
+
+    # Override the harvest level of thaumium tools. [range: 0 ~ 2147483647, default: 3]
+    I:thaumiumHarvestLevel=3
+
+    # Override the harvest level of void metal tools. [range: 0 ~ 2147483647, default: 4]
+    I:voidHarvestLevel=4
+}
+
+
+infusion {
+    # Requires useStabilizerRewrite=true.
+    # Blocks specified here will be factored into an infusion altar's symmetry, even if they normally would not.
+    # FORMAT: `modId:blockId` or `modId:blockId:metadata` or `modId:blockId:metadata:strength`.
+    #   Metadata:
+    #     * Defaults to 0 if not set.
+    #     * If set to * or 32767, all metadata variants of the block will be included.
+    #   Strength:
+    #     * Defaults to `stabilizerStrength` if not set.
+    #     * Range: -10000 ~ 10000.
+    #  [default: ]
+    S:stabilizerAdditions <
+     >
+
+    # Requires `useStabilizerRewrite=true`.
+    # Blocks specified here will NOT be factored into an infusion altar's symmetry even if they normally would.
+    # FORMAT: `modId:blockId` or `modId:blockId:metadata`.
+    #   Metadata:
+    #     * Defaults to 0 if not set.
+    #     * If set to * or 32767, all metadata variants of the block will be included.
+    #  [default: ]
+    S:stabilizerExclusions <
+     >
+
+    # Requires useStabilizerRewrite=true.
+    # The amount (in one-hundredths of a point) of symmetry each stabilizer block adds to an infusion altar.
+    # If a stabilizer doesn't have a symmetrical opposite, an equivalent amount of symmetry will be subtracted instead.
+    #  [range: -10000 ~ 10000, default: 10]
+    I:stabilizerStrength=10
+
+    # Rewrites the Runic Matrix's surroundings-check logic to be more flexible when checking for pedestals and stabilizers. [default: false]
+    B:useStabilizerRewrite=false
+}
+
+
+recipes {
+    # Add crafting recipes to convert crystal cluster blocks back into primal shards. Does not work for mixed crystal clusters. [default: true]
+    B:crystalClusterUncrafting=true
+
+    # Make the primal charm's crafting recipe less picky about the order in which primal shards are placed in the top and bottom rows. [default: true]
+    B:friendlyPrimalCharm=true
+
+    # Add rotated recipes for the fire, shock, frost, equal rade, excavation, and primal wand foci. [default: true]
+    B:rotatedFoci=true
+
+    # Add a rotated crafting recipe for the Thaumometer. [default: true]
+    B:rotatedThaumometer=true
+
+    # Add a crafting recipe to convert flesh blocks back into rotten flesh. [default: true]
+    B:rottenFleshRecipe=true
+}
+
+
+tc4tweaks {
+    # Whether or not scrolling should scroll to next page of tabs or loop to first tab of the page, in the event that there are too many tabs. [default: true]
+    B:tc4tweakScrollPages=true
+}
+
+
+thaumometer_container_scan {
+    # Enable the thaumometer to scan the contents of inventories when right-clicking on them. [default: true]
+    B:_enabledthaumometerScanContainersResearch=true
+
+    # Allow the thaumometer to scan the contents of inventories when right-clicking on them. [default: true]
+    B:thaumometerScanContainers=true
+
+    # The aspects required for the research entry [default: [ordo:10], [perditio:10], [permutatio:10]]
+    S:thaumometerScanContainersResearchAspects <
+        ordo:10
+        perditio:10
+        permutatio:10
+     >
+
+    # Whether the research should automatically unlock as soon as its parents are researched. [default: false]
+    B:thaumometerScanContainersResearchAutoUnlock=false
+
+    # The tab in the Thaumonomicon in which the research should appear [default: BASICS]
+    S:thaumometerScanContainersResearchCategory=BASICS
+
+    # The column in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: 8]
+    I:thaumometerScanContainersResearchCol=8
+
+    # The research entry IDs of the parent research entries [default: [DECONSTRUCTOR]]
+    S:thaumometerScanContainersResearchParents <
+        DECONSTRUCTOR
+     >
+
+    # Whether the research should be purchasable with aspects instead of the normal minigame [default: false]
+    B:thaumometerScanContainersResearchPurchasable=false
+
+    # The row in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: 3]
+    I:thaumometerScanContainersResearchRow=3
+
+    # How much warp is applied upon researching this research. [range: 0 ~ 100, default: 0]
+    I:thaumometerScanContainersResearchWarp=0
+}
+
+
+wand_component_swapping {
+    # Enable a recipe to swap an existing existing wand, scepter, or staff's caps. [default: true]
+    B:_enabledreplaceWandCapsResearch=true
+
+    # Enable a recipe to swap an existing existing wand, scepter, or staff's core. [default: true]
+    B:_enabledreplaceWandCoreResearch=true
+
+    # If enabled, allows swapping a wand's components using vis from the wand being modified. [default: true]
+    B:allowSingleWandReplacement=true
+
+    # If enabled, prevents swapping a wand core with a staff core or a staff core with a wand core.
+    # Disable to allow upgrading a wand to a staff and vice versa. [default: true]
+    B:enforceWandCoreTypes=true
+
+    # If enabled, vis will be preserved when a wand, staff, or stave's components are replaced. [default: true]
+    B:preserveWandVis=true
+
+    # The aspects required for the research entry [default: ]
+    S:replaceWandCapsResearchAspects <
+     >
+
+    # Whether the research should automatically unlock as soon as its parents are researched. [default: true]
+    B:replaceWandCapsResearchAutoUnlock=true
+
+    # The tab in the Thaumonomicon in which the research should appear [default: THAUMATURGY]
+    S:replaceWandCapsResearchCategory=THAUMATURGY
+
+    # The column in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: 4]
+    I:replaceWandCapsResearchCol=4
+
+    # The research entry IDs of the parent research entries [default: [CAP_gold]]
+    S:replaceWandCapsResearchParents <
+        CAP_gold
+     >
+
+    # Whether the research should be purchasable with aspects instead of the normal minigame [default: false]
+    B:replaceWandCapsResearchPurchasable=false
+
+    # The row in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: 2]
+    I:replaceWandCapsResearchRow=2
+
+    # How much warp is applied upon researching this research. [range: 0 ~ 100, default: 0]
+    I:replaceWandCapsResearchWarp=0
+
+    # The aspects required for the research entry [default: ]
+    S:replaceWandCoreResearchAspects <
+     >
+
+    # Whether the research should automatically unlock as soon as its parents are researched. [default: true]
+    B:replaceWandCoreResearchAutoUnlock=true
+
+    # The tab in the Thaumonomicon in which the research should appear [default: THAUMATURGY]
+    S:replaceWandCoreResearchCategory=THAUMATURGY
+
+    # The column in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: -6]
+    I:replaceWandCoreResearchCol=-6
+
+    # The research entry IDs of the parent research entries [default: [ROD_greatwood]]
+    S:replaceWandCoreResearchParents <
+        ROD_greatwood
+     >
+
+    # Whether the research should be purchasable with aspects instead of the normal minigame [default: false]
+    B:replaceWandCoreResearchPurchasable=false
+
+    # The row in the given category at which the research should appear [range: -2147483648 ~ 2147483647, default: 2]
+    I:replaceWandCoreResearchRow=2
+
+    # How much warp is applied upon researching this research. [range: 0 ~ 100, default: 0]
+    I:replaceWandCoreResearchWarp=0
+}
+
+
+"##)
+    ("config/salisarcana/mod_integrations.cfg", r##"# Configuration file
+
+angelica {
+    # Replace the Thaumonomicon's font rendering with Angelica's, using settings that should improve the appearance of text. [default: true]
+    B:replaceTCFontRenderer=true
+}
+
+
+aspectrecipeindex {
+    # Register an NEI handler for the wand cap substitution feature. Requires _enabledreplaceWandCapsResearch to be enabled in salisarcana/enhancements.cfg [default: true]
+    B:capReplacementNEIHandler=true
+
+    # Register an NEI handler for the wand core substitution feature. Requires _enabledreplaceWandCoreResearch to be enabled in salisarcana/enhancements.cfg [default: true]
+    B:coreReplacementNEIHandler=true
+}
+
+
+"baubles|expanded" {
+    # Add a special bauble slot specifically for the Focus Pouch. [default: true]
+    B:focusPouchSlot=true
+}
+
+
+general {
+    # Settings for compatibility with Baubles|Expanded. [default: true]
+    B:"Baubles|Expanded"=true
+
+    # Settings for compatibility with UndergroundBiomes. [default: true]
+    B:UndergroundBiomes=true
+
+    # Settings for compatibility with angelica. [default: true]
+    B:angelica=true
+
+    # Settings for compatibility with aspectrecipeindex. [default: true]
+    B:aspectrecipeindex=true
+
+    # Settings for compatibility with gtnhtcwands. [default: true]
+    B:gtnhtcwands=true
+}
+
+
+gtnhtcwands {
+    # Require screws and conductors to swap wand/staff cores. [default: true]
+    B:coreSwapMaterials=true
+
+    # Use the increased vis costs from GTNHTCWands. [default: true]
+    B:cost=true
+}
+
+
+undergroundbiomes {
+    # Allow the primal crusher to mine UBC slabs. [default: true]
+    B:primalCrusherMinesSlabs=true
+}
+
+
+"##)
+    ("config/salisarcana/thaumcraft_configuration.cfg", r##"# Configuration file
+
+general {
+    # The maximum percentage of the crucible's total aspect count that will be removed per second. [range: 0.01 ~ 100.0, default: 4.2]
+    S:crucibleAspectDecayMaximumRate=4.2
+
+    # The range, in aspect count, between the point scaling aspect decay starts and the point it reaches its maximum rate. [range: 0 ~ 2147483647, default: 800]
+    I:crucibleAspectDecayRange=800
+
+    # The total aspect count of a crucible at which point the scaling aspect decay will start. [range: 0 ~ 2147483647, default: 200]
+    I:crucibleAspectDecayStart=200
+
+    # If true, the crucible's contained aspects will decay at an increasing rate based on how overfull the crucible is.
+    # All over full decay will break down compound aspects into one of their components.
+    #  [default: true]
+    B:crucibleScalingAspectDecay=true
+
+    # If true, disables the tinting of aspect images, this can be useful in combination with resource packs
+    # that provide images that are already colored. [default: false]
+    B:disableAspectTint=false
+
+    # When right-clicking a Research Note made from Knowledge Fragments, will use a random value not dependent on the world's time of day. [default: true]
+    B:hiddenResearchUseWorldRandom=true
+
+    # If true, Thaumcraft particles will behave like vanilla particles and pause when the game is paused. [default: true]
+    B:pauseTCParticlesWithGame=true
+}
+
+
+node_behaviors {
+    # If true, the radius within which hungry nodes can break blocks and attract entities will scale with the current
+    # amount of vis of the node. [default: false]
+    B:hungryDynamicReach=false
+
+    # If true, the rate at which hungry nodes will try to break blocks will be adjusted by their modifier: 20% more
+    # often when bright, 20% less often when pale, 50% less often when fading. [default: true]
+    B:hungryModifierSpeed=true
+
+    # If true, the radius within which pure nodes will convert their surroundings to Magical Forest will scale with
+    # the current amount of vis of the node. Small pure nodes that are embedded in silverwood logs will have roughly
+    # the same range as with this setting disabled. [default: false]
+    B:pureDynamicReach=false
+
+    # If true, the rate at which pure nodes will convert their surroundings to Magical Forest will be adjusted by
+    # their modifier: 20% more often when bright, 20% less often when pale, 50% less often when fading. [default: true]
+    B:pureModifierSpeed=true
+
+    # If true, the radius within which sinister nodes will convert their surroundings to the Eerie biome will scale
+    # with the current amount of vis of the node. [default: false]
+    B:sinisterDynamicReach=false
+
+    # If true, the rate at which sinister nodes will convert their surroundings to the Eerie biome and attempt to
+    # spawn furious zombies will be adjusted by their modifier: 20% more often when bright, 20% less often when pale,
+    # 50% less often when fading. [default: true]
+    B:sinisterModifierSpeed=true
+
+    # If true, the radius within which tainted nodes will convert their surroundings to Tainted Lands and spawn taint
+    # tendrils will scale with the current amount of vis of the node. [default: false]
+    B:taintedDynamicReach=false
+
+    # If true, the rate at which tainted nodes will convert their surroundings to Tainted Lands and spawn taint
+    # tendrils will be adjusted by their modifier: 20% more often when bright, 20% less often when pale, 50% less
+    # often when fading. [default: true]
+    B:taintedModifierSpeed=true
+}
+
+
+##########################################################################################################
+# potion_ids
+#--------------------------------------------------------------------------------------------------------#
+# Override the ids of Thaumcraft's potion effects. An id not overridden, or that cannot be assigned to its
+# overridden id, here will be automatically assigned to the lowest unclaimed id as normal.
+# 
+# WARNING: Do not set any of these values to 128 or higher unless you are using a mod that increases the
+# maximum potion id. If you are, and would like to set these ids to 128 or higher, set
+# `_uncapped_potion_ids` to `true`.
+##########################################################################################################
+
+potion_ids {
+    # If true, will allow setting potion ids to 128 and higher. [default: false]
+    B:_uncapped_potion_ids=false
+
+    # Override the id of the Blurred Vision potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:blurredVisionId=-1
+
+    # Override the id of the Deadly Gaze potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:deadlyGazeId=-1
+
+    # Override the id of the Flux Flu potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:fluxFluId=-1
+
+    # Override the id of the Flux Phage potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:fluxPhageId=-1
+
+    # Override the id of the Sun Scorned potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:sunScornedId=-1
+
+    # Override the id of the Taint Poison potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:taintPoisonId=-1
+
+    # Override the id of the Thaumarhia potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:thaumarhiaId=-1
+
+    # Override the id of the Unnatural Hunger potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:unnaturalHungerId=-1
+
+    # Override the id of the Warp Ward potion effect. [range: -1 ~ 2147483647, default: -1]
+    I:warpWardId=-1
+}
+
+
+primal_arrows {
+    # Primal arrows can be shot from dispensers [default: true]
+    B:canBeFiredFromDispensers=true
+}
+
+
+thaumcraft_performance {
+    # Improves the particle engine of Thaumcraft by removing unnecessary GL operations. [default: true]
+    B:betterParticleEngine=true
+
+    # Improves the performance of the aspect tooltips by rewriting its logic. [default: true]
+    B:improveAspectTooltipPerformance=true
+
+    # Replaces slow reflection calls with quick accessors. [default: true]
+    B:replaceReflection=true
+}
+
+
+tools {
+    # When enabled, the Pickaxe of the Core will respect two new ore dictionary tags. Blocks labeled with
+    # `salisarcana:elementalPickScanExclude` will never be detected by the pickaxe, while blocks labeled with
+    # `salisarcana:elementalPickScanInclude` will be detected even if they normally would not. [default: true]
+    B:elementalPickOredictFilter=true
+}
+
+
+"##)
+    ("config/Betterloadingscreen/betterloadingscreen.cfg", r##"# Configuration file
+
+general {
+    # Play a sound after minecraft has finished starting up [default: true]
+    B:playSound=true
+
+    # Whether or not to use minecraft's display to show the progress. This looks better, but there is a possibility of not being compatible, so if you do have any strange crash reports or compatibility issues, try setting this to false
+    # Note: IIRC, setting this to false makes the screen black [default: true]
+    B:useMinecraft=true
+}
+
+
+"##)
+    ("config/RandomThings.cfg", r##"# Configuration file
+
+blocks {
+    B:WirelessLever=true
+}
+
+
+vanillachanges {
+    # Leaves will decay much faster when no longer connected to a log
+    B:FasterLeaveDecay=true
+
+    # Locks the Gamma to 0
+    B:LockedGamma=false
+}
+
+
+"##)
+]

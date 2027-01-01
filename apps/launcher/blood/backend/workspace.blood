@@ -1,0 +1,100 @@
+/// How the library looks: its layout, the favorites and the picture behind each instance.
+namespace industrialis.backend
+
+const BACKGROUND_LIMIT: u64 = 32 * MB
+
+pub const SCENES: Vec<str> = ["dawn.jpg", "dusk.jpg", "night.jpg", "eclipse.jpg"]
+
+pub struct Workspace {
+    /// `grid`, `spotlight`, `posters` or `details`.
+    pub layout: str = "grid"
+    pub favorites: Vec<str> = []
+    /// One of the [[SCENES]] per instance, or the key of a picture of the player's.
+    pub backgrounds: Map<str, str> = Map.new()
+    /// The last picture the player added, kept while a scene is shown.
+    pub pictures: Map<str, str> = Map.new()
+}
+
+@derive(Eq)
+pub enum WorkspaceChange { Layout { name: str }, Favorite { id: str, on: bool }, Background { id: str, key: str }, Picture { id: str, path: str } }
+
+priv fn string_map(doc: std.json.Value, name: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    if doc.get_view(name) is .Some(.Object { keys, values }) { for i in 0..keys.len() { if values[i].as_str() is .Some(text) { out.insert(keys[i].clone(), text.clone()) } } }
+    out
+}
+
+priv fn parse_workspace(doc: std.json.Value) -> Workspace {
+    let out = Workspace { backgrounds: string_map(doc, "backgrounds"), pictures: string_map(doc, "customImages") }
+    if doc.get_view("libraryView") is .Some(v) { if v.as_str() is .Some(name) { if name == "spotlight" || name == "posters" || name == "details" { out.layout = name.clone() } } }
+    if doc.get_view("favorites") is .Some(.List { items }) { for i in 0..items.len() { if items[i].as_str() is .Some(id) { out.favorites.push(id.clone()) } } }
+    out
+}
+
+priv fn map_json(from: Map<str, str>) -> std.json.Value {
+    let o = std.json.object()
+    let keys = from.keys()
+    keys.sort()
+    for key in keys { o.push(key, text(from.lookup(key) ?? "")) }
+    o.finish()
+}
+
+priv fn Workspace.to_json(from: Workspace) -> std.json.Value {
+    let o = std.json.object()
+    o.push("libraryView", text(from.layout))
+    o.push("favorites", list_of(from.favorites))
+    o.push("backgrounds", map_json(from.backgrounds))
+    o.push("customImages", map_json(from.pictures))
+    o.finish()
+}
+
+pub fn load_workspace(paths: LauncherPaths) -> Workspace needs { std.sys.Fs } fails { BackendError } { parse_workspace(read_object(paths.workspace_path())? ?? std.json.object().finish()) }
+
+/// Where the player's picture is, or `.None` for a scene and for anything that isn't a key.
+pub fn background_path(paths: LauncherPaths, key: str) -> Option<str> {
+    if key.len() != 64 { return .None }
+    for i in 0..key.len() { if !"0123456789abcdefABCDEF".contains(key[i..i + 1]) { return .None } }
+    .Some(std.path.join(paths.base, "backgrounds/$key.jpg"))
+}
+
+/// shortcut: the picture is kept as it is, not made smaller; do that once Blood can write JPEGs
+priv fn add_background(paths: LauncherPaths, source: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    let (path, name) = picked_path(source)
+    let kind = icon_kind(name)
+    if kind.is_empty() || kind == ".gif" || kind == ".bmp" || kind == ".ico" { fail BackendError { message: "Backgrounds are .png, .jpg or .webp files." } }
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => fail BackendError { message: "There is no file $path." } }
+    if stat.len > BACKGROUND_LIMIT { fail BackendError { message: "$name is larger than 32 MB." } }
+    let raw = read_picked(path, name)?
+    let key = std.enc.hex_32(std.crypto.sha256(raw.view_of()))
+    let target = background_path(paths, key) ?? ""
+    let wrote: Option<()> = try {
+        std.sys.Fs.make_dir_all(std.path.join(paths.base, "backgrounds"))?
+        std.sys.Fs.write_durable(target, raw.view_of(), .Stable)?
+    }
+    if wrote is .None { fail BackendError { message: "Could not save $name." } }
+    key
+}
+
+pub fn change_workspace(paths: LauncherPaths, change: WorkspaceChange) needs { std.sys.Fs } fails { BackendError } {
+    let lock = lock_profile(paths)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let original = read_object(paths.workspace_path())? ?? std.json.object().finish()
+    let changed = parse_workspace(original)
+    let before = changed.to_json()
+    match change {
+        .Layout { name } => { changed.layout = name.clone() }
+        .Favorite { id, on } => {
+            changed.favorites = [other.clone() for other in changed.favorites if other != id]
+            if on { changed.favorites.push(id.clone()) }
+        }
+        .Background { id, key } => changed.backgrounds.insert(id.clone(), key.clone())
+        .Picture { id, path } => {
+            let key = add_background(paths, path)?
+            changed.pictures.insert(id.clone(), key.clone())
+            changed.backgrounds.insert(id.clone(), key)
+        }
+    }
+    let empty = std.json.object().finish()
+    // A new file says everything, also what was the default before.
+    write_document(paths.workspace_path(), apply_changes(original, if original == empty { empty.clone() } else { before }, changed.to_json()))?
+}

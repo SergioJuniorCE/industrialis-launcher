@@ -1,0 +1,17 @@
+namespace industrialis.backend
+
+test "the preset fills the game's folder and the kept copies, and turning it off keeps the game's" {
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs } {
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            let (game, kept) = ("/p/instances/a/.minecraft", "/p/instances/a/persistent-minecraft")
+            put("$game/$GADOMANCY", "# Mine\nB:ancientStoneRecipes=false\n")?
+            assert !preset_is_on(profile(), "a", "aditya")? && (try apply_preset(profile(), "a", "other", true)) is .Err(_)
+            apply_preset(profile(), "a", "aditya", true)?
+            for (rel, content) in PRESET_FILES { assert text_of("$game/$rel") == content && text_of("$kept/$rel") == content }
+            assert text_of("$kept/$GADOMANCY") == "# Mine\nB:ancientStoneRecipes=true\n" && preset_is_on(profile(), "a", "aditya")?
+            apply_preset(profile(), "a", "aditya", false)?
+            assert !preset_is_on(profile(), "a", "aditya")? && text_of("$game/$GADOMANCY").ends_with("=true\n") && is_file("$game/config/RandomThings.cfg")
+        }
+    }
+}
