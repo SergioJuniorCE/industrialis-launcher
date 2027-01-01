@@ -14,11 +14,15 @@ Windows is tried the most. On Linux the tests and the packaged launcher pass in 
 ## What the Rust launcher had and this one doesn't
 
 - OpenGL on Linux. Vulkan is needed.
-- Only on Windows for now: its own title bar, Frosted glass and Mica, file dialogs, dropping files on the window, minimizing when a game starts, the sound when an instance is copied, and the right-click menu. On a Mac, Ctrl+click opens that menu.
+- Minimizing when a game starts, on Linux. BloodUI can't ask for it there.
+- Its own title bar outside Windows.
 - A Google Drive connection made in the Rust launcher is kept on Windows; elsewhere it has to be made again once.
 
 ## What it does differently
 
+- On Windows it also takes files dropped on the window, and makes a sound when an instance is copied.
+- On macOS the Google Drive sign-in is kept in the keychain, and on Linux in the one `secret-tool` reaches. A Linux without it keeps the sign-in in the profile, readable like the Microsoft one.
+- Choosing files on Linux needs `zenity` or `kdialog`.
 - Signing in with Microsoft and Google goes through the system's `curl`, because Blood's TLS hasn't been audited.
 - The sign-in token is left out of `launch.arg`.
 - The first click in a text field selects all of it; the next one places the caret.

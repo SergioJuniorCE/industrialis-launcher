@@ -71,14 +71,19 @@ priv fn web_host(options: Vec<(str, str)>) -> str {
 priv fn run_curl(config: str, seconds: u64) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     // shortcut: expects Windows on C:, since background work can't read the environment; look it up at startup once
     // someone has it elsewhere
-    let cmd = std.sys.command(if std.os.windows() { "C:\\Windows\\System32\\curl.exe" } else { "/usr/bin/curl" })
-    // The first one keeps the user's own curl settings out.
-    for arg in ["-q", "-K", "-"] { std.sys.arg(mut cmd, arg) }
+    // `-q` keeps the user's own curl settings out.
+    run_quietly(if std.os.windows() { "C:\\Windows\\System32\\curl.exe" } else { "/usr/bin/curl" }, ["-q", "-K", "-"], config, seconds)?.stdout
+}
+
+/// Runs a program that gets `input` and whose errors nobody sees.
+priv fn run_quietly(program: str, args: Vec<str>, input: str, seconds: u64) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for arg in args { std.sys.arg(mut cmd, arg) }
     cmd.timeout_ns = seconds * 1000000000
     // Detached, so Windows opens no console window for it.
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
-    if (try std.sys.IoChild.write_all(mut child, std.bytes.of_str(config).view_of())) is .Err(e) { std.sys.IoChild.abort(move child); fail e }
-    std.sys.IoChild.close(move child)?.stdout
+    if (try std.sys.IoChild.write_all(mut child, std.bytes.of_str(input).view_of())) is .Err(e) { std.sys.IoChild.abort(move child); fail e }
+    std.sys.IoChild.close(move child)?
 }
 
 /// The body, then the HTTP status on a line of its own. `.None` when no server answered.

@@ -2,7 +2,7 @@
 namespace industrialis.backend
 
 /// Everything starting a game touches.
-pub bundle GameHost = { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks, Kernel, Dpapi, SafeWeb }
+pub bundle GameHost = { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks, Kernel, Dpapi, Keychain, SafeWeb }
 pub bundle LaunchHost = { GameHost, std.sys.Env, LaunchLog }
 
 /// Also writes each line to the instance's log. A full disk mustn't stop the game, so a failed write is let go.

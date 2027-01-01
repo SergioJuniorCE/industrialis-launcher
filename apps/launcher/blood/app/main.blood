@@ -271,7 +271,7 @@ priv fn serve(paths: industrialis.backend.LauncherPaths, mut native: bloodui.Nat
 }
 
 /// Draws, takes input and passes on news until the window closes.
-priv fn attend(paths: industrialis.backend.LauncherPaths, mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>, title: str) needs { Desktop, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Clock, industrialis.backend.Kernel, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.LayoutError, bloodui.ElementError } {
+priv fn attend(paths: industrialis.backend.LauncherPaths, mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>, title: str) needs { Desktop, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Clock, industrialis.backend.Kernel, industrialis.backend.Keychain, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.LayoutError, bloodui.ElementError } {
     let field = HexField {}
     let stale = true
     let (maximized, look, alone) = native.app.read(entity) { state => (state.settings.window.launch_maximized && !state.alone, state.dress(), state.alone) }?
@@ -330,8 +330,8 @@ priv fn use_window(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: 
     if sound { chime() }
     if !field.is_empty() {
         let (title, endings, several) = picker_of(field)
-        let chosen = ask_for(window, title, endings, several)
-        native.app.update_entity(entity) { state, _ => state.picked(field, chosen) }?
+        let asked = ask_for(window, title, endings, several)
+        native.app.update_entity(entity) { state, _ => if asked is .Some(chosen) { state.picked(field, chosen) } else { state.said = "Install zenity or kdialog to choose files here." } }?
     }
     true
 }
@@ -370,7 +370,7 @@ priv fn has_edits(app: bloodui.App, entity: bloodui.Entity<LauncherState>, idle:
 }
 
 /// Does what a click asked for, or hands it to a worker. Whether there's something new to show.
-priv fn act(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Clock, industrialis.backend.Kernel } fails { bloodui.AppError } {
+priv fn act(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Clock, industrialis.backend.Kernel, industrialis.backend.Keychain } fails { bloodui.AppError } {
     let .Some(action) = take_action(mut app, entity)? else { return false }
     match action {
         .Stop { id } => { if (try industrialis.backend.stop_game(paths, id)) is .Err(e) { report(events, id, .Started); report(events, id, .Line { text: e.message.clone() }) } }
@@ -535,7 +535,6 @@ priv fn take_input(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: 
     if wheel != 0.0 { scroll(mut native, id, entity, wheel)? }
     let dropped = dropped_files(window)
     if !dropped.is_empty() { native.app.update_entity(entity) { state, _ => state.drop_files(dropped) }? }
-    if asked_for_menu(window) { open_menu(mut native, id, entity)? }
 }
 
 priv fn open_menu(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>) fails { bloodui.AppError } {
@@ -555,10 +554,9 @@ priv fn click(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: blood
         if held && pressed.starts_with("file.line.") && name.starts_with("file.line.") { caret_to(mut native, id, entity, name, moved.position.x.value, true)? }
         return
     }
+    if mouse.event is .Up(up) { if up.button == .Right || (std.os.macos() && up.modifiers.control) { open_menu(mut native, id, entity)?; return } }
     let left = match mouse.event { .Down(down) => down.button == .Left, .Up(up) => up.button == .Left, _ => false }
     if !left { return }
-    // A Mac's other way to ask for the menu. Its right button doesn't get here.
-    if std.os.macos() { if mouse.event is .Up(up) { if up.modifiers.control { open_menu(mut native, id, entity)?; return } } }
     let released = mouse.event is .Up(_)
     // In the editor the caret goes there at once, since a drag may follow.
     if mouse.event is .Down(down) {
@@ -997,7 +995,7 @@ priv fn edit_alone(paths: industrialis.backend.LauncherPaths, id: str, path: str
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, ui.WindowHost, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, industrialis.backend.Dpapi, industrialis.backend.SafeWeb.Curl, Desktop } {
+    provide { std.sys.Host, std.os.Libc, ui.WindowHost, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, industrialis.backend.Dpapi, industrialis.backend.Keychain.System, industrialis.backend.SafeWeb.Curl, Desktop } {
         // Games are followed on other threads, which can only share a snapshot of the environment.
         provide { std.sys.Env.Snapshot } {
             if industrialis.backend.run_broker_if_requested() { return 0 }

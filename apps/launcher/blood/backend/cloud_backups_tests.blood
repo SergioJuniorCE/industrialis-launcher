@@ -62,16 +62,56 @@ priv fn fake_drive(url: str, query: str, range: str, sent: Map<str, str>) -> (u6
     (200, data, "")
 }
 
+/// One in the folder /keychain. Without that folder the system has none.
+layer FakeKeychain: Keychain needs { std.sys.Fs } {
+    fn keep(name: str, secret: str) -> bool {
+        let kept: Option<()> = try { std.sys.Fs.write("/keychain/$name", std.bytes.of_str(secret))? }
+        kept.is_some()
+    }
+    fn read(name: str) -> Option<str> { try { std.sys.Fs.read_text("/keychain/$name")? } }
+    fn drop(name: str) { let _: Option<()> = try { std.sys.Fs.remove("/keychain/$name")? } }
+}
+
+test "where there's a keychain, the profile doesn't hold the sign-in" {
+    provide { std.sys.MemFs, Dpapi, FakeKeychain } {
+        let (paths, other) = (LauncherPaths { base: "/p" }, LauncherPaths { base: "/q" })
+        std.sys.Fs.make_dir_all("/keychain")?
+        put("/p/accounts.json", "{}")?
+        let kept = guard(paths, "refresh")?
+        assert kept == IN_KEYCHAIN && unguard(paths, kept)? == "refresh" && (try unguard(other, kept)) is .Err(_)
+        save_drive(paths, "client", .Some(kept))?
+        assert unguard(paths, IN_KEYCHAIN)? == "refresh" && load_drive(paths)?.connected
+        disconnect_drive(paths)?
+        assert (try unguard(paths, IN_KEYCHAIN)) is .Err(_)
+    }
+}
+
+test "the system's own keychain keeps a sign-in" {
+    provide { std.sys.Host, Keychain.System } {
+        let name = "industrialis-test-${now_ms()}"
+        let secret = "1//0g-\"'$ ü"
+        if !Keychain.keep(name, secret) {
+            // Windows has none, and a Linux may have none. The machines that test every change do.
+            assert std.os.windows() || (std.os.linux() && std.sys.Env.var("CI") is .None)
+            return
+        }
+        defer Keychain.drop(name)
+        assert Keychain.keep(name, "another") && Keychain.read(name) == .Some("another")
+        Keychain.drop(name)
+        assert Keychain.read(name) is .None
+    }
+}
+
 test "backups go to Drive and back, and the oldest make room" {
-    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, LaunchLog.Silent, Dpapi, FakeDrive } {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, LaunchLog.Silent, Dpapi, FakeKeychain, FakeDrive } {
         let paths = LauncherPaths { base: "/p" }
         let folder = "/p/instances/a/.minecraft/backups"
         put("/p/instances/a/mmc-pack.json", "{}")?
         put("/p/instances/a/instance.json", r#"{"name":"A","backups_enabled":true,"backup_retention_override":1}"#)?
         put("$folder/one.zip", "world one")?
         assert !send_backups(paths)? && !is_file("/p/backup-state.json")
-        assert guard("refresh")? != "refresh" && unguard(paths, guard("refresh")?)? == "refresh"
-        save_drive(paths, "client", .Some(guard("refresh")?))?
+        assert guard(paths, "refresh")? != "refresh" && unguard(paths, guard(paths, "refresh")?)? == "refresh"
+        save_drive(paths, "client", .Some(guard(paths, "refresh")?))?
         assert load_drive(paths)? == DriveAccount { client: "client", connected: true }
 
         // Unknown fields stay.
@@ -116,7 +156,7 @@ test "backups go to Drive and back, and the oldest make room" {
 
 test "a sign-in the Rust launcher kept can still be read" {
     if !std.os.windows() { return }
-    provide { std.sys.MemFs, Dpapi } {
+    provide { std.sys.MemFs, Dpapi, FakeKeychain } {
         let key: Vec<u8> = [7u8 for _ in 0..32u64]
         let nonce: [u8; 12] = [3u8; 12]
         let sealed = std.bytes.Bytes.new()

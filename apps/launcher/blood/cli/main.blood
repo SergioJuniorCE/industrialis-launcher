@@ -271,7 +271,7 @@ priv fn full_path(dir: str) -> str needs { std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, industrialis.backend.Dpapi, industrialis.backend.SafeWeb.Curl, ConsoleLog } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, industrialis.backend.Dpapi, industrialis.backend.Keychain.System, industrialis.backend.SafeWeb.Curl, ConsoleLog } {
         if industrialis.backend.run_broker_if_requested() { return 0 }
         let args: Vec<str> = []
         while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg) }

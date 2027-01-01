@@ -233,3 +233,17 @@ test "release notes keep their lines, without the Markdown" {
     let notes = "May break.\r\n\r\n## What's Changed\n* fix: one\n- two\n\n**Full Changelog**: https://example.com"
     assert note_lines(notes) == [("May break.", false), ("What's Changed", true), ("• fix: one", false), ("• two", false)]
 }
+
+test "KDE's dialog asks for the same files" {
+    assert kde_dialog("Mods", ["jar", "litemod"], true) == ["kdialog", "--title", "Mods", "--multiple", "--separate-output", "--getopenfilename", ".", "Mods (*.jar *.litemod)"]
+    assert kde_dialog("Java", ["*"], false) == ["kdialog", "--title", "Java", "--getopenfilename", "."]
+    assert kde_dialog("Folder", [], false) == ["kdialog", "--title", "Folder", "--getexistingdirectory", "."]
+}
+
+test "a Mac answers what the launcher asks of it" {
+    provide { Desktop } {
+        let _ = shows_no_animations()
+        step_window(0, .Restore)
+        if std.os.macos() { assert mac_class("NSWorkspace") != 0 && mac_class("NoSuchClass") == 0 && tell_mac(mac_class("NSProcessInfo"), "processInfo", 0) != 0 }
+    }
+}

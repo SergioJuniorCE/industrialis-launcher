@@ -129,7 +129,7 @@ pub fn send_backup_again(paths: LauncherPaths, id: str, name: str) needs { std.s
 }
 
 /// Queues new backups of the instances that want it, and sends what's due. Whether it tried any.
-pub fn send_backups(paths: LauncherPaths) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, SafeWeb, LaunchLog } fails { BackendError } {
+pub fn send_backups(paths: LauncherPaths) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, Keychain, SafeWeb, LaunchLog } fails { BackendError } {
     if !load_drive(paths)?.connected { return false }
     let usual = load_launcher_settings(paths)?.backup_retention_limit
     let tried = false
@@ -161,7 +161,7 @@ pub fn send_backups(paths: LauncherPaths) -> bool needs { std.sys.Fs, std.sys.Cl
 }
 
 /// Sends one, and notes how it went. Whether it's there now.
-priv fn send_backup(paths: LauncherPaths, id: str, backup: CloudBackup, about: std.json.Value, doc: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, SafeWeb, LaunchLog } fails { BackendError } {
+priv fn send_backup(paths: LauncherPaths, id: str, backup: CloudBackup, about: std.json.Value, doc: std.json.Value) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, Keychain, SafeWeb, LaunchLog } fails { BackendError } {
     let key = "$id\0${backup.hash}"
     // Its name in the folder can hold characters that were left out of the one in Drive.
     let name = backup.name.clone()
@@ -196,7 +196,7 @@ priv fn after_failure(about: std.json.Value, why: str, now: u64) -> Vec<(str, st
 
 priv fn snapshots_folder(id: str) -> Vec<str> { ["Industrialis Backups", "instances", id.clone(), "snapshots"] }
 
-priv fn put_in_drive(paths: LauncherPaths, id: str, backup: CloudBackup, local: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, SafeWeb, LaunchLog } fails { BackendError } {
+priv fn put_in_drive(paths: LauncherPaths, id: str, backup: CloudBackup, local: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, Keychain, SafeWeb, LaunchLog } fails { BackendError } {
     let path = std.path.join(unlinked(paths.instance_dir(id), BACKUPS)?, local)
     if file_digest(path)?.1 != backup.hash { fail BackendError { message: "The backup changed since it was made." } }
     let token = drive_token(paths)?
@@ -249,14 +249,14 @@ priv fn in_drive(token: str, id: str) -> Vec<CloudBackup> needs { SafeWeb } fail
 }
 
 /// What's in Drive, and after that what still has to get there.
-pub fn list_cloud(paths: LauncherPaths, id: str) -> Vec<CloudBackup> needs { std.sys.Fs, Dpapi, SafeWeb } fails { BackendError } {
+pub fn list_cloud(paths: LauncherPaths, id: str) -> Vec<CloudBackup> needs { std.sys.Fs, Dpapi, Keychain, SafeWeb } fails { BackendError } {
     let found = in_drive(drive_token(paths)?, id)?
     let stored = [backup.hash.clone() for backup in found]
     for (backup, _) in queued(queue_of(paths)?, id) { if backup.status != .Stored && !stored.contains(backup.hash) { found.push(backup.clone()) } }
     found
 }
 
-priv fn drop_oldest(paths: LauncherPaths, id: str, limit: u64) needs { std.sys.Fs, Dpapi, SafeWeb, LaunchLog } fails { BackendError } {
+priv fn drop_oldest(paths: LauncherPaths, id: str, limit: u64) needs { std.sys.Fs, Dpapi, Keychain, SafeWeb, LaunchLog } fails { BackendError } {
     let token = drive_token(paths)?
     let there = in_drive(token, id)?
     for i in limit..there.len() {
@@ -268,14 +268,14 @@ priv fn drop_oldest(paths: LauncherPaths, id: str, limit: u64) needs { std.sys.F
 }
 
 /// Deletes it from Drive. The archive on this computer stays, and isn't sent again.
-pub fn delete_cloud(paths: LauncherPaths, id: str, hash: str) needs { std.sys.Fs, Dpapi, SafeWeb } fails { BackendError } {
+pub fn delete_cloud(paths: LauncherPaths, id: str, hash: str) needs { std.sys.Fs, Dpapi, Keychain, SafeWeb } fails { BackendError } {
     let token = drive_token(paths)?
     for backup in in_drive(token, id)? { if backup.hash == hash { drive_delete(token, backup.folder)? } }
     note_in_queue(paths, "snapshots", "$id\0$hash", fields([("deleted", .Bool { value: true })]))?
 }
 
 /// Fetches one back into the instance's backups, beside what's there. The name it got.
-pub fn fetch_cloud(paths: LauncherPaths, id: str, hash: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, SafeWeb, LaunchLog } fails { BackendError } {
+pub fn fetch_cloud(paths: LauncherPaths, id: str, hash: str) -> str needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Dpapi, Keychain, SafeWeb, LaunchLog } fails { BackendError } {
     if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "instance not installed" } }
     let token = drive_token(paths)?
     let wanted = [backup.clone() for backup in in_drive(token, id)? if backup.hash == hash]

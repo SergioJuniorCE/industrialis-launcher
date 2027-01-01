@@ -29,15 +29,16 @@ pub fn load_drive(paths: LauncherPaths) -> DriveAccount needs { std.sys.Fs } fai
 }
 
 /// Without a `token` the account is disconnected.
-priv fn save_drive(paths: LauncherPaths, client: str, token: Option<str>) needs { std.sys.Fs } fails { BackendError } {
+priv fn save_drive(paths: LauncherPaths, client: str, token: Option<str>) needs { std.sys.Fs, Keychain } fails { BackendError } {
     let lock = lock_profile(paths)?
     defer std.sys.Fs.close_quiet(move lock)
     // The Rust launcher remembered a folder, which belongs to the account that was connected.
     let changes: Vec<(str, std.json.Value)> = [("client_id", text(client)), ("refresh_token_encrypted", if token is .Some(kept) { text(kept) } else { .Null }), ("root_folder_id", .Null)]
     write_document(paths.google_drive_path(), with_fields(drive_state(paths)?, fields(changes)))?
+    if token != .Some(IN_KEYCHAIN) { Keychain.drop(keychain_name(paths)) }
 }
 
-pub fn disconnect_drive(paths: LauncherPaths) needs { std.sys.Fs } fails { BackendError } { save_drive(paths, load_drive(paths)?.client, .None)? }
+pub fn disconnect_drive(paths: LauncherPaths) needs { std.sys.Fs, Keychain } fails { BackendError } { save_drive(paths, load_drive(paths)?.client, .None)? }
 
 priv fn random_text() -> str needs { std.sys.Random } fails { BackendError } {
     let bytes = std.sys.Random.bytes(32) catch { std.os.Errno { .. } => fail BackendError { message: "The system has no random numbers." } }
@@ -47,7 +48,7 @@ priv fn random_text() -> str needs { std.sys.Random } fails { BackendError } {
 priv fn encoded(value: str) -> str { let out = ""; std.enc.push_percent(mut out, value, .Component); out }
 
 /// Opens Google's page in the browser and waits for its answer.
-pub fn connect_drive(paths: LauncherPaths, client_id: str) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, Dpapi, SafeWeb, LaunchLog } fails { BackendError } {
+pub fn connect_drive(paths: LauncherPaths, client_id: str) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, Dpapi, Keychain, SafeWeb, LaunchLog } fails { BackendError } {
     let client = client_id.trim()
     if client.len() < 30 || !client.ends_with(".apps.googleusercontent.com") { fail BackendError { message: "Enter the client ID of a Google OAuth desktop app. It ends in .apps.googleusercontent.com." } }
     if load_drive(paths)?.client != client { save_drive(paths, client, .None)? }
@@ -67,7 +68,7 @@ pub fn connect_drive(paths: LauncherPaths, client_id: str) needs { std.sys.Fs, s
         ("data-urlencode", "grant_type=authorization_code"), ("data-urlencode", "redirect_uri=$redirect")
     ])?
     let .Some(refresh) = text_at(answer.body, ["refresh_token"]) else { fail drive_refused("Google", answer) }
-    save_drive(paths, client, .Some(guard(refresh)?))?
+    save_drive(paths, client, .Some(guard(paths, refresh)?))?
 }
 
 priv fn await_code(listener: std.os.Fd, state: str) -> str needs { std.sys.Net, std.sys.Clock, LaunchLog } fails { BackendError } {
@@ -126,7 +127,7 @@ priv fn drive_refused(step: str, answer: WebAnswer) -> BackendError {
 }
 
 /// A token for the next hour.
-priv fn drive_token(paths: LauncherPaths) -> str needs { std.sys.Fs, Dpapi, SafeWeb } fails { BackendError } {
+priv fn drive_token(paths: LauncherPaths) -> str needs { std.sys.Fs, Dpapi, Keychain, SafeWeb } fails { BackendError } {
     let doc = drive_state(paths)?
     let .Some(client) = text_at(doc, ["client_id"]) else { fail BackendError { message: NOT_CONNECTED } }
     let .Some(kept) = text_at(doc, ["refresh_token_encrypted"]) else { fail BackendError { message: NOT_CONNECTED } }
