@@ -80,35 +80,50 @@ priv fn check_profiles(profiles: Vec<ConfigProfile>) fails { BackendError } {
     }
 }
 
-/// Changes all the files or none. What the pack doesn't have any more is left out. Returns what to tell the player.
-pub fn apply_profile(paths: LauncherPaths, id: str, name: str) -> str needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+/// What takes an applied profile back.
+pub struct ProfileUndo {
+    pub id: str
+    pub name: str
+    /// The profile the instance's settings named before.
+    before: Option<str>
+    files: Vec<FileChange>
+}
+
+/// Puts the files back as they were, unless something else changed one since.
+pub fn undo_profile(paths: LauncherPaths, undo: ProfileUndo) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    refuse_unknown(paths, undo.id)?
+    refuse_running(paths, undo.id)?
+    for change in undo.files { if !is_file(change.path) || Option<Vec<u8>>.Some(read_bytes(change.path)?) != change.new { fail BackendError { message: "${change.path} was changed since, so nothing was undone." } } }
+    change_files([FileChange { path: change.path.clone(), old: change.new.clone(), new: change.old.clone() } for change in undo.files])?
+    update_instance_settings(paths, undo.id) { mut settings => settings.config_profile = undo.before.clone() }?
+}
+
+/// Changes all the files or none. What the pack doesn't have any more is left out. Returns what to tell the player, and
+/// how to take it back.
+pub fn apply_profile(paths: LauncherPaths, id: str, name: str) -> (str, ProfileUndo) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
+    for profile in load_profiles(paths)? { if profile.name == name { return apply_settings(paths, id, name, profile.edits)? } }
+    fail BackendError { message: "There is no config profile named $name." }
+}
+
+/// The same for changes that may be from no profile, which then have no `name`.
+pub fn apply_settings(paths: LauncherPaths, id: str, name: str, edits: Vec<ConfigEdit>) -> (str, ProfileUndo) needs { std.sys.Fs, std.sys.Process, Kernel } fails { BackendError } {
     refuse_unknown(paths, id)?
     refuse_running(paths, id)?
     let instance = paths.instance_dir(id)
     let files: Vec<EditedFile> = []
     let missing: Vec<str> = []
     let done: u64 = 0
-    let known = false
-    for profile in load_profiles(paths)? {
-        if profile.name != name { continue }
-        known = true
-        for edit in profile.edits {
-            if edit_file(unlinked(instance, ".minecraft/${edit.file}")?, edit, mut files)? { done += 1 } else { missing.push("${edit.key} in ${edit.file}") }
-            // The kept copy is put back over the game's at every start.
-            let _ = edit_file(unlinked(instance, "persistent-minecraft/${edit.file}")?, edit, mut files)?
-        }
+    for edit in edits {
+        if edit_file(unlinked(instance, ".minecraft/${edit.file}")?, edit, mut files)? { done += 1 } else { missing.push("${edit.key} in ${edit.file}") }
+        // The kept copy is put back over the game's at every start.
+        let _ = edit_file(unlinked(instance, "persistent-minecraft/${edit.file}")?, edit, mut files)?
     }
-    if !known { fail BackendError { message: "There is no config profile named $name." } }
-    for i in 0..files.len() {
-        if (try write_if_changed(files[i].path, std.bytes.of_str(files[i].new))) is .Err(e) {
-            let stuck: Vec<str> = []
-            for k in 0..i { if (try write_if_changed(files[k].path, std.bytes.of_str(files[k].old))) is .Err(_) { stuck.push(files[k].path.clone()) } }
-            fail BackendError { message: if stuck.is_empty() { "${e.message} Nothing was changed." } else { "${e.message} These files stay changed: ${std.text.join(stuck, ", ")}" } }
-        }
-    }
-    update_instance_settings(paths, id) { mut settings => settings.config_profile = .Some(name.clone()) }?
+    let changes = [FileChange { path: file.path.clone(), old: .Some(std.bytes.of_str(file.old)), new: .Some(std.bytes.of_str(file.new)) } for file in files if file.old != file.new]
+    change_files(changes)?
+    let undo = ProfileUndo { id: id.clone(), name: name.clone(), before: load_instance(paths, id)?.settings.config_profile.clone(), files: changes.clone() }
+    if !name.is_empty() { update_instance_settings(paths, id) { mut settings => settings.config_profile = .Some(name.clone()) }? }
     let rest = if missing.is_empty() { "" } else { " Not found in this pack: ${std.text.join(missing, ", ")}" }
-    "$name: $done of ${done + missing.len()} settings are set.$rest"
+    ("${if name.is_empty() { "Tweaks" } else { name }}: $done of ${done + missing.len()} settings are set.$rest", undo)
 }
 
 /// Whether the file has the setting. The change goes on top of the ones made to the same file before.

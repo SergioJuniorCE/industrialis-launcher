@@ -35,7 +35,7 @@ fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeToken
     }
     themes = themes.child(bloodui.div().items_center().gap(8.0).child(button("theme.new", "Make your own", t)).child(button("theme.browse", "Get more from Open VSX", t)))
     let java = panel("Default Java", t).child(sentence("For instances that don't choose their own. When empty, the system's Java is used: JAVA_HOME, then PATH.", muted))
-        .child(bloodui.div().items_center().gap(8.0).child(text_field(state, LAUNCHER_JAVA, "Found by itself", std.num.clamp(width - 300.0, 160.0, 620.0), t)).child(button("java.save", "Save", t))
+        .child(bloodui.div().items_center().gap(8.0).child(text_field(state, LAUNCHER_JAVA, "Found by itself", std.num.clamp(width - 410.0, 160.0, 620.0), t)).child(browse(state, LAUNCHER_JAVA, t)).child(button("java.save", "Save", t))
             .child(button("java.find", "Look for Java", t)))
     if !state.java_note.is_empty() { java = java.child(paragraph(state.java_note, muted)) }
     let saved = state.settings.default_java_path.clone() ?? ""
@@ -53,13 +53,90 @@ fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeToken
         if !waiting { row = row.child(button("slot.set.$i", "Change", t).h(.Px(28.0))) }
         keys = keys.child(if combination.is_some() { row.child(button("slot.clear.$i", "Remove", t).h(.Px(28.0))) } else { row })
     }
-    // shortcut: no "start maximized", which BloodUI can't do; add it once it can
     let window = panel("Window", t).child(sentence("The size the launcher opens with, from its next start on.", muted))
         .child(bloodui.div().items_end().gap(12.0).child(setting(state, WINDOW_W, "Width", "1100", 150.0, t)).child(setting(state, WINDOW_H, "Height", "750", 150.0, t)).child(button("window.save", "Save", t))
             .child(button("launcher.folder", "Open the launcher's folder", t)))
+    if state.framed {
+        window = window.child(checkbox("window.maximized", "Start maximized", state.settings.window.launch_maximized, true, t))
+        let looks = bloodui.div().items_center().gap(8.0)
+        for (material, name) in [(industrialis.core.WindowMaterial.Opaque, "Solid"), (.Frosted, "Frosted glass"), (.Mica, "Mica")] { looks = looks.child(option("window.look.${material.name()}", name, state.settings.window_material == material, t)) }
+        if state.settings.window_material != .Opaque { looks = looks.child(button("window.clearer", "Clearer", t)).child(button("window.solider", "More solid", t)).child(sentence("${state.settings.window_tint_opacity}%", muted)) }
+        window = window.child(looks).child(sentence("Frosted glass and Mica need Windows 11 22H2 or later.", muted))
+    }
     page = page.child(themes)
     if state.hex_on() { page = page.child(hex_controls(state, t)) }
-    page.child(java).child(window).child(keys.child(bloodui.div().child(button("slot.reset", "Back to the usual keys", t))))
+    page.child(launcher_update(state, t)).child(google_drive(state, width, t)).child(java).child(window).child(keys.child(bloodui.div().child(button("slot.reset", "Back to the usual keys", t))))
+}
+
+fn google_drive(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let shown = panel("Google Drive backups", t).child(sentence(if state.drive.connected { "Connected. An instance's Backups screen says whether its new world backups are sent there." } else { "Keeps the backups the game makes of your worlds in your own Google Drive. The guide explains how to get a client ID." }, muted))
+    if state.notes.lookup(CLOUD) is .Some(note) { shown = shown.child(paragraph(note, muted)) }
+    let row = bloodui.div().items_center().gap(8.0)
+    if !state.drive.connected { row = row.child(text_field(state, DRIVE_CLIENT, "Client ID of your Google OAuth desktop app", std.num.clamp(width - 300.0, 160.0, 620.0), t)) }
+    if !state.cloud_busy { row = if state.drive.connected { row.child(button("cloud.send", "Send new backups now", t)).child(button("cloud.disconnect", "Disconnect", t)) } else { row.child(button("cloud.connect", "Connect", t)) } }
+    shown.child(row.child(button("cloud.guide", "Setup guide", t)))
+        .child(bloodui.div().items_end().gap(12.0).child(setting(state, CLOUD_LIMIT, "Backups to keep there for each instance", "10", 260.0, t)).child(button("cloud.limit", "Save", t)))
+}
+
+fn launcher_update(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let shown = panel("Launcher updates", t).child(sentence("You have v${industrialis.core.LAUNCHER_VERSION}   ${industrialis.backend.build_label(industrialis.core.BUILD_TAG)}", muted))
+    let channels = bloodui.div().items_center().gap(8.0)
+    for (channel, name) in [(industrialis.core.UpdateChannel.Stable, "Stable"), (.Nightly, "Nightly"), (.Preview, "Preview")] { channels = channels.child(option("launcher.channel.${channel.name()}", name, channel == state.channel(), t)) }
+    shown = shown.child(channels)
+    if state.channel() == .Nightly { shown = shown.child(sentence("Nightly builds come out before they're finished and may break. You can go back to Stable here at any time.", muted)) }
+    if state.update is .Some(update) {
+        shown = shown.child(label("${update.label()} is available", 14.0, .Semibold, hex_color(t.primary)))
+        if update.older { shown = shown.child(sentence("It is older than the one you have. Your instances and settings are kept.", muted)) }
+        if !update.notes.is_empty() { shown = shown.child(written_notes(update.notes, t)) }
+        shown = shown.child(sentence(if state.installed.is_empty() || update.url.is_empty() { "This copy can't update itself. Get the new one from the release page." } else { "The launcher closes, installs it and opens again. Running games stay open." }, muted))
+    }
+    let said = state.notes.lookup(LAUNCHER_UPDATE) ?? state.update_note
+    if !said.is_empty() { shown = shown.child(paragraph(said, muted)) }
+    if state.update_busy { return shown }
+    let buttons = bloodui.div().items_center().gap(8.0)
+    if state.update is .Some(update) {
+        if !state.installed.is_empty() && !update.url.is_empty() { buttons = buttons.child(button("launcher.update", "Update and restart", t).border_color(hex_color(t.primary))) }
+        buttons = buttons.child(button("launcher.page", "Open the release page", t))
+    }
+    shown.child(buttons.child(button("launcher.check", "Check for updates", t)).child(button("launcher.changes", "What changed", t)).child(button("launcher.releases", "All releases", t)))
+}
+
+/// A release's notes as lines, each with whether it's a heading. GitHub writes them in Markdown.
+/// shortcut: 40 lines and no links or bold text; the release page has the rest
+fn note_lines(notes: str) -> Vec<(str, bool)> {
+    let lines: Vec<(str, bool)> = []
+    for raw in notes.split("\n") {
+        let line = raw.trim().replace("**", "")
+        if line.is_empty() || line.starts_with("Full Changelog:") || lines.len() == 40 { continue }
+        let heading = line.starts_with("#")
+        while line.starts_with("#") { line = line[1..line.len()].trim() }
+        if line.starts_with("* ") || line.starts_with("- ") { line = "• ${line[2..line.len()]}" }
+        lines.push((line, heading))
+    }
+    lines
+}
+
+priv fn written_notes(notes: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let shown = bloodui.div().flex_col().gap(6.0).flex_shrink_0()
+    for (line, heading) in note_lines(notes) { shown = shown.child(paragraph(line.clone(), hex_color(if heading { t.foreground } else { t.muted_foreground }))) }
+    shown
+}
+
+/// The notes of the last releases.
+fn changelog(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let page = bloodui.div().flex_col().gap(12.0).p(PAGE_PADDING).child(bloodui.div().items_center().gap(12.0).child(label("What changed", 20.0, .Bold, hex_color(t.foreground))).child(button("nav.preferences", "Back to settings", t)))
+    if state.releases.is_empty() { return page.child(sentence(state.notes.lookup(RELEASES) ?? if state.releases_of is .None { "Getting the releases…" } else { "Nothing has been released there yet." }, muted)) }
+    for i in 0..state.releases.len() {
+        let note = state.releases[i]
+        let box = panel(note.label, t)
+        if note.notes.is_empty() { box = box.child(sentence("No notes.", muted)) }
+        box = box.child(written_notes(note.notes, t))
+        page = page.child(box.child(bloodui.div().child(button("launcher.note.$i", "Open the release page", t))))
+    }
+    page
 }
 
 fn find_themes(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
@@ -131,13 +208,13 @@ fn prism(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> 
     let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
         .child(label("Import from Prism Launcher", 20.0, .Bold, hex_color(t.foreground)))
         .child(sentence("Copies an instance with its worlds, mods and settings. Prism's own stays as it is. Close the game there first.", muted))
-        .child(bloodui.div().items_center().gap(8.0).py(4.0).flex_shrink_0().child(text_field(state, PRISM_DIR, "Prism's folder, if it isn't in the usual place", std.num.clamp(width - 200.0, 160.0, 620.0), t)).child(button("prism.look", "Look", t)))
+        .child(bloodui.div().items_center().gap(8.0).py(4.0).flex_shrink_0().child(text_field(state, PRISM_DIR, "Prism's folder, if it isn't in the usual place", std.num.clamp(width - 310.0, 160.0, 620.0), t)).child(browse(state, PRISM_DIR, t)).child(button("prism.look", "Look", t)))
     if !state.prism_note.is_empty() { page = page.child(message(state.prism_note, hex_color(t.destructive), t)) }
     if state.notes.lookup(INSTALL) is .Some(note) { page = page.child(message(note, hex_color(if state.install_busy { t.primary } else { t.border }), t)) }
     if state.prism.is_empty() && state.prism_note.is_empty() { page = page.child(sentence("No instances there.", muted)) }
     for i in 0..state.prism.len() {
         let item = state.prism[i]
-        let about = std.text.join([part.clone() for part in [if item.gtnh { "GTNH" } else { "Can be played, but not updated from here" }, "Minecraft ${if item.minecraft.is_empty() { "?" } else { item.minecraft }}", item.loader, item.group] if !part.is_empty()], "   ")
+        let about = std.text.join([part.clone() for part in [if item.gtnh { "GTNH" } else { "Can be played, but not updated from here" }, "Minecraft ${if item.minecraft.is_empty() { "?" } else { item.minecraft }}", item.loader.clone(), item.group.clone()] if !part.is_empty()], "   ")
         let row = row_box(t).child(two_lines(item.name, about, t))
         page = page.child(if state.install_busy { row } else { row.child(button("prism.import.$i", "Import", t)) })
     }

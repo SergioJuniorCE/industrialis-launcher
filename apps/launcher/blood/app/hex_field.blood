@@ -200,7 +200,7 @@ pub struct HexField {
     priv away: bool = false
 }
 
-pub fn LauncherState.hex_on(state: LauncherState) -> bool { state.settings.theme_preset == "evangelion" }
+pub fn LauncherState.hex_on(state: LauncherState) -> bool { state.settings.theme_preset == "evangelion" && !state.alone }
 
 /// How much the bands take at the top and the bottom of every screen.
 fn LauncherState.band_heights(state: LauncherState) -> (f32, f32) {
@@ -447,6 +447,26 @@ priv fn set_pixel(mut picture: Vec<u8>, i: u64, color: bloodui.Rgba) {
     picture[at] = (share(color.b) * 255.0 + 0.5).to_u8()
     picture[at + 1] = (share(color.g) * 255.0 + 0.5).to_u8()
     picture[at + 2] = (share(color.r) * 255.0 + 0.5).to_u8()
+}
+
+/// The face of a Minecraft skin with its hat, in pixels large enough to stay sharp.
+fn face(skin: bloodui.DecodedBitmap) -> Vec<u8> {
+    let out = bmp(64, 64)
+    let wide = skin.width.to_u64()
+    // Some skins have more pixels than the game's 64.
+    let scale = wide / 64
+    if scale == 0 || skin.height.to_u64() < scale * 16 { return [] }
+    // The oldest ones have a black box for a hat.
+    let hat = false
+    for i in 0..64u64 { if skin.pixels[((8 + i / 8) * wide + 40 + i % 8) * scale * 4 + 3] == 0 { hat = true } }
+    for i in 0..4096u64 {
+        let (x, y) = (i % 64 / 8, i / 64 / 8)
+        let under = ((8 + y) * wide + 8 + x) * scale * 4
+        let over = ((8 + y) * wide + 40 + x) * scale * 4
+        let from = if hat && skin.pixels[over + 3] > 127 { over } else { under }
+        for c in 0..3u64 { out[BMP_HEAD + i * 4 + c] = skin.pixels[from + 2 - c] }
+    }
+    out
 }
 
 /// Uploads what [[HexField.step]] painted.

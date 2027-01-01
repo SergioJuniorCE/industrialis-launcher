@@ -22,6 +22,8 @@ function New-LegacyInstall {
   [IO.File]::WriteAllText((Join-Path $legacy 'gpui-install.json'), '{"format":1,"kind":"nsis"}')
   [IO.File]::WriteAllText((Join-Path $legacy 'Uninstall.exe'), 'old uninstaller')
   [IO.File]::WriteAllText((Join-Path $legacy 'LICENSE'), 'old license')
+  New-Item -ItemType Directory -Path (Join-Path $legacy 'industrialis-assets') -Force | Out-Null
+  [IO.File]::WriteAllText((Join-Path $legacy 'industrialis-assets/old.svg'), 'old picture')
 }
 
 function Invoke-Migration([bool]$LockOldExe) {
@@ -94,6 +96,8 @@ function Invoke-LockedRollback {
   New-Item -ItemType Directory -Path $current -Force | Out-Null
   [IO.File]::WriteAllText((Join-Path $current 'industrialis.exe'), 'current launcher')
   [IO.File]::WriteAllText((Join-Path $current 'install.json'), '{"format":1,"kind":"nsis"}')
+  New-Item -ItemType Directory -Path (Join-Path $current 'industrialis-assets') -Force | Out-Null
+  [IO.File]::WriteAllText((Join-Path $current 'industrialis-assets/old.svg'), 'old picture')
   Copy-Item (Join-Path $fixture 'sleeper.exe') (Join-Path $current 'industrialis.exe.previous') -Force
   # A broker from a still-running game maps the default rollback copy. Mapped
   # images allow a rename but refuse deletion, so the installer must choose a
@@ -134,6 +138,8 @@ function Invoke-LockedRollback {
   if ($uniqueRollbacks.Count -gt 0) {
     throw 'Locked rollback update left a unique rollback copy behind'
   }
+  $pictures = @(Get-ChildItem -LiteralPath (Join-Path $current 'industrialis-assets') -Recurse -File | ForEach-Object Name)
+  if ($pictures.Count -ne 1 -or $pictures[0] -ne 'new.svg') { throw 'The update did not replace the pictures' }
   foreach ($running in $script:processes) {
     if (-not $running.HasExited) { $running.Kill(); $running.WaitForExit() }
   }
@@ -142,31 +148,41 @@ function Invoke-LockedRollback {
   $script:child = $null
 }
 
+# Runs on what Invoke-LockedRollback installed.
+function Invoke-Uninstall {
+  [IO.File]::WriteAllText((Join-Path $current 'keep-user-data.txt'), 'preserve')
+  Start-Process -FilePath (Join-Path $current 'Uninstall.exe') -ArgumentList '/S' -WindowStyle Hidden -Wait
+  # The uninstaller copies itself elsewhere and goes on from there.
+  $deadline = [DateTime]::UtcNow.AddSeconds(20)
+  while (Test-Path -LiteralPath (Join-Path $current 'Uninstall.exe')) {
+    if ([DateTime]::UtcNow -ge $deadline) { throw 'Uninstall did not finish' }
+    Start-Sleep -Milliseconds 100
+  }
+  foreach ($name in @('industrialis.exe', 'install.json', 'industrialis-assets')) {
+    if (Test-Path -LiteralPath (Join-Path $current $name)) { throw "Uninstall left $name behind" }
+  }
+  if (-not (Test-Path -LiteralPath (Join-Path $current 'keep-user-data.txt'))) { throw 'Uninstall removed unrelated files' }
+}
+
 try {
   New-Item -ItemType Directory -Path $fixture -Force | Out-Null
 
-  $source = @'
-#![windows_subsystem = "windows"]
-fn main() {
-    let root = std::env::current_exe().unwrap().parent().unwrap().to_path_buf();
-    std::fs::write(root.join("restarted-version.txt"), "0.4.4").unwrap();
+  Add-Type -OutputType WindowsApplication -OutputAssembly (Join-Path $fixture 'new-launcher.exe') -TypeDefinition @'
+public static class NewLauncher {
+  public static void Main() {
+    System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "restarted-version.txt"), "0.4.4");
+  }
 }
 '@
-  [IO.File]::WriteAllText((Join-Path $fixture 'fixture.rs'), $source, (New-Object Text.UTF8Encoding($false)))
-  & rustc --edition 2021 (Join-Path $fixture 'fixture.rs') -o (Join-Path $fixture 'new-launcher.exe')
-  if ($LASTEXITCODE -ne 0) { throw 'Migration fixture compilation failed' }
-
-  $sleeper = @'
-#![windows_subsystem = "windows"]
-fn main() { std::thread::sleep(std::time::Duration::from_secs(30)); }
+  Add-Type -OutputType WindowsApplication -OutputAssembly (Join-Path $fixture 'sleeper.exe') -TypeDefinition @'
+public static class Sleeper { public static void Main() { System.Threading.Thread.Sleep(30000); } }
 '@
-  [IO.File]::WriteAllText((Join-Path $fixture 'sleeper.rs'), $sleeper, (New-Object Text.UTF8Encoding($false)))
-  & rustc --edition 2021 (Join-Path $fixture 'sleeper.rs') -o (Join-Path $fixture 'sleeper.exe')
-  if ($LASTEXITCODE -ne 0) { throw 'Sleeper fixture compilation failed' }
+  New-Item -ItemType Directory -Path (Join-Path $fixture 'assets/icons') -Force | Out-Null
+  [IO.File]::WriteAllText((Join-Path $fixture 'assets/icons/new.svg'), 'new picture')
 
   & $MakeNSIS /V2 /DSMOKE_TEST /DAPPVERSION=0.4.4 `
     "/DBINARY=$(Join-Path $fixture 'new-launcher.exe')" "/DOUTFILE=$setup" `
-    "/DICONFILE=$(Join-Path $app 'crates/app/assets/icon.ico')" `
+    "/DICONFILE=$(Join-Path $app 'blood/app/icon.ico')" "/DASSETS=$(Join-Path $fixture 'assets')" `
     "/DCURRENT_FOLDER_NAME=$currentName" "/DLEGACY_FOLDER_NAME=$legacyName" `
     (Join-Path $app 'packaging/windows.nsi')
   if ($LASTEXITCODE -ne 0) { throw 'Migration installer compilation failed' }
@@ -174,6 +190,7 @@ fn main() { std::thread::sleep(std::time::Duration::from_secs(30)); }
   Invoke-Migration -LockOldExe $false
   Invoke-Migration -LockOldExe $true
   Invoke-LockedRollback
+  Invoke-Uninstall
 } finally {
   foreach ($held in $script:locks) { $held.Dispose() }
   foreach ($running in $script:processes) {
@@ -186,4 +203,4 @@ fn main() { std::thread::sleep(std::time::Duration::from_secs(30)); }
   }
   if (Test-Path -LiteralPath $fixture) { Remove-Item -LiteralPath $fixture -Recurse -Force }
 }
-[pscustomobject]@{ legacyMarkerAccepted = 'passed'; unlockedMigration = 'passed'; lockedMigration = 'passed'; lockedRollbackName = 'passed'; targetPreserved = 'passed'; restarted = 'passed' } | ConvertTo-Json -Compress
+[pscustomobject]@{ legacyMarkerAccepted = 'passed'; unlockedMigration = 'passed'; lockedMigration = 'passed'; lockedRollbackName = 'passed'; targetPreserved = 'passed'; restarted = 'passed'; pictures = 'passed'; uninstall = 'passed' } | ConvertTo-Json -Compress

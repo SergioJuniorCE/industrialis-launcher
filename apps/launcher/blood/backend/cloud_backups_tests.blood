@@ -1,0 +1,156 @@
+namespace industrialis.backend
+
+/// A Drive in the folder /drive, where each file is a folder with its name, its parent and its bytes. The first piece of
+/// an upload fails halfway, and Drive keeps that half.
+layer FakeDrive: SafeWeb needs { std.sys.Fs } {
+    fn ask(options: Vec<(str, str)>) -> WebAnswer fails { BackendError } {
+        let sent: Map<str, str> = Map.new()
+        let query = ""
+        let range = ""
+        for (name, value) in options {
+            sent.insert(name.clone(), value.clone())
+            if name == "data-urlencode" && value.starts_with("q=") { query = value.clone() }
+            if name == "header" && value.starts_with("Content-Range: ") { range = value[15..value.len()].clone() }
+        }
+        let url = sent.lookup("url") ?? ""
+        let done = try fake_drive(url, query, range, sent)
+        match done { .Ok(answer) => WebAnswer { status: answer.0, body: std.json.Value.parse(answer.1) catch { _ => .Null }, head: answer.2.clone() }, .Err(_) => fail BackendError { message: "offline" } }
+    }
+    fn download(url: str, path: str, limit: u64) fails { BackendError } { let _ = path; let _ = limit; fail BackendError { message: url.clone() } }
+}
+
+priv fn stored(id: str, what: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { if is_file("/drive/$id/$what") { std.text.from_utf8_lossy(std.sys.Fs.read("/drive/$id/$what")?.view_of()) } else { "" } }
+
+priv fn keep(id: str, what: str, value: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.make_dir_all("/drive/$id")?; std.sys.Fs.write("/drive/$id/$what", std.bytes.of_str(value))? }
+
+priv fn fake_drive(url: str, query: str, range: str, sent: Map<str, str>) -> (u64, str, str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if url == GOOGLE_TOKEN { return (200, r#"{"access_token":"t"}"#, "") }
+    if is_file("/offline") { return (503, r#"{"error":{"message":"Backend Error"}}"#, "") }
+    if url == DRIVE_FILES {
+        let found = ""
+        for entry in entries("/drive") {
+            let name = stored(entry.name, "name")?
+            let parent = stored(entry.name, "parent")?
+            if (query.contains("in parents") && !query.contains("'$parent' in parents")) || (query.contains("name = ") && !query.contains("name = '$name'")) { continue }
+            found = "$found${if found.is_empty() { "" } else { "," }}{\"id\":\"${entry.name}\",\"name\":\"$name\",\"parents\":[\"$parent\"]}"
+        }
+        return (200, "{\"files\":[$found]}", "")
+    }
+    if url.starts_with("$DRIVE_FILES?") || url.starts_with(DRIVE_UPLOADS) {
+        let id = "f${entries("/drive").len()}"
+        let about = std.json.Value.parse(sent.lookup("data-raw") ?? "") catch { _ => .Null }
+        keep(id, "name", text_at(about, ["name"]) ?? "")?
+        keep(id, "parent", items_of(about, "parents")[0].as_str() ?? "")?
+        return (200, "{\"id\":\"$id\"}", "HTTP/2 200\r\nLocation: https://www.googleapis.com/session/$id")
+    }
+    let id = url.split("/")[url.split("/").len() - 1].split("?")[0].clone()
+    if url.contains("/session/") {
+        let have = stored(id, "data")?
+        if range.starts_with("bytes */") && !range.ends_with("*/0") { return (308, "", "HTTP/2 308\r\nrange: bytes=0-${have.len() - 1}") }
+        let piece = std.text.from_utf8_lossy(std.sys.Fs.read(sent.lookup("upload-file") ?? "")?.view_of())
+        if have.is_empty() && piece.len() > 1 { keep(id, "data", piece[0..piece.len() / 2].clone())?; return (503, "", "") }
+        keep(id, "data", "$have$piece")?
+        return (200, "{}", "")
+    }
+    if sent.lookup("request") == .Some("DELETE") {
+        for entry in entries("/drive") { if stored(entry.name, "parent")? == id { std.sys.Fs.remove_tree("/drive/${entry.name}")? } }
+        std.sys.Fs.remove_tree("/drive/$id")?
+        return (204, "", "")
+    }
+    let data = stored(id, "data")?
+    if sent.lookup("output") is .Some(path) { std.sys.Fs.write(path, std.bytes.of_str(data))?; return (206, "", "") }
+    (200, data, "")
+}
+
+test "backups go to Drive and back, and the oldest make room" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.sys.Random.Fixed, LaunchLog.Silent, Dpapi, FakeDrive } {
+        let paths = LauncherPaths { base: "/p" }
+        let folder = "/p/instances/a/.minecraft/backups"
+        put("/p/instances/a/mmc-pack.json", "{}")?
+        put("/p/instances/a/instance.json", r#"{"name":"A","backups_enabled":true,"backup_retention_override":1}"#)?
+        put("$folder/one.zip", "world one")?
+        assert !send_backups(paths)? && !is_file("/p/backup-state.json")
+        assert guard("refresh")? != "refresh" && unguard(paths, guard("refresh")?)? == "refresh"
+        save_drive(paths, "client", .Some(guard("refresh")?))?
+        assert load_drive(paths)? == DriveAccount { client: "client", connected: true }
+
+        // Unknown fields stay.
+        put("/p/backup-state.json", r#"{"schema_version":1,"later":[1]}"#)?
+        let one = WorldBackup { name: "one.zip", size_bytes: 9, made: "", modified: std.time.Timestamp { ns: 1000000000 } }
+        queue_backup(paths, "a", one, false)?
+        put("/offline", "")?
+        assert send_backups(paths)?
+        let stuck = [entry.0.clone() for entry in queued(queue_of(paths)?, "a")]
+        assert stuck.len() == 1 && stuck[0].status is .Failed { .. }
+        std.sys.Fs.remove("/offline")?
+        // It waits a minute, unless the player asks.
+        assert !send_backups(paths)?
+        retry_backups(paths, "a")?
+        assert send_backups(paths)? && !send_backups(paths)?
+        assert std.sys.Fs.read_text("/p/backup-state.json")?.contains("later")
+        let there = list_cloud(paths, "a")?
+        assert there.len() == 1 && there[0].name == "one.zip" && there[0].status == .Stored && there[0].size_bytes == 9
+
+        assert fetch_cloud(paths, "a", there[0].hash)? == "one (1).zip"
+        assert std.sys.Fs.read_text("$folder/one (1).zip")? == "world one"
+
+        // Only one may stay.
+        std.sys.Fs.remove("$folder/one (1).zip")?
+        put("$folder/two.zip", "world two")?
+        queue_backup(paths, "a", WorldBackup { name: "two.zip", size_bytes: 9, made: "", modified: std.time.Timestamp { ns: 2000000000 } }, false)?
+        assert send_backups(paths)?
+        let left = list_cloud(paths, "a")?
+        assert left.len() == 1 && left[0].name == "two.zip"
+        delete_cloud(paths, "a", left[0].hash)?
+        assert list_cloud(paths, "a")?.is_empty()
+        // A deleted one isn't sent again by itself, but is when the player asks.
+        queue_backup(paths, "a", one, false)?
+        assert queued(queue_of(paths)?, "a").is_empty()
+        queue_backup(paths, "a", one, true)?
+        assert queued(queue_of(paths)?, "a").len() == 1
+        for entry in entries(folder) { assert !entry.name.ends_with(".part") }
+        disconnect_drive(paths)?
+        assert load_drive(paths)? == DriveAccount { client: "client" }
+    }
+}
+
+test "a sign-in the Rust launcher kept can still be read" {
+    if !std.os.windows() { return }
+    provide { std.sys.MemFs, Dpapi } {
+        let key: Vec<u8> = [7u8 for _ in 0..32u64]
+        let nonce: [u8; 12] = [3u8; 12]
+        let sealed = std.bytes.Bytes.new()
+        std.crypto.aes_gcm_seal(key.view_of(), nonce, "", "refresh", mut sealed)?
+        let raw = std.bytes.of_str("v10")
+        for i in 0..12u64 { raw.push(nonce[i]) }
+        for i in 0..sealed.len() { raw.push(sealed.view_of()[i]) }
+        let kept = std.enc.base64_str(raw.view_of(), .Standard)
+        assert (try unguard(profile(), kept)) is .Err(_)
+        let wrapped = std.bytes.of_str("DPAPI")
+        for byte in dpapi(key, true)? { wrapped.push(byte) }
+        put("/p/Local State", "{\"os_crypt\":{\"encrypted_key\":\"${std.enc.base64_str(wrapped.view_of(), .Standard)}\"}}")?
+        assert unguard(profile(), kept)? == "refresh"
+        raw[20] = raw[20] ^ 1
+        assert (try unguard(profile(), std.enc.base64_str(raw.view_of(), .Standard))) is .Err(_)
+    }
+}
+
+test "an upload is given up after a day, and Google's answers are read carefully" {
+    let hour: u64 = 3600000
+    let first = fields(after_failure(.Null, "offline", hour))
+    assert text_at(first, ["status"]) == .Some("pending-retry") && at_ms(text_at(first, ["next_retry_at"]) ?? "") == .Some(hour + 60000)
+    let later = fields(after_failure(first, "offline", hour * 2))
+    assert at_ms(text_at(later, ["next_retry_at"]) ?? "") == .Some(hour * 2 + 120000)
+    assert text_at(fields(after_failure(later, "offline", hour * 25)), ["status"]) == .Some("failed")
+
+    assert read_callback("GET /oauth2/callback?state=s&code=4%2Fab HTTP/1.1\r\n\r\n", "s") == .Code { code: "4/ab" }
+    assert read_callback("GET /oauth2/callback?state=x&code=4 HTTP/1.1\r\n\r\n", "s") == .Other
+    assert read_callback("GET /favicon.ico HTTP/1.1\r\n\r\n", "s") == .Other && read_callback("", "s") == .Other
+    assert read_callback("GET /oauth2/callback?error=access_denied&state=s HTTP/1.1\r\n\r\n", "s") == .Denied
+
+    let .Some(answer) = parse_answer("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 308 Resume\r\nRange: bytes=0-42\r\n\r\n\n308") else { assert false; return }
+    assert answer.status == 308 && bytes_kept(answer.head) == .Some(43u64) && bytes_kept("HTTP/1.1 308") == .Some(0u64) && bytes_kept("range: bytes=5-9") is .None
+    // A name from Drive must not lead out of the folder.
+    let bad = std.json.Value.parse("{\"format\":\"industrialis-backup\",\"schema_version\":1,\"snapshot_id\":\"h\",\"instance_id\":\"a\",\"created_at\":\"2026-01-01T00:00:00Z\",\"artifacts\":[{\"file_name\":\"../x.zip\",\"sha256\":\"h\"}]}")?
+    assert read_manifest(bad, "a", "h", "f") is .None
+}

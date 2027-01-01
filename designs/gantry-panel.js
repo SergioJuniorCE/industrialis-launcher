@@ -7,7 +7,7 @@ const disk = qs.get("disk") || "6.4";
 const scenes = ["", "skyline", "night", "skyline", "tower", "dawn", "skyline", "night", "dusk", "eclipse", "night", "dawn"];
 function artwork(v) {
   const scene = scenes[v];
-  if ([5, 8, 9, 11].includes(v)) return '<img class="bg art landscape" alt="" src="../apps/launcher/crates/app/assets/' + scene + '.jpg">';
+  if ([5, 8, 9, 11].includes(v)) return '<img class="bg art landscape" alt="" src="../apps/launcher/assets/' + scene + '.jpg">';
   return P.art(scene, v === 4 ? 90 : 160, v === 4 ? 146 : 152, "bg");
 }
 function actions() {

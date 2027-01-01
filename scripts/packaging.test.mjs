@@ -4,28 +4,31 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { readCargoVersion, setVersion, validateVersion } from "./launcher-version.mjs";
+import { readBuild, setVersion, validateVersion } from "./launcher-version.mjs";
 
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../apps/launcher");
-test("Launcher version stamping keeps package, Cargo, About and Windows metadata on one version", async () => {
+test("Launcher version stamping keeps the package and the program on one version and names the release", async () => {
   await mkdir(path.join(app, "target"), { recursive: true });
   const fixture = await mkdtemp(path.join(app, "target/version-test-"));
-  await mkdir(path.join(fixture, "crates/app"), { recursive: true });
+  await mkdir(path.join(fixture, "blood/core"), { recursive: true });
+  await mkdir(path.join(fixture, "blood/app"));
+  await writeFile(path.join(fixture, "blood/app/package.blood"), await readFile(path.join(app, "blood/app/package.blood"), "utf8"));
   await writeFile(path.join(fixture, "package.json"), '{"name":"fixture","version":"0.1.0"}\n');
-  await writeFile(path.join(fixture, "crates/app/Cargo.toml"), '[package]\nname = "fixture"\nversion = "0.1.0"\n\n[dependencies]\nunchanged = "1"\n');
-  await setVersion(fixture, "1.2.3");
+  await writeFile(path.join(fixture, "blood/core/build.blood"), await readFile(path.join(app, "blood/core/build.blood"), "utf8"));
+  await setVersion(fixture, "1.2.3", "launcher-nightly-v1.2.3-20261231-abcdef0");
   assert.equal(JSON.parse(await readFile(path.join(fixture, "package.json"), "utf8")).version, "1.2.3");
-  assert.equal(
-    await readFile(path.join(fixture, "crates/app/Cargo.toml"), "utf8"),
-    '[package]\nname = "fixture"\nversion = "1.2.3"\n\n[dependencies]\nunchanged = "1"\n',
-  );
+  assert.deepEqual(await readBuild(fixture), { version: "1.2.3", tag: "launcher-nightly-v1.2.3-20261231-abcdef0" });
+  assert.match(await readFile(path.join(fixture, "blood/app/package.blood"), "utf8"), /^    version: "1\.2\.3"$/m);
+  await setVersion(fixture, "1.2.4");
+  assert.deepEqual(await readBuild(fixture), { version: "1.2.4", tag: "" });
+  await assert.rejects(setVersion(fixture, "1.2.3", 'x"'));
+  assert.equal((await readBuild(app)).version, JSON.parse(await readFile(path.join(app, "package.json"), "utf8")).version);
   for (const value of ["", "v1.0.0", "1.0.0-beta", "1.0.0+build", "01.0.0", "65536.0.0", "1.0"]) assert.throws(() => validateVersion(value));
-  assert.equal(readCargoVersion('[package]\nversion = "1.0.0"\n[dependencies]\nversion = "2.0.0"\n'), "1.0.0");
 });
 
 test("Windows packaging exposes the public product name without the migration codename", async () => {
+  const manifest = await readFile(path.join(app, "blood/app/package.blood"), "utf8");
   const installer = await readFile(path.join(app, "packaging/windows.nsi"), "utf8");
-  const build = await readFile(path.join(app, "crates/app/build.rs"), "utf8");
   assert.match(installer, /^Name "Industrialis Launcher"$/m);
   assert.match(installer, /^!define CURRENT_FOLDER_NAME "Industrialis Launcher"$/m);
   assert.match(installer, /^!define LEGACY_FOLDER_NAME "Industrialis GPUI"$/m);
@@ -38,15 +41,14 @@ test("Windows packaging exposes the public product name without the migration co
   assert.match(installer, /"FileDescription" "Industrialis Launcher Installer"/);
   assert.match(installer, /"DisplayName" "Industrialis Launcher"/);
   assert.match(installer, /CreateShortcut "\$SMPROGRAMS\\Industrialis Launcher\.lnk"/);
-  assert.match(build, /"FileDescription", "Industrialis Launcher\\0"/);
+  assert.match(manifest, /description: "Industrialis Launcher"/);
   assert.ok(!installer.includes('InstallDirRegKey HKCU "${LEGACY_REGKEY}"'));
 });
 
 test("existing installations still upgrade while the retired identity is removed", async () => {
   const installer = await readFile(path.join(app, "packaging/windows.nsi"), "utf8");
-  const updater = await readFile(path.join(app, "crates/backend/src/release_updater.rs"), "utf8");
-  assert.match(updater, /pub const INSTALL_MARKER: &str = "install\.json"/);
-  assert.match(updater, /const LEGACY_INSTALL_MARKER: &str = "gpui-install\.json"/);
+  const updater = await readFile(path.join(app, "blood/backend/launcher_update.blood"), "utf8");
+  assert.ok(updater.includes('["install.json", "gpui-install.json"]'));
   assert.match(installer, /DeleteRegKey HKCU "\$\{LEGACY_REGKEY\}"/);
   assert.match(installer, /DeleteRegKey HKCU "\$\{LEGACY_UNINSTALL_KEY\}"/);
   assert.match(installer, /Delete "\$LegacyDir\\\$\{LEGACY_INSTALL_MARKER\}"/);
@@ -54,7 +56,7 @@ test("existing installations still upgrade while the retired identity is removed
 
 test("stable native release and optional previews use the correct update channels", async () => {
   const workflow = await readFile(path.join(app, "../../.github/workflows/launcher-release.yml"), "utf8");
-  const updater = await readFile(path.join(app, "crates/backend/src/release_updater.rs"), "utf8");
+  const updater = await readFile(path.join(app, "blood/backend/launcher_update.blood"), "utf8");
   const packager = await readFile(path.join(app, "../../scripts/build-launcher.mjs"), "utf8");
   const installer = await readFile(path.join(app, "packaging/windows.nsi"), "utf8");
   assert.match(workflow, /launcher-preview-v\*/);
@@ -89,8 +91,8 @@ test("stable native release and optional previews use the correct update channel
 
 test("nightly builds publish a parseable prerelease that never becomes latest", async () => {
   const workflow = await readFile(path.join(app, "../../.github/workflows/launcher-nightly.yml"), "utf8");
-  const updater = await readFile(path.join(app, "crates/backend/src/release_updater.rs"), "utf8");
-  assert.match(updater, /pub const NIGHTLY_TAG_PREFIX: &str = "launcher-nightly-v"/);
+  const updater = await readFile(path.join(app, "blood/backend/launcher_update.blood"), "utf8");
+  assert.ok(updater.includes('"launcher-nightly-v"'));
   assert.ok(workflow.includes("tag=launcher-nightly-v${version}-${date}-${sha}"));
   assert.ok(workflow.includes("channel: nightly"));
   assert.ok(workflow.includes("build_tag: ${{ needs.gate.outputs.tag }}"));
@@ -99,13 +101,11 @@ test("nightly builds publish a parseable prerelease that never becomes latest", 
   assert.ok(workflow.includes("Prune old nightly releases"));
 });
 
-test("macOS arm64 artifacts cross-compile from the Intel runner", async () => {
+test("CI builds with the Blood version the workspace asks for", async () => {
   const workflow = await readFile(path.join(app, "../../.github/workflows/launcher-build.yml"), "utf8");
-  const packager = await readFile(path.join(app, "../../scripts/build-launcher.mjs"), "utf8");
-  assert.match(workflow, /os: macos-15-intel/);
-  assert.ok(workflow.includes("rustup target add aarch64-apple-darwin"));
-  assert.ok(packager.includes('["--target", "aarch64-apple-darwin"]'));
-  assert.ok(packager.includes('"target/aarch64-apple-darwin/release"'));
+  const workspace = await readFile(path.join(app, "blood/workspace.blood"), "utf8");
+  const version = workspace.match(/toolchain: "([^"]+)"/)[1];
+  assert.ok(workflow.includes(`BLOOD_VERSION: ${version}\n`) || workflow.includes(`BLOOD_VERSION: ${version}\r\n`));
 });
 
 test("stable packaging cannot relabel a preview binary without compiling its update channel", () => {

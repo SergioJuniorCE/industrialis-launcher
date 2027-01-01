@@ -1,0 +1,72 @@
+namespace industrialis.backend
+
+priv fn release(tag: str, name: str, extra: str) -> std.json.Value fails { std.json.Bad } {
+    let digest = "ab".repeat(32)
+    std.json.Value.parse("{\"tag_name\":\"$tag\",\"body\":\"Fixes <!-- industrialis-launcher-release-v1 -->\",\"assets\":[{\"name\":\"$name\",\"size\":2000,\"digest\":\"sha256:$digest\",\"browser_download_url\":\"$RELEASES/download/$tag/$name\"}]$extra}")?
+}
+
+priv fn offered(docs: Vec<std.json.Value>, version: str, tag: str, channel: industrialis.core.UpdateChannel) -> str {
+    match (try select_update(docs, version, tag, channel)) {
+        .Ok(.Current) => "current"
+        .Ok(.NoReleases) => "none"
+        .Ok(.Available { update }) => "${update.tag}${if update.switches { " switch" } else { "" }}${if update.older { " older" } else { "" }}"
+        .Err(e) => e.message.clone()
+    }
+}
+
+test "each channel is offered its own newest release" {
+    let stable = release("launcher-v0.9.0", asset_name(.Stable), "")?
+    let unmarked = std.json.Value.parse(r#"{"tag_name":"launcher-v5.0.0","body":"other product"}"#)?
+    let early = release("launcher-v6.0.0", asset_name(.Stable), ",\"prerelease\":true")?
+    let older = release("launcher-nightly-v0.9.0-20261230-476cd91", asset_name(.Nightly), ",\"prerelease\":true")?
+    let nightly = release("launcher-nightly-v0.9.0-20261231-d7138ac", asset_name(.Nightly), ",\"prerelease\":true,\"published_at\":\"2026-12-31T17:00:00Z\"")?
+    let docs: Vec<std.json.Value> = [older.clone(), unmarked, early, nightly, stable.clone()]
+    assert offered(docs, "0.8.0", "launcher-v0.8.0", .Stable) == "launcher-v0.9.0"
+    assert offered(docs, "0.9.0", "launcher-v0.9.0", .Stable) == "current" && offered(docs, "0.9.0", "launcher-v0.9.0", .Preview) == "none"
+    assert offered(docs, "0.9.0", "launcher-v0.9.0", .Nightly) == "launcher-nightly-v0.9.0-20261231-d7138ac switch"
+    let running = "launcher-nightly-v0.9.0-20261230-476cd91"
+    assert [note.label.clone() for note in changelog(docs, .Nightly)] == ["Nightly 2026-12-31, v0.9.0", "Nightly 2026-12-30, v0.9.0"]
+    assert changelog(docs, .Stable) == [ReleaseNote { label: "v0.9.0", notes: "Fixes", page: "$RELEASES/tag/launcher-v0.9.0" }]
+    assert offered(docs, "0.9.0", running, .Nightly) == "launcher-nightly-v0.9.0-20261231-d7138ac"
+    assert offered(docs, "1.0.0", running, .Stable) == "launcher-v0.9.0 switch older"
+    // The newer nightly was deleted, and stable is the same number.
+    assert offered([older.clone(), stable], "0.9.0", "launcher-nightly-v0.9.0-20261231-d7138ac", .Nightly) == "current"
+    assert offered([older, release("launcher-v0.10.0", asset_name(.Stable), "")?], "0.9.0", running, .Nightly) == "launcher-v0.10.0 switch"
+    for tag in ["launcher-v1.2", "launcher-v01.2.3", "launcher-v1.2.3-beta", "launcher-v99999999999.0.0"] { assert read_tag(tag, .Stable) is .None }
+    for tag in ["launcher-nightly-v1.2.3", "launcher-nightly-v1.2.3-20261331-d7138ac", "launcher-nightly-v1.2.3-20261231-XYZ1234", "launcher-nightly-v1.2.3-20261231-d7138ac-x"] { assert read_tag(tag, .Nightly) is .None }
+    assert build_label(running) == "Nightly build of 2026-12-30" && build_label("") == "Local build"
+}
+
+test "an update from another address or without a checksum is refused" {
+    let name = asset_name(.Stable)
+    let good = release("launcher-v2.0.0", name, "")?.encode()
+    assert offered([std.json.Value.parse(good.replace("releases/download/", "releases/other/"))?], "1.0.0", "", .Stable).contains("trusted")
+    assert offered([std.json.Value.parse(good.replace("sha256:", "md5:"))?], "1.0.0", "", .Stable).contains("checksum")
+    // Without a file for this system there's still the page.
+    let .Ok(.Available { update }) = try select_update([release("launcher-v2.0.0", "other.bin", "")?], "1.0.0", "", .Stable) else { assert false; return }
+    assert update.url.is_empty() && update.notes == "Fixes" && update.page.ends_with("/tag/launcher-v2.0.0")
+}
+
+layer FileWeb(content: str): SafeWeb needs { std.sys.Fs } {
+    fn ask(options: Vec<(str, str)>) -> WebAnswer fails { BackendError } { let _ = options; fail BackendError { message: "not asked" } }
+    fn download(url: str, path: str, limit: u64) fails { BackendError } {
+        let _ = url
+        let _ = limit
+        std.sys.Fs.write(path, std.bytes.of_str(content)) catch { std.sys.IoError { .. } => fail BackendError { message: "disk" } }
+    }
+}
+
+test "an installer is kept only when it is the released file" {
+    provide { std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Fs.make_dir_all("/t")?
+        let update = LauncherUpdate { version: "1.0.0", tag: "t", channel: .Stable, date: "", switches: false, older: false, notes: "", page: "", url: "https://x", size: 4, sha256: std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("MZok").view_of())) }
+        provide { FileWeb("MZno") } { assert (try fetch_installer("/t", update)) is .Err(_) }
+        provide { FileWeb("MZokk") } { assert (try fetch_installer("/t", update)) is .Err(_) }
+        assert std.sys.Fs.list("/t")?.is_empty()
+        provide { FileWeb("MZok") } { assert std.sys.Fs.read_text(fetch_installer("/t", update)?)? == "MZok" }
+        if std.os.windows() {
+            put("/app/install.json", r#"{"format":1,"kind":"nsis"}"#)?
+            assert installed_dir("\\app\\industrialis.exe") == "/app" && installed_dir("/app/other.exe").is_empty() && installed_dir("/t/industrialis.exe").is_empty()
+        }
+    }
+}

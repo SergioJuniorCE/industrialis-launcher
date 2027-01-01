@@ -1,5 +1,7 @@
 # UI parity reference
 
+> This is the record of the earlier Rust launcher, which was replaced by the one in [blood/](blood/README.md). File paths, commands and results here are about that version.
+
 Functional gaps are tracked in [MIGRATION_TRACKER.md](MIGRATION_TRACKER.md).
 Prioritize that checklist; aesthetic matching can follow later.
 

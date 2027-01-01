@@ -1,10 +1,11 @@
 /// The launcher window, drawn with BloodUI.
 Package {
     name: "industrialis.app"
-    version: "0.1.0"
+    version: "0.9.0"
     entry: "industrialis.app.main"
-    // Windows tells whether to show animations through this.
-    ffi: Ffi { symbols: ["SystemParametersInfoW"] }
+    windows: Windows { icon: "icon.ico", product: "Industrialis Launcher", description: "Industrialis Launcher", company: "Industrialis" }
+    // For what desktop.blood does. The flag keeps it from opening a console.
+    ffi: Ffi { symbols: ["SystemParametersInfoW", "FindWindowW", "ShowWindow", "SetForegroundWindow", "MessageBoxW", "MessageBeep", "IsZoomed", "IsIconic", "GetDpiForWindow", "GetWindowRect", "GetClientRect", "ScreenToClient", "SetWindowPos", "DwmSetWindowAttribute", "SetWindowSubclass", "DefSubclassProc", "SetPropW", "GetPropW", "RemovePropW", "DragAcceptFiles", "DragQueryFileW", "DragQueryPoint", "DragFinish", "GetOpenFileNameW", "SHBrowseForFolderW", "SHGetPathFromIDListW", "CoTaskMemFree", "LocalAlloc", "LocalFree", "RtlMoveMemory", "RtlCopyMemory", "industrialis_window_message"], windows: Link { libs: ["comctl32", "comdlg32", "dwmapi", "ole32", "shell32", "user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] } }
     deps: [
         Dep { name: "industrialis.core", source: .Path { path: "../core" } },
         Dep { name: "industrialis.backend", source: .Path { path: "../backend" }, allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] },

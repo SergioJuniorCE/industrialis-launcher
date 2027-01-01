@@ -71,3 +71,26 @@ test "a damaged settings file is never overwritten" {
         assert saved is .None && std.sys.Fs.read_text(path)? == "{ torn"
     }
 }
+
+test "the library's look is saved without losing what else is in its file" {
+    provide { std.sys.MemFs } {
+        let path = profile().workspace_path()
+        assert load_workspace(profile())?.layout == "grid"
+        put(path, r#"{"fraction":0.5,"libraryView":"posters","favorites":["a"],"backgrounds":{"a":"dusk.jpg"},"customImages":{}}"#)?
+        change_workspace(profile(), .Favorite { id: "b", on: true })?
+        change_workspace(profile(), .Favorite { id: "a", on: false })?
+        change_workspace(profile(), .Background { id: "b", key: "night.jpg" })?
+        put("/pics/me.PNG", "picture")?
+        change_workspace(profile(), .Picture { id: "a", path: "/pics/me.PNG" })?
+        let saved = load_workspace(profile())?
+        assert saved.layout == "posters" && saved.favorites == ["b"] && saved.backgrounds.lookup("b") == .Some("night.jpg")
+        let key = saved.pictures.lookup("a") ?? ""
+        assert saved.backgrounds.lookup("a") == .Some(key.clone()) && std.sys.Fs.read_text(background_path(profile(), key) ?? "")? == "picture"
+        assert std.sys.Fs.read_text(path)?.contains("\"fraction\": 0.5") && background_path(profile(), "../../secret") is .None
+        assert (try change_workspace(profile(), .Picture { id: "a", path: "/pics/me.txt" })) is .Err(_)
+        put(path, "{ torn")?
+        assert (try change_workspace(profile(), .Layout { name: "grid" })) is .Err(_) && std.sys.Fs.read_text(path)? == "{ torn"
+    }
+}
+
+test "text for Windows is UTF-16 with a zero at its end" { assert utf16("aé😀") == [97u16, 233, 0xD83D, 0xDE00, 0] }

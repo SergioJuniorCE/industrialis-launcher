@@ -31,9 +31,13 @@ pub const GROUP_NEW: str = "group_new"
 pub const GROUP_NAME: str = "group_name"
 pub const ENV_NEW: str = "env_new"
 pub const LAUNCHER_JAVA: str = "launcher_java"
+pub const LIBRARY_SEARCH: str = "library_search"
+pub const BACKGROUND_PATH: str = "background_path"
 pub const PRISM_DIR: str = "prism_dir"
+pub const DRIVE_CLIENT: str = "drive_client"
+pub const CLOUD_LIMIT: str = "cloud_limit"
 /// Fields that aren't settings. The others are named after the setting they change.
-const LOOSE_FIELDS: Vec<str> = [ACCOUNT_NAME, INSTALL_NAME, INSTALL_GROUP, MOD_PATH, MOD_SEARCH, FIND_MODS, PACK_PATH, ICON_PATH, FILE_SEARCH, PROFILE_NEW, EDIT_FILE, EDIT_KEY, EDIT_VALUE, COPY_NAME, GROUP_NEW, GROUP_NAME, ENV_NEW, LAUNCHER_JAVA, PRISM_DIR, FIND_THEMES, THEME_NAME, WINDOW_W, WINDOW_H, HEX_EYEBROW, HEX_TITLE, HEX_SUBTITLE]
+const LOOSE_FIELDS: Vec<str> = [ACCOUNT_NAME, INSTALL_NAME, INSTALL_GROUP, MOD_PATH, MOD_SEARCH, FIND_MODS, PACK_PATH, ICON_PATH, FILE_SEARCH, PROFILE_NEW, EDIT_FILE, EDIT_KEY, EDIT_VALUE, COPY_NAME, GROUP_NEW, GROUP_NAME, ENV_NEW, LAUNCHER_JAVA, PRISM_DIR, FIND_THEMES, THEME_NAME, WINDOW_W, WINDOW_H, HEX_EYEBROW, HEX_TITLE, HEX_SUBTITLE, DRIVE_CLIENT, CLOUD_LIMIT, LIBRARY_SEARCH, BACKGROUND_PATH]
 
 /// A setting the player changed that isn't saved yet.
 pub struct Edit {
@@ -48,6 +52,7 @@ fn switch_of(key: str) -> str {
         "window_width" => "override_window"
         "window_height" => "override_window"
         "quit_after_game_stop" => "override_window"
+        "close_after_launch" => "override_window"
         "record_game_time" => "override_game_time"
         "java_path" => "override_java_location"
         "min_ram_mb" => "override_memory"
@@ -60,6 +65,7 @@ fn switch_of(key: str) -> str {
         "show_console_on_error" => "override_console"
         "auto_close_console" => "override_console"
         "account_id" => "override_account"
+        "backup_retention_override" => "backups_enabled"
         "env_vars" => "override_env"
         "env_new" => "override_env"
         "join_server_address" => "join_server_on_launch"
@@ -67,11 +73,11 @@ fn switch_of(key: str) -> str {
     }
 }
 
-priv fn is_number(key: str) -> bool { key.ends_with("_mb") || key == "window_width" || key == "window_height" }
+priv fn is_number(key: str) -> bool { key.ends_with("_mb") || key == "window_width" || key == "window_height" || key == "backup_retention_override" }
 
 /// What `text` means for a setting, or `.None` when it isn't a number and has to be.
 priv fn setting_value(key: str, text: str) -> Option<std.json.Value> {
-    if key == "java_path" && text.trim().is_empty() { return .Some(.Null) }
+    if (key == "java_path" || key == "backup_retention_override") && text.trim().is_empty() { return .Some(.Null) }
     if !is_number(key) { return .Some(.Str { value: text.clone() }) }
     let digits = text.trim()
     if digits.is_empty() || digits.len() > 9 { return .None }
@@ -101,7 +107,7 @@ pub fn LauncherState.is_on(state: LauncherState, key: str) -> bool { state.saved
 fn LauncherState.locked(state: LauncherState) -> bool { state.edited() is .None || state.games.lookup(state.editing).is_some() }
 
 pub fn LauncherState.can_edit(state: LauncherState, key: str) -> bool {
-    if key == ACCOUNT_NAME || key == INSTALL_NAME || key == INSTALL_GROUP || key == MOD_SEARCH || key == FIND_MODS || key == FILE_SEARCH || key == PROFILE_NEW || key == EDIT_FILE || key == EDIT_KEY || key == EDIT_VALUE || key == GROUP_NEW || key == GROUP_NAME || key == LAUNCHER_JAVA || key == PRISM_DIR || key == FIND_THEMES || key == THEME_NAME || key == WINDOW_W || key == WINDOW_H || key == HEX_EYEBROW || key == HEX_TITLE || key == HEX_SUBTITLE || key.starts_with(COLOR) { return true }
+    if key == ACCOUNT_NAME || key == LIBRARY_SEARCH || key == BACKGROUND_PATH || key == INSTALL_NAME || key == INSTALL_GROUP || key == MOD_SEARCH || key == FIND_MODS || key == FILE_SEARCH || key == PROFILE_NEW || key == EDIT_FILE || key == EDIT_KEY || key == EDIT_VALUE || key == GROUP_NEW || key == GROUP_NAME || key == LAUNCHER_JAVA || key == PRISM_DIR || key == FIND_THEMES || key == THEME_NAME || key == WINDOW_W || key == WINDOW_H || key == HEX_EYEBROW || key == HEX_TITLE || key == HEX_SUBTITLE || key == DRIVE_CLIENT || key == CLOUD_LIMIT || key.starts_with(COLOR) { return true }
     if state.locked() { return false }
     let switch = switch_of(key)
     switch.is_empty() || state.is_on(switch)
@@ -152,7 +158,7 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
     if key.key_char is .Some(text) { return state.typed(state.field.commit(text, now_ns)) }
     let code: i32 = match key.key {
         "enter" => {
-            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (LAUNCHER_JAVA, "java.save"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (WINDOW_W, "window.save"), (WINDOW_H, "window.save"), (HEX_EYEBROW, "hex.text"), (HEX_TITLE, "hex.text"), (HEX_SUBTITLE, "hex.text")]
+            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (BACKGROUND_PATH, "background.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (LAUNCHER_JAVA, "java.save"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (WINDOW_W, "window.save"), (WINDOW_H, "window.save"), (DRIVE_CLIENT, "cloud.connect"), (CLOUD_LIMIT, "cloud.limit"), (HEX_EYEBROW, "hex.text"), (HEX_TITLE, "hex.text"), (HEX_SUBTITLE, "hex.text")]
             for (field, button) in buttons { if state.focus == field {
                 // Clicking puts the field away, but the next match is one more Enter.
                 if field == FILE_SEARCH { let _ = state.click_files("find") } else { let _ = state.click(button) }
@@ -179,7 +185,13 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
 priv fn LauncherState.fields(state: LauncherState) -> Vec<str> {
     match state.tab {
         .Accounts => [ACCOUNT_NAME.clone()]
-        .Preferences => if state.hex_on() && state.settings.hex_field.labels { [HEX_EYEBROW.clone(), HEX_TITLE.clone(), HEX_SUBTITLE.clone(), LAUNCHER_JAVA.clone(), WINDOW_W.clone(), WINDOW_H.clone()] } else { [LAUNCHER_JAVA.clone(), WINDOW_W.clone(), WINDOW_H.clone()] }
+        .Preferences => {
+            let names: Vec<str> = if state.hex_on() && state.settings.hex_field.labels { [HEX_EYEBROW.clone(), HEX_TITLE.clone(), HEX_SUBTITLE.clone()] } else { [] }
+            if !state.drive.connected { names.push(DRIVE_CLIENT.clone()) }
+            for name in [CLOUD_LIMIT, LAUNCHER_JAVA, WINDOW_W, WINDOW_H] { names.push(name.clone()) }
+            names
+        }
+        .Backups => ["backup_retention_override"]
         .Prism => [PRISM_DIR.clone()]
         .FindThemes => [FIND_THEMES.clone()]
         .Install => if state.target.is_empty() && !state.install_busy { [INSTALL_NAME.clone(), INSTALL_GROUP.clone()] } else { [] }
@@ -190,11 +202,12 @@ priv fn LauncherState.fields(state: LauncherState) -> Vec<str> {
         }
         .Mods => [MOD_PATH.clone(), MOD_SEARCH.clone()]
         .Profiles => if state.profile.is_empty() { [PROFILE_NEW.clone()] } else { [PROFILE_NEW.clone(), EDIT_FILE.clone(), EDIT_KEY.clone(), EDIT_VALUE.clone()] }
+        .Instances => [LIBRARY_SEARCH.clone()]
         .Files => [FILE_SEARCH.clone()]
         .Packs => [PACK_PATH.clone()]
         .FindMods => [FIND_MODS.clone()]
         .Settings => {
-            let names: Vec<str> = ["name", "pack_version", ICON_PATH.clone(), GROUP_NEW.clone(), "min_ram_mb", "max_ram_mb", "perm_gen_mb", "java_path", "jvm_args", "window_width", "window_height", "join_server_address", ENV_NEW.clone(), "pre_launch_command", "wrapper_command", "post_exit_command", COPY_NAME.clone()]
+            let names: Vec<str> = ["name", "pack_version", ICON_PATH.clone(), BACKGROUND_PATH.clone(), GROUP_NEW.clone(), "min_ram_mb", "max_ram_mb", "perm_gen_mb", "java_path", "jvm_args", "window_width", "window_height", "join_server_address", ENV_NEW.clone(), "pre_launch_command", "wrapper_command", "post_exit_command", COPY_NAME.clone()]
             [name.clone() for name in names if name != "pack_version" || state.sets_version()]
         }
         _ => []
@@ -245,6 +258,7 @@ priv fn LauncherState.click_variables(mut state: LauncherState, name: str) -> bo
 }
 
 priv fn LauncherState.click_preferences(mut state: LauncherState, id: str) -> bool {
+    if id.starts_with("launcher.") && id != "launcher.folder" { return state.click_update(id) }
     match id {
         "java.save" => { state.action = .Some(.UseJava { path: state.field_text(LAUNCHER_JAVA) }); return true }
         "java.find" => { state.java_note = "Looking for Java…"; state.action = .Some(.FindJava); return true }
@@ -255,6 +269,12 @@ priv fn LauncherState.click_preferences(mut state: LauncherState, id: str) -> bo
     let presets = state.settings.presets()
     match id {
         "launcher.folder" => { state.action = .Some(.OpenLauncherFolder); return true }
+        "window.maximized" => { let window = state.settings.window; window.launch_maximized = !window.launch_maximized; state.action = .Some(.SaveWindow { window }); return true }
+        "window.clearer" | "window.solider" => {
+            let now = state.settings.window_tint_opacity
+            state.action = .Some(.SaveMaterial { material: state.settings.window_material, opacity: if id == "window.clearer" { std.num.max(now, 30) - 10 } else { std.num.min(now + 10, 90) } })
+            return true
+        }
         "window.save" => {
             let width = industrialis.core.validate_launcher_window_dimension(state.field_text(WINDOW_W), "The width", industrialis.core.LAUNCHER_WINDOW_MIN_WIDTH, industrialis.core.LAUNCHER_WINDOW_MAX_WIDTH)
             let height = industrialis.core.validate_launcher_window_dimension(state.field_text(WINDOW_H), "The height", industrialis.core.LAUNCHER_WINDOW_MIN_HEIGHT, industrialis.core.LAUNCHER_WINDOW_MAX_HEIGHT)
@@ -274,6 +294,7 @@ priv fn LauncherState.click_preferences(mut state: LauncherState, id: str) -> bo
         "theme.search" => { state.search_themes(); return true }
         _ => {}
     }
+    for material in [industrialis.core.WindowMaterial.Opaque, .Frosted, .Mica] { if id == "window.look.${material.name()}" { state.action = .Some(.SaveMaterial { material, opacity: state.settings.window_tint_opacity }); return true } }
     for i in 0..presets.len() {
         let theme = presets[i].id.clone()
         if id == "theme.use.$i" { state.action = .Some(.UseTheme { id: theme }); return true }
@@ -336,7 +357,7 @@ pub fn LauncherState.insert(mut state: LauncherState, text: str) {
     let _ = state.typed(state.field.paste(text.replace("\r", "").replace("\n", " ")))
 }
 
-pub fn LauncherState.cut(mut state: LauncherState) { let _ = state.typed(state.field.cut()) }
+pub fn LauncherState.cut(mut state: LauncherState) { if state.remove_selected() { return }; let _ = state.typed(state.field.cut()) }
 
 fn LauncherState.typed(mut state: LauncherState, action: ui.FieldAction) -> ui.FieldAction {
     if action != .Changed { return action }
@@ -378,7 +399,7 @@ priv fn LauncherState.click_mods(mut state: LauncherState, name: str) -> bool {
     if name == "add" {
         let path = state.field_text(MOD_PATH)
         if path.trim().is_empty() { return false }
-        state.action = .Some(.AddMod { id, path })
+        state.action = .Some(.AddMod { id, paths: [path] })
         return true
     }
     for i in 0..state.mods.len() {
@@ -404,7 +425,7 @@ priv fn LauncherState.click_packs(mut state: LauncherState, name: str) -> bool {
     if name == "add" {
         let path = state.field_text(PACK_PATH)
         if path.trim().is_empty() { return false }
-        state.action = .Some(.AddPack { id, path })
+        state.action = .Some(.AddPack { id, paths: [path] })
         return true
     }
     for i in 0..state.modernity.files.len() {
@@ -582,7 +603,9 @@ fn LauncherState.click_form(mut state: LauncherState, id: str) -> bool {
     if id.starts_with("group.") { return state.click_group(id[6..id.len()].clone()) }
     if id.starts_with("instance.") { return state.click_instance(id[9..id.len()].clone()) }
     if id.starts_with("env.") { return state.click_variables(id[4..id.len()].clone()) }
-    if id.starts_with("java.") || id.starts_with("theme.") || id.starts_with("window.") || id.starts_with("hex.") || id == "launcher.folder" { return state.click_preferences(id) }
+    if id.starts_with("library.") || id.starts_with("background.") { return state.click_look(id) }
+    if id.starts_with("java.") || id.starts_with("theme.") || id.starts_with("window.") || id.starts_with("hex.") || id.starts_with("launcher.") { return state.click_preferences(id) }
+    if id.starts_with("cloud.") { return state.click_cloud(id[6..id.len()].clone()) }
     if id.starts_with("prism.") { return state.click_prism(id[6..id.len()].clone()) }
     if id.starts_with("slot.") { return state.click_slots(id[5..id.len()].clone()) }
     if id.starts_with("task.") { return state.click_tasks(id[5..id.len()].clone()) }
@@ -590,6 +613,13 @@ fn LauncherState.click_form(mut state: LauncherState, id: str) -> bool {
     if id.starts_with("file.") { return state.click_files(id[5..id.len()].clone()) }
     if id.starts_with("pack.") { return state.click_packs(id[5..id.len()].clone()) }
     if id.starts_with("mod.") { return state.click_mods(id[4..id.len()].clone()) }
+    let gallery = state.gallery()
+    for i in 0..gallery.len() {
+        if id != "icon.pick.$i" { continue }
+        if state.locked() { return false }
+        state.action = .Some(.SetIcon { id: state.editing.clone(), path: gallery[i].clone() })
+        return true
+    }
     if id == "icon.set" || id == "icon.remove" {
         let path = if id == "icon.set" { state.field_text(ICON_PATH) } else { "" }
         if state.locked() || (id == "icon.set" && path.trim().is_empty()) { return false }
@@ -600,6 +630,18 @@ fn LauncherState.click_form(mut state: LauncherState, id: str) -> bool {
         let name = state.field_text(ACCOUNT_NAME)
         if name.trim().is_empty() { return false }
         state.action = .Some(.AddAccount { name })
+        return true
+    }
+    if id == "account.microsoft" {
+        if state.signing_in { return false }
+        state.signing_in = true
+        let _ = state.notes.remove(SIGN_IN)
+        state.action = .Some(.SignIn)
+        return true
+    }
+    if id == "account.page" || id == "account.code" {
+        let .Some(shown) = state.sign_in_code.clone() else { return false }
+        if id == "account.page" { state.action = .Some(.OpenPage { url: shown.page }) } else { state.to_copy = .Some(shown.code) }
         return true
     }
     if id.starts_with("set.") {

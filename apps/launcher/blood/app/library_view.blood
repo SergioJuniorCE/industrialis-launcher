@@ -1,0 +1,182 @@
+/// The four layouts of the library.
+namespace industrialis.app
+
+const LAYOUTS: [(str, str); 4] = [("grid", "Cover grid"), ("spotlight", "Spotlight"), ("posters", "Posters"), ("details", "Details list")]
+const SCENE_NAMES: [str; 4] = ["Dawn", "Dusk", "Night", "Eclipse"]
+const GAP: f32 = 12.0
+const ROW_HEIGHT: f32 = 72.0
+
+@derive(Copy, Eq)
+enum CardKind { Cover, Poster, Feature, Row, Details }
+
+/// The picture behind an instance: the one chosen for it, or else a scene that stays the same when the library is sorted.
+pub fn LauncherState.background_of(state: LauncherState, id: str) -> str {
+    if state.library.workspace.backgrounds.lookup(id) is .Some(key) {
+        if industrialis.backend.SCENES.contains(key) { return key }
+        if state.library.pictures.lookup(key) is .Some(path) { if state.icons.lookup(path) == .Some(true) { return path } }
+    }
+    let hash: u64 = 0
+    for i in 0..id.len() { hash = (hash * 31 + id.byte(i).to_u64()) % 4294967296 }
+    industrialis.backend.SCENES[hash % 4].clone()
+}
+
+fn LauncherState.accent_of(state: LauncherState, id: str) -> bloodui.Rgba {
+    let shown = state.background_of(id)
+    for i in 0..industrialis.backend.SCENES.len() { if industrialis.backend.SCENES[i] == shown { return bloodui.rgb(SCENE_ACCENTS[i]) } }
+    bloodui.rgb(SCENE_ACCENTS[1])
+}
+
+fn LauncherState.is_favorite(state: LauncherState, id: str) -> bool { state.library.workspace.favorites.contains(id) }
+
+/// As much of a text as fits. shortcut: guesses the width of a letter; measure once BloodUI cuts text off itself
+fn fitted(text: str, size: f32, width: f32) -> str { clipped(text, std.num.max(width / (size * 0.58), 4.0).to_u64()) }
+
+fn played(info: industrialis.backend.InstanceInfo) -> str { industrialis.core.format_play_time(info.settings.total_play_seconds) }
+
+/// What an instance is doing, or `.None` while it rests.
+fn LauncherState.busy_word(state: LauncherState, id: str) -> Option<str> {
+    match state.games.lookup(id) { .Some(.Running) => .Some("Running"), .Some(.Starting) => .Some("Starting"), .Some(.Stopping) => .Some("Stopping"), .Some(.Updating) => .Some(state.doing.clone()), .None => .None }
+}
+
+fn launch_button(state: LauncherState, i: u64, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let running = state.games.lookup(state.library.instances[i].id) == .Some(.Running)
+    bloodui.div().id(bloodui.ElementId.new("library.play.$i")).items_center().justify_center().size(.Px(width), .Px(34.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded)
+        .bg(hex_color(if running { t.destructive } else { t.primary })).child(glyph(if running { "square" } else { "play" }, 15.0, if running { bloodui.rgb(0xFFFFFF) } else { hex_color(t.primary_foreground) }))
+}
+
+fn detail(name: str, value: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().flex_col().gap(3.0).w(.Px(96.0)).flex_shrink_0().child(label(name, 11.0, .Normal, hex_color(t.muted_foreground))).child(label(fitted(value, 13.0, 96.0), 13.0, .Normal, hex_color(t.foreground)))
+}
+
+fn library_card(state: LauncherState, i: u64, kind: CardKind, width: f32, height: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let info = state.library.instances[i]
+    let target = if state.drag is .Some(drag) { drag.id != info.id && state.over == "instance.$i" } else { false }
+    let chosen = i == state.selected || target
+    let over = kind == .Poster || kind == .Feature
+    let row = kind == .Row || kind == .Details
+    let ink = if over { bloodui.rgb(0xFFFFFF) } else { hex_color(t.foreground) }
+    let quiet = if over { bloodui.rgb(0xE9E8ED) } else { hex_color(t.muted_foreground) }
+    let accent = if over { bloodui.rgb(0xFFCF65) } else { hex_color(t.primary) }
+    let card = bloodui.div().id(bloodui.ElementId.new("instance.$i")).relative().size(.Px(width), .Px(height)).flex_shrink_0().overflow_hidden().rounded(2.0).cursor(.Pointer)
+        .bg(if chosen { tinted(hex_color(t.primary), hex_color(t.card)) } else { hex_color(t.card) })
+    // Pictures aren't clipped to rounded corners, and would cover a border drawn under them.
+    let edge = bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).rounded(2.0).border(if chosen { 2.0 } else { 1.0 }).border_color(hex_color(if chosen { t.primary } else { t.border }))
+    let art_width: f32 = if row { 104.0 } else { width }
+    let art_height = if kind == .Cover { height - 65.0 } else { height }
+    let title_size: f32 = match kind { .Feature => 26.0, .Row => 14.0, .Details => 14.0, _ => 16.0 }
+    let star: f32 = if state.is_favorite(info.id) { 20.0 } else { 0.0 }
+    let columns: f32 = if kind == .Details && width >= 620.0 { if info.settings.show_game_time { 324.0 } else { 216.0 } } else { 0.0 }
+    let room = match kind { .Poster => width - 24.0, .Cover => width - 70.0, .Feature => width - 70.0, _ => width - 104.0 - 70.0 - columns }
+    let title = bloodui.div().items_center().gap(6.0)
+    if star > 0.0 { title = title.child(glyph("star-filled", 14.0, accent)) }
+    let lines = wrapped(info.display_name(), std.num.max((room - star) / (title_size * 0.58), 4.0).to_u64())
+    let name = bloodui.div().flex_col().gap(2.0).child(label(if over || lines.len() == 1 { lines[0].clone() } else { "${lines[0]}…" }, title_size, .Bold, ink))
+    if over && lines.len() > 1 { name = name.child(label(if lines.len() > 2 { "${lines[1]}…" } else { lines[1].clone() }, title_size, .Bold, ink)) }
+    let copy = bloodui.div().flex_col().gap(4.0).w(.Px(room)).flex_shrink_0().overflow_hidden().child(title.child(name))
+    let word = state.busy_word(info.id)
+    let about = word.clone() ?? "${info.pack_version()}  ·  ${if info.settings.show_game_time { played(info) } else { format_bytes(info.settings.cached_size_bytes) }}"
+    let newer = state.newer_for(info)
+    if word is .None && newer is .Some(version) { about = "$version is out" }
+    if columns == 0.0 || word.is_some() || newer.is_some() { copy = copy.child(label(fitted(about, 12.0, room), 12.0, .Normal, if word.is_some() || newer.is_some() { accent } else { quiet })) }
+    let meta = if kind == .Poster { bloodui.div().flex_col().gap(10.0).child(copy).child(launch_button(state, i, room, t)) } else {
+        let line = bloodui.div().items_center().gap(12.0).child(copy)
+        if columns > 0.0 {
+            line = line.child(detail("Version", info.pack_version(), t))
+            if info.settings.show_game_time { line = line.child(detail("Played", played(info), t)) }
+            line = line.child(detail("Storage", format_bytes(info.settings.cached_size_bytes), t))
+        }
+        line.child(launch_button(state, i, 34.0, t))
+    }
+    let art = bloodui.div().relative().size(.Px(art_width), .Px(art_height)).flex_shrink_0().overflow_hidden().child(picture(state.background_of(info.id), art_width, art_height))
+    if over {
+        card = card.child(art.absolute().top(.Px(0.0)).left(.Px(0.0)).child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).bg(bloodui.rgba(0x07091455))))
+            .child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).flex_col().justify_end().px(12.0).pb(14.0).child(meta))
+    } else if row {
+        card = card.child(bloodui.div().size_full().items_center().gap(12.0).child(art).child(meta))
+    } else {
+        card = card.child(bloodui.div().size_full().flex_col().child(art).child(bloodui.div().h(.Px(65.0)).w_full().items_center().px(12.0).child(meta)))
+    }
+    card.child(edge)
+}
+
+/// The members of one group in the chosen layout. `room` is the height of the page.
+fn library_cards(state: LauncherState, members: Vec<u64>, width: f32, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let shown = bloodui.div().flex_col().gap(GAP).flex_shrink_0()
+    let count = members.len()
+    if count == 0 { return shown }
+    let layout = state.library.workspace.layout.clone()
+    if layout == "details" {
+        for i in members { shown = shown.child(library_card(state, i, .Details, width, ROW_HEIGHT, t)) }
+        return shown
+    }
+    if layout == "spotlight" {
+        let main = members[0]
+        for n in 0..count { let i = members[count - 1 - n]; if state.is_favorite(state.library.instances[i].id) { main = i } }
+        let rest = [i for i in members if i != main]
+        let half = if rest.is_empty() { width } else { (width - GAP) / 2.0 }
+        let beside = std.num.min(rest.len(), 6)
+        let top = bloodui.div().gap(GAP).flex_shrink_0().child(library_card(state, main, .Feature, half, std.num.max(beside, 3).to_f32() * (ROW_HEIGHT + 8.0) - 8.0, t))
+        let side = bloodui.div().flex_col().gap(8.0)
+        for n in 0..beside { side = side.child(library_card(state, rest[n], .Row, half, ROW_HEIGHT, t)) }
+        shown = shown.child(if beside > 0 { top.child(side) } else { top })
+        for n in beside..rest.len() { shown = shown.child(library_card(state, rest[n], .Row, width, ROW_HEIGHT, t)) }
+        return shown
+    }
+    let posters = layout == "posters"
+    let fit = std.num.max(((width + GAP) / (if posters { 152.0 } else { 270.0 })).to_u64(), 1)
+    // Few instances get large cards, but not ones as wide as the window.
+    let columns = if posters { std.num.min(fit, std.num.max(count, 5)) } else if count >= 5 { std.num.clamp((count + 1) / 2, std.num.min(fit, 3), fit) } else { std.num.clamp(count, std.num.min(fit, 3), fit) }
+    let each = (width + GAP) / columns.to_f32() - GAP
+    let height = if posters { std.num.clamp(each * 2.3, 260.0, std.num.clamp(room - 180.0, 260.0, 530.0)) } else { std.num.clamp(each * 0.49 + 65.0, 156.0, 440.0) }
+    let line = bloodui.div().gap(GAP).flex_shrink_0()
+    for n in 0..count {
+        if n > 0 && n % columns == 0 { shown = shown.child(line); line = bloodui.div().gap(GAP).flex_shrink_0() }
+        line = line.child(library_card(state, members[n], if posters { .Poster } else { .Cover }, each, height, t))
+    }
+    shown.child(line)
+}
+
+/// The layouts, and what can be done with the selected instance.
+fn library_bar(state: LauncherState, movable: bool, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let bar = bloodui.div().items_center().gap(6.0).flex_shrink_0()
+    for (name, title) in LAYOUTS { bar = bar.child(option("library.show.$name", title, state.library.workspace.layout == name, t)) }
+    if state.selected >= state.library.instances.len() { return bar }
+    bar = bar.child(bloodui.div().w(.Px(10.0))).child(move_button("library.star", if state.is_favorite(state.library.instances[state.selected].id) { "star-filled" } else { "star" }, t))
+    if movable { bar.child(move_button("group.up", "chevron-up", t)).child(move_button("group.down", "chevron-down", t)) } else { bar }
+}
+
+fn background_panel(state: LauncherState, id: str, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let current = state.background_of(id)
+    let options = bloodui.div().items_center().gap(8.0)
+    for i in 0..SCENE_NAMES.len() { options = options.child(option("background.$i", SCENE_NAMES[i], industrialis.backend.SCENES[i] == current, t)) }
+    if state.library.workspace.pictures.lookup(id) is .Some(key) { options = options.child(option("background.own", "My picture", state.library.pictures.lookup(key) == .Some(current.clone()), t)) }
+    let shown = panel("Background", t).child(bloodui.div().relative().size(.Px(208.0), .Px(104.0)).flex_shrink_0().overflow_hidden().child(picture(current, 208.0, 104.0))).child(options)
+        .child(bloodui.div().items_center().gap(8.0).child(text_field(state, BACKGROUND_PATH, "Path to a picture", std.num.clamp(width - 310.0, 160.0, 520.0), t)).child(browse(state, BACKGROUND_PATH, t)).child(button("background.set", "Use", t)))
+    if state.look_note.is_empty() { shown } else { shown.child(paragraph(state.look_note, hex_color(t.destructive))) }
+}
+
+/// Clicks on the layouts, the star and the backgrounds.
+fn LauncherState.click_look(mut state: LauncherState, id: str) -> bool {
+    for (name, _) in LAYOUTS { if id == "library.show.$name" { state.look(.Layout { name: name.clone() }); return true } }
+    for i in 0..state.library.instances.len() { if id == "library.play.$i" { state.selected = i; return state.click("home.play") } }
+    if id == "library.star" {
+        if state.selected >= state.library.instances.len() { return false }
+        let star = state.library.instances[state.selected].id.clone()
+        state.look(.Favorite { id: star.clone(), on: !state.is_favorite(star) })
+        return true
+    }
+    if state.edited() is .None { return false }
+    let editing = state.editing.clone()
+    for i in 0..SCENE_NAMES.len() { if id == "background.$i" { state.look(.Background { id: editing, key: industrialis.backend.SCENES[i].clone() }); return true } }
+    if id == "background.own" {
+        let .Some(key) = state.library.workspace.pictures.lookup(editing) else { return false }
+        state.look(.Background { id: editing, key })
+        return true
+    }
+    let path = state.field_text(BACKGROUND_PATH)
+    if id != "background.set" || path.trim().is_empty() { return false }
+    state.look(.Picture { id: editing, path })
+    true
+}
+
+priv fn LauncherState.look(mut state: LauncherState, change: industrialis.backend.WorkspaceChange) { state.action = .Some(.Look { change: change.clone() }) }

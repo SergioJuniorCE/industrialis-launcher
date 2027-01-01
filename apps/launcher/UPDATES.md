@@ -2,13 +2,9 @@
 
 Launcher self-updates are separate from instance pack updates. Distribution
 builds check GitHub asynchronously at startup. Settings → Updates offers the
-channel choice, a manual check, status, retry, and the release page; the toolbar
-shows an update action when a newer version is available or a check failed. The
-status bar also reports the launcher update state (`Launcher up to date`, `Update
-available`, checking, downloading, or failed), and selecting it opens the update
-dialog. Settings → Updates and the update dialog include a changelog viewer with
-recent published release notes. Updates install only after the user confirms
-**Download and restart** in the launcher update dialog.
+channel choice, a manual check, status, retry, and the release page; and **All
+releases** opens the changelog in the browser. Updates install only after the user
+confirms.
 
 ## Update channels
 
@@ -42,8 +38,8 @@ The three-platform build matrix runs only for release tags and manual
 `workflow_dispatch`; pull requests do not trigger builds. Tag pushes alone
 publish releases.
 
-Development builds omit the `packaged-updates` feature and perform no launcher
-update network requests. Packaging enables the feature. Portable Windows builds
+A launcher that was not installed by the Windows installer cannot replace itself.
+Portable Windows builds
 still check versions, but open the release page for manual replacement.
 
 Selection is strict. Stable admits only `launcher-v` tags that are neither draft
@@ -96,7 +92,7 @@ stays numeric because NSIS `VIProductVersion`, the Windows file version and the
 updater's version comparison all need three integers.
 `scripts/launcher-version.mjs` keeps rejecting prerelease and build suffixes.
 The release tag is compiled into distribution builds
-(`INDUSTRIALIS_BUILD_TAG`), which is how the running launcher reports its own
+(`blood/core/build.blood`), which is how the running launcher reports its own
 identity: Settings → Updates and About show `Stable release` or
 `Nightly build · 2026-11-26 · <sha7>`, and untagged local builds show
 `Local build`.
@@ -171,9 +167,7 @@ registry keys. The launcher does not recursively delete the install directory or
 touch the launcher data directory, instances, saves, accounts, or preferences.
 
 All artifacts include the project license and generated third-party
-notices from the locked Cargo app graph. Supplied license/notice texts and declared
-license expressions are retained; the report excludes unrelated workspace packages
-and machine/profile paths. Native code-signing and distribution review remain
+notices for Blood, BloodUI, and the artwork and data the launcher uses. Native code-signing and distribution review remain
 release gates.
 
 Windows distribution builds link the MSVC CRT statically while retaining existing
@@ -210,15 +204,12 @@ Stamp versions using:
 
 ```powershell
 node scripts/launcher-version.mjs 0.1.1
-cargo update --workspace --offline --manifest-path apps/launcher/Cargo.toml
 ```
 
-The script synchronizes the launcher package and app Cargo versions. About and
-Windows executable resources use `CARGO_PKG_VERSION`; the installer uses that
-same package version. Components must fit Windows's 16-bit version fields.
+The script stamps `package.json` and the Blood files, which the window, the
+Windows executable and the installer take the version from. Components must fit Windows's 16-bit version fields.
 Versions stay numeric on every channel: nightly identity is carried by the
-release tag and the `INDUSTRIALIS_BUILD_TAG` value the build workflow compiles
-in, never by a prerelease suffix in the product version.
+release tag, which the build workflow stamps into `blood/core/build.blood`, never by a prerelease suffix in the product version.
 
 From the repository root:
 
@@ -230,7 +221,7 @@ pnpm build:launcher:preview:portable
 
 Windows needs NSIS 3.11 or later. Use `MAKENSIS` or `--makensis <absolute path>`
 with `node scripts/build-launcher.mjs` for a portable compiler. The build
-uses `cargo build --release --locked --features packaged-updates`; outputs go
+uses `blood build --release`; outputs go
 to `apps/launcher/dist`. `--skip-build --binary <path>` is only for packaging
 smoke fixtures, not release builds. The packager supports native Windows x64,
 macOS arm64 and Linux x64 hosts.
@@ -264,51 +255,22 @@ the Chocolatey feed or install a global compiler.
 ## Verification
 
 ```powershell
-# From apps/launcher:
-cargo test --workspace --lib --bins --tests --jobs 1 --features industrialis-app/packaged-updates --locked
-cargo run -p industrialis-cli --locked --features industrialis-backend/stable-updates -- check-launcher-update --current-version 0.3.0
+# From apps/launcher/blood:
+blood test core backend cli app
 
 # From the repository root:
 node --test scripts/packaging.test.mjs scripts/notices.test.mjs scripts/windows-runtime.test.mjs
 powershell -NoProfile -File scripts/verify-windows-artifacts.ps1
-powershell -NoProfile -File scripts/test-windows-process-exit.ps1
-powershell -NoProfile -File scripts/test-windows-updater.ps1 -MakeNSIS C:\Tools\NSIS\makensis.exe
 powershell -NoProfile -File scripts/test-windows-migration.ps1 -MakeNSIS C:\Tools\NSIS\makensis.exe
 ```
 
-Backend tests cover version/channel/platform selection, trusted URLs, mandatory
-digests, valid installation markers, download progress, truncated/corrupt/invalid
-executables, and cleanup. Native pointer/keyboard tests cover discovering failed
-checks, modal input blocking, progress, and closing after failure at 800/1100 px
-in light/dark modes. Busy guards cover instance operations, account work and
-preferences; a running game does not block an update. The legacy migration
-check accepts the marker in the retired install folder so an update from it can
-still proceed.
-
-The Windows smoke test compiles an isolated installer with registry/shortcut
-writes disabled and registry adoption skipped, so a developer's installed
-launcher is never migrated or cleaned by a fixture. It exercises fresh install,
-the real Rust readiness handoff, rejection of a process that never acknowledges
-readiness, replacement after a running old executable exits, restart into the
-new executable, and uninstall while preserving an unrelated data file. The
-legacy-migration fixture starts from a retired-folder marker and runs both with
-and without the old executable mapped, verifying readiness, migration, target
-preservation, restart, and cleanup. Both use fixture executables, not a real
-GitHub release, and unique folders that are removed afterwards.
-
-Stable-channel tests reject unmarked historical releases, GitHub prereleases and
-the opposite channel. The channel tests cover one channel per release, a newer
-nightly never reaching stable, a newer nightly winning over a newer stable
-release, a newer stable release offered to a nightly install as a channel switch
-while older and equal versions are hidden, an older stable offered as a deliberate
-downgrade, nightly ordering by date then publication then commit, nightly tag
-parsing, and the running build's own channel and label.
-
-The separate [Windows Sandbox acceptance](LIVE_ACCEPTANCE.md#installed-launcher-in-windows-sandbox)
-uses the actual stable launcher artifact. Only generated profile data and owned
-guest windows are used. This checks the installed lifecycle without replacing the
-personal installation. Results and exact artifact hashes are recorded in the
-[migration tracker](MIGRATION_TRACKER.md).
+The tests cover choosing a release by version, channel and platform, trusted
+addresses, mandatory digests, installation markers, damaged downloads and cleanup.
+`test-windows-migration.ps1` compiles an isolated installer with registry and
+shortcut writes left out, and checks moving from the retired folder with and
+without the old executable in use, replacing, rolling back, restarting and
+uninstalling. It uses fixture programs, not a real GitHub release. The handoff from
+a running Blood launcher to a published installer hasn't been tried.
 
 Accepted follow-ups after the 0.4.0 production cutover: an actual published N → N+1
 launcher update, cross-platform artifact launch/install behavior,

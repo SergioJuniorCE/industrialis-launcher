@@ -16,6 +16,11 @@ pub struct Library {
     pub groups: Vec<str> = []
     /// The groups that are folded up.
     pub folded: Vec<str> = []
+    pub workspace: Workspace = Workspace {}
+    /// The file of each background of the player's own, by its key.
+    pub pictures: Map<str, str> = Map.new()
+    /// Pictures any instance can take.
+    pub icons: Vec<str> = []
     /// One message per document that couldn't be read. The instances that could are still listed.
     pub issues: Vec<str> = []
 }
@@ -136,7 +141,7 @@ priv fn load_instance(paths: LauncherPaths, id: str) -> InstanceInfo needs { std
 
 /// Reads only. A damaged instance becomes an issue and doesn't hide the healthy ones.
 pub fn load_library(paths: LauncherPaths) -> Library needs { std.sys.Fs } fails { BackendError } {
-    let library = Library {}
+    let library = Library { icons: library_pictures(paths) }
     let loaded: Vec<InstanceInfo> = []
     let ids = known_instance_ids(paths)?
     for id in ids {
@@ -149,6 +154,13 @@ pub fn load_library(paths: LauncherPaths) -> Library needs { std.sys.Fs } fails 
     match (try load_groups(paths, ids)) {
         .Ok(found) => { groups = found }
         .Err(e) => library.issues.push("Could not load groups: ${e.message}")
+    }
+    match (try load_workspace(paths)) {
+        .Ok(found) => { library.workspace = found }
+        .Err(e) => library.issues.push("Could not load how the library looks: ${e.message}")
+    }
+    for id in ids {
+        for key in [library.workspace.backgrounds.lookup(id) ?? "", library.workspace.pictures.lookup(id) ?? ""] { if background_path(paths, key) is .Some(path) { library.pictures.insert(key.clone(), path) } }
     }
     library.ungrouped_name = groups.ungrouped_name.clone()
     library.folded = groups.folded.clone()

@@ -1,0 +1,72 @@
+/// Ready-made changes for config profiles, for GTNH 2.9.2. Adapted from creativitRy/gtnh-tweaks
+/// (9e19d7f933a77cb3729e8b7cf8cfadfd1d93fca7, Apache-2.0, see assets/LICENSE-GTNH-TWEAKS).
+namespace industrialis.app
+
+struct Tweak {
+    group: str
+    title: str
+    about: str
+    file: str
+    /// All of them get the same value.
+    keys: Vec<str>
+    /// What a button says, and the value it gives.
+    choices: Vec<(str, str)>
+}
+
+const SERVER_UTILITIES: str = "serverutilities/serverutilities.cfg"
+
+fn tweaks() -> Vec<Tweak> {
+    [
+        Tweak { group: "World", title: "Disable pollution", about: "Turn off GregTech pollution from machines and other sources.", file: "config/GregTech/Pollution.cfg", keys: ["Activate Pollution"], choices: [("Add", "false")] },
+        Tweak { group: "World", title: "Remove underground dirt and gravel", about: "Skip both pocket types in newly generated terrain.", file: "config/GregTech/WorldGeneration.cfg", keys: ["generateUndergroundDirtGen", "generateUndergroundGravelGen"], choices: [("Add", "false")] },
+        Tweak { group: "World", title: "Disable Forestry butterflies", about: "Prevent butterflies from spawning during tree breeding.", file: "config/forestry/common.cfg", keys: ["disable.butterfly"], choices: [("Add", "true")] },
+        Tweak { group: "World", title: "Disable machine explosions", about: "Prevent GregTech machines from exploding.", file: "config/GregTech/GregTech.cfg", keys: ["machineExplosions"], choices: [("Add", "false")] },
+        Tweak { group: "World", title: "Thaumcraft wuss mode", about: "Disable the effects of warp. Outside Stargate rules.", file: "config/Thaumcraft.cfg", keys: ["wuss_mode"], choices: [("Add", "true")] },
+        Tweak { group: "Inventory", title: "Item search radius", about: "How far T searches nearby inventories, in blocks. The pack default is 16.", file: "config/findit.cfg", keys: ["SearchRadius"], choices: [("24", "24"), ("32", "32")] },
+        Tweak { group: "Inventory", title: "Ender chest size", about: "Set the storage grid for EnderStorage chests. 6 × 9 falls outside Stargate rules.", file: "config/EnderStorage.cfg", keys: ["item.storage-size"], choices: [("3 × 9", "1"), ("6 × 9", "2")] },
+        Tweak { group: "Inventory", title: "Detailed item tooltips", about: "Show burn time and internal names. Use F3+H for fluid and ore dictionary details.", file: "config/neiintegration.cfg", keys: ["Burn Time", "Fluid Registry Info", "Fluid Registry Info Advanced", "Internal Name", "Ore Dictionary Names", "Ore Dictionary Names Advanced"], choices: [("Add", "true")] },
+        Tweak { group: "Client", title: "Borderless fullscreen", about: "Keep the game visible when switching windows in fullscreen.", file: "config/lwjgl3ify.cfg", keys: ["borderless"], choices: [("Add", "true")] },
+        Tweak { group: "Client", title: "Neutral blood moon lighting", about: "Remove the red tint while keeping the blood moon event.", file: "config/RandomThings.cfg", keys: ["BloodMoonRedLight"], choices: [("Add", "false")] },
+        Tweak { group: "Client", title: "Mute the Item Dislocator", about: "Silence item pickup sounds from Draconic Evolution’s magnet.", file: "config/DraconicEvolution.cfg", keys: ["Item Dislocator Disable Sound"], choices: [("Add", "true")] },
+        Tweak { group: "Server", title: "Players needed to sleep", about: "Set how many players must sleep to skip the night.", file: SERVER_UTILITIES, keys: ["player_sleeping_percentage"], choices: [("One", "0"), ("30%", "30"), ("50%", "50"), ("100%", "100")] },
+        Tweak { group: "Server", title: "Backup interval", about: "Set how often ServerUtilities saves a world backup.", file: SERVER_UTILITIES, keys: ["backup_timer"], choices: [("1 h", "60m"), ("2 h", "120m"), ("4 h", "240m")] },
+        Tweak { group: "Server", title: "Backups to keep", about: "Older backups are deleted when this limit is reached.", file: SERVER_UTILITIES, keys: ["backups_to_keep"], choices: [("12", "12"), ("24", "24"), ("36", "36")] },
+    ]
+}
+
+/// The value a profile gives all of a tweak's settings: empty when it has none of them, `.None` when it isn't one value.
+fn Tweak.value_in(tweak: Tweak, edits: Vec<industrialis.backend.ConfigEdit>) -> Option<str> {
+    let found = [edit.clone() for edit in edits if edit.file == tweak.file && tweak.keys.contains(edit.key)]
+    if found.is_empty() { return .Some("") }
+    for edit in found { if edit.value != found[0].value { return .None } }
+    for key in tweak.keys { if [edit.key.clone() for edit in found if edit.key == key].is_empty() { return .None } }
+    .Some(found[0].value.clone())
+}
+
+/// The profile's changes with the tweak at that value, or without it when it already is.
+fn Tweak.put(tweak: Tweak, edits: Vec<industrialis.backend.ConfigEdit>, value: str) -> Vec<industrialis.backend.ConfigEdit> {
+    let out = [edit.clone() for edit in edits if edit.file != tweak.file || !tweak.keys.contains(edit.key)]
+    if tweak.value_in(edits) != .Some(value.clone()) { for key in tweak.keys { out.push(industrialis.backend.ConfigEdit { file: tweak.file.clone(), key: key.clone(), value: value.clone() }) } }
+    out
+}
+
+fn tweak_panel(edits: Vec<industrialis.backend.ConfigEdit>, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let box = panel("GTNH Tweaks", t).child(sentence("For GTNH 2.9.2; what a pack doesn't have is skipped. Removing one doesn't restore values already applied.", hex_color(t.muted_foreground)))
+    let all = tweaks()
+    for n in 0..all.len() {
+        let tweak = all[n]
+        if n == 0 || all[n - 1].group != tweak.group { box = box.child(label(tweak.group, 12.0, .Semibold, hex_color(t.muted_foreground))) }
+        let current = tweak.value_in(edits)
+        let buttons = bloodui.div().items_center().gap(6.0).flex_shrink_0()
+        let listed = current == .Some("")
+        for c in 0..tweak.choices.len() {
+            let (name, value) = tweak.choices[c]
+            let chosen = current == .Some(value.clone())
+            if chosen { listed = true }
+            buttons = buttons.child(option("profile.tweak.$n.$c", if chosen && name == "Add" { "Added" } else { name.clone() }, chosen, t).h(.Px(28.0)))
+        }
+        let about = if listed { tweak.about.clone() } else { "${tweak.about} It has another value now." }
+        box = box.child(bloodui.div().items_center().justify_between().gap(12.0).child(two_lines(tweak.title, about, t)).child(buttons))
+    }
+    box
+}

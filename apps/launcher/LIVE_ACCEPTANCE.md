@@ -1,5 +1,7 @@
 # Live replacement acceptance
 
+> This is the record of the earlier Rust launcher, which was replaced by the one in [blood/](blood/README.md). File paths, commands and results here are about that version.
+
 Use [MIGRATION_TRACKER.md](MIGRATION_TRACKER.md) for status and stable feature IDs.
 These scenarios supplement the synthetic regression suite. A successful backend
 scenario does not establish physical Launcher, provider or installed-app acceptance.

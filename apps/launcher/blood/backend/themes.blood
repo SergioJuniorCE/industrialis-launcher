@@ -225,3 +225,17 @@ pub fn delete_theme(paths: LauncherPaths, id: str) -> industrialis.core.Launcher
         if settings.theme_preset == id { settings.theme_preset = industrialis.core.DEFAULT_THEME_PRESET_ID.clone() }
     }?
 }
+
+/// The color a theme from VS Code gives to code, by the first of `scopes` it names. `.None` for themes made here.
+pub fn code_color(preset: std.json.Value, scopes: Vec<str>) -> Option<str> {
+    let .Some(theme) = preset.get_view("editorTheme") else { return .None }
+    let rules = list_at(theme, "tokenColors")
+    for wanted in scopes {
+        for rule in rules {
+            let .Some(color) = text_at(rule, ["settings", "foreground"]) else { continue }
+            let named: Vec<str> = if text_at(rule, ["scope"]) is .Some(list) { list.split(",") } else { [scope.as_str() ?? "" for scope in list_at(rule, "scope")] }
+            for scope in named { if scope.trim() == wanted && industrialis.core.validate_hex_color(color) { return .Some(color) } }
+        }
+    }
+    .None
+}

@@ -12,6 +12,8 @@ test "a game file is saved, with the player's kept copy, unless it changed meanw
             put("/p/instances/a/persistent-minecraft/config/a.cfg", "kept")?
             assert [(file.name.clone(), file.folder, file.editable) for file in list_game_files(profile(), "a", "")?] == [("config", true, false), ("mods", true, false), ("options.txt", false, true)]
             assert [file.name.clone() for file in list_game_files(profile(), "a", "config")?] == ["a.cfg", "B.cfg"] && list_game_files(profile(), "a", "nothing")?.is_empty()
+            assert [(file.name.clone(), file.editable) for file in find_game_files(profile(), "a", "", "CFG")?] == [("config/a.cfg", true), ("config/B.cfg", true)]
+            assert [file.name.clone() for file in find_game_files(profile(), "a", "config", "b.")?] == ["B.cfg"] && find_game_files(profile(), "a", "", "config")?.len() == 3
             write_game_file(profile(), "a", "config/a.cfg", "a", "new")?
             assert text_of("$game/config/a.cfg") == "new" && text_of("/p/instances/a/persistent-minecraft/config/a.cfg") == "new"
             write_game_file(profile(), "a", "config/B.cfg", "b", "c")?

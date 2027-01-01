@@ -11,6 +11,44 @@ pub struct GameFile {
     pub editable: bool
 }
 
+/// The program's first argument when it's to show only the editor, for the instance and the file that come after it.
+pub const EDITOR_FLAG: str = "--edit"
+
+/// Opens a file in a window of its own, which is a program of its own, so it stays when the launcher closes.
+pub fn open_editor(id: str, rel: str) needs { std.sys.Process, Kernel } fails { BackendError } {
+    let program = std.sys.Process.self_path() catch { std.sys.IoError { .. } => fail BackendError { message: "Could not find this program's own file." } }
+    if start_apart(program, [EDITOR_FLAG.clone(), id.clone(), rel.clone()]) is .None { fail BackendError { message: "Could not open another window." } }
+}
+
+const FOUND_LIMIT: u64 = 500
+
+/// What has `wanted` in its name or folder anywhere under `.minecraft/dir`, named by its path from there. Links are left out.
+pub fn find_game_files(paths: LauncherPaths, id: str, dir: str, wanted: str) -> Vec<GameFile> needs { std.sys.Fs } fails { BackendError } {
+    let root = game_path(paths, id, dir)?
+    let found: Vec<GameFile> = []
+    if kind_of(root) is .None { return found }
+    let left: Vec<str> = [""]
+    while !left.is_empty() {
+        let at = left[left.len() - 1].clone()
+        left.truncate(left.len() - 1)
+        for entry in list_dir(if at.is_empty() { root.clone() } else { std.path.join(root, at) })? {
+            if entry.kind != .Dir && entry.kind != .File { continue }
+            let name = if at.is_empty() { entry.name.clone() } else { "$at/${entry.name}" }
+            if entry.kind == .Dir { left.push(name.clone()) }
+            if name.lower().contains(wanted.trim().lower()) { found.push(game_file(root, dir, name, entry.kind == .Dir)) }
+            if found.len() == FOUND_LIMIT { left = []; break }
+        }
+    }
+    found.sort_by_key(|file| (!file.folder, file.name.lower(), file.name.clone()))
+    found
+}
+
+priv fn game_file(root: str, dir: str, name: str, folder: bool) -> GameFile needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try { std.sys.Fs.lstat(std.path.join(root, name))? }
+    let size = if stat is .Some(known) { known.len } else { 0 }
+    GameFile { name: name.clone(), folder, size_bytes: size, editable: !folder && size <= TEXT_LIMIT && is_text(if dir.is_empty() { name.clone() } else { "$dir/$name" }) }
+}
+
 /// The folders, then the files, of `.minecraft/dir`. Links are left out.
 pub fn list_game_files(paths: LauncherPaths, id: str, dir: str) -> Vec<GameFile> needs { std.sys.Fs } fails { BackendError } {
     let path = game_path(paths, id, dir)?
@@ -19,10 +57,7 @@ pub fn list_game_files(paths: LauncherPaths, id: str, dir: str) -> Vec<GameFile>
     if kind_of(path) is .None { return found }
     for entry in list_dir(path)? {
         if entry.kind != .Dir && entry.kind != .File { continue }
-        let rel = if dir.is_empty() { entry.name.clone() } else { "$dir/${entry.name}" }
-        let stat: Option<std.sys.Stat> = try { std.sys.Fs.lstat(std.path.join(path, entry.name))? }
-        let size = if stat is .Some(known) { known.len } else { 0 }
-        found.push(GameFile { name: entry.name.clone(), folder: entry.kind == .Dir, size_bytes: size, editable: entry.kind == .File && size <= TEXT_LIMIT && is_text(rel) })
+        found.push(game_file(path, dir, entry.name, entry.kind == .Dir))
     }
     found.sort_by_key(|file| (!file.folder, file.name.lower(), file.name.clone()))
     found
@@ -55,6 +90,28 @@ pub fn write_game_file(paths: LauncherPaths, id: str, rel: str, before: str, con
 pub fn open_game_folder(paths: LauncherPaths, id: str, dir: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } {
     let _ = game_path(paths, id, dir)?
     show_folder(paths, id, if dir.is_empty() { ".minecraft" } else { ".minecraft/$dir" })?
+}
+
+/// Where one of the game's files is, the way the system writes it.
+pub fn game_file_path(paths: LauncherPaths, id: str, rel: str) -> str needs { std.sys.Fs } fails { BackendError } { native_path(game_path(paths, id, rel)?) }
+
+/// Opens a text file in whatever the player has for it. What is saved there is in the game's folder at once.
+pub fn edit_game_file(paths: LauncherPaths, id: str, rel: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } {
+    // Only what can't be a program, which the system would run instead.
+    let known: Vec<str> = ["cfg", "txt", "json", "json5", "properties", "toml", "ini", "conf", "zs", "xml", "yaml", "yml", "lang", "md", "log", "csv"]
+    let ending = rel.lower().split(".")
+    if ending.len() < 2 || !known.contains(ending[ending.len() - 1]) { fail BackendError { message: "Only text files can be opened there." } }
+    show(game_file_path(paths, id, rel)?)?
+}
+
+/// Shows a file in its folder. shortcut: Linux has no common way to mark it there; the folder opens without
+pub fn show_game_file(paths: LauncherPaths, id: str, rel: str) needs { std.sys.Fs, std.sys.Process } fails { BackendError } {
+    let path = game_file_path(paths, id, rel)?
+    if std.os.linux() { show(std.path.parent_in(std.path.host_flavor(), path) catch { std.NotFound => path })?; return }
+    let cmd = std.sys.command(if std.os.windows() { "explorer.exe" } else { "open" })
+    let args: Vec<str> = if std.os.windows() { ["/select,$path"] } else { ["-R", path] }
+    for arg in args { std.sys.arg(mut cmd, arg) }
+    let _ = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not open the folder of $rel." } }
 }
 
 priv fn game_path(paths: LauncherPaths, id: str, rel: str) -> str needs { std.sys.Fs } fails { BackendError } {

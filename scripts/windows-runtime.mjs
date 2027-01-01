@@ -2,10 +2,11 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 
-export function windowsPackageEnvironment(environment) {
-  const flags = environment.CARGO_ENCODED_RUSTFLAGS?.split("\x1f").filter(Boolean) ?? environment.RUSTFLAGS?.trim().split(/\s+/).filter(Boolean) ?? [];
-  return { ...environment, CARGO_ENCODED_RUSTFLAGS: [...flags, "-C", "target-feature=+crt-static"].join("\x1f") };
-}
+/**
+ * For the linker's LINK variable, since `blood build` has no option for it: puts the
+ * Visual C++ runtime into the program, because Windows doesn't come with it.
+ */
+export const STATIC_RUNTIME = "/NODEFAULTLIB:msvcrt.lib /NODEFAULTLIB:vcruntime.lib /NODEFAULTLIB:libucrt.lib libcmt.lib libvcruntime.lib ucrt.lib";
 
 // Read import names from the actual x64 PE, without executing it or requiring VS.
 export function windowsImports(bytes) {
@@ -72,7 +73,7 @@ export function windowsImports(bytes) {
 export function verifyWindowsRuntime(bytes) {
   const imports = windowsImports(bytes);
   const external = imports.filter((name) => /^(?:vcruntime|msvcp|msvcr|concrt)\d.*\.dll$/i.test(name));
-  if (external.length) throw new Error(`Windows package requires external MSVC runtime: ${external.join(", ")}; rebuild with static CRT`);
+  if (external.length) throw new Error(`Windows package requires external MSVC runtime: ${external.join(", ")}; link it into the program`);
   return imports;
 }
 

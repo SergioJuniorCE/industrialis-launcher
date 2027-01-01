@@ -1,4 +1,4 @@
-/// The account list. Offline accounts are made here; signing in with Microsoft stays with the Rust launcher.
+/// The account list, and making offline accounts.
 namespace industrialis.backend
 
 pub struct Account {
@@ -6,6 +6,8 @@ pub struct Account {
     pub offline: bool
     pub username: str
     pub uuid: str
+    /// Names the picture of the skin, or is empty.
+    pub skin: str = ""
 }
 
 /// `.None` for a row this version doesn't understand.
@@ -16,12 +18,35 @@ priv fn parse_account(row: std.json.Value) -> Option<Account> {
         if version.as_u64() != .Some(3u64) || (kind != "msa" && kind != "offline") { return .None }
         return .Some(Account {
             id, offline: kind == "offline"
-            username: text_at(row, ["minecraft_profile", "name"]) ?? "", uuid: text_at(row, ["minecraft_profile", "id"]) ?? ""
+            username: text_at(row, ["minecraft_profile", "name"]) ?? "", uuid: text_at(row, ["minecraft_profile", "id"]) ?? "", skin: skin_of(row)
         })
     }
     // Launchers before version 3 only had Microsoft accounts.
     if row.get_view("refresh_token") is .None { return .None }
     .Some(Account { id, offline: false, username: text_at(row, ["username"]) ?? "", uuid: text_at(row, ["uuid"]) ?? "" })
+}
+
+/// The last part of the address of the skin that's worn. It becomes a file's name, so only letters and digits will do.
+priv fn skin_of(row: std.json.Value) -> str {
+    let .Some(player) = row.get_view("minecraft_profile") else { return "" }
+    for skin in list_at(player.to_owned(), "skins") {
+        if text_at(skin, ["state"]) != .Some("ACTIVE") { continue }
+        let parts = (text_at(skin, ["url"]) ?? "").split("/texture/")
+        if parts.len() != 2 || !parts[0].ends_with("://textures.minecraft.net") || parts[1].is_empty() || parts[1].len() > 128 { return "" }
+        for i in 0..parts[1].len() { let c = parts[1].byte(i); if !is_digit(c) && (c < 97 || c > 122) { return "" } }
+        return parts[1].clone()
+    }
+    ""
+}
+
+pub fn skin_path(paths: LauncherPaths, account: Account) -> str { std.path.join(paths.skins_dir(), "${account.skin}.png") }
+
+/// Fetches the skins that aren't here yet. One that can't be had is no reason to bother anyone.
+pub fn fetch_skins(paths: LauncherPaths) needs { std.sys.Fs, http.Client } fails { BackendError } {
+    for account in load_accounts(paths)? {
+        if account.skin.is_empty() || is_file(skin_path(paths, account)) { continue }
+        if (try fetch("https://textures.minecraft.net/texture/${account.skin}", MB)) is .Ok(raw) { write_if_changed(skin_path(paths, account), raw)? }
+    }
 }
 
 pub fn load_accounts(paths: LauncherPaths) -> Vec<Account> needs { std.sys.Fs } fails { BackendError } {

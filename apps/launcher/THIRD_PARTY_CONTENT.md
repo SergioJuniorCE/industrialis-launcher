@@ -1,9 +1,8 @@
 # Third-party mods and resource packs
 
-The launcher instance **Add-ons** tab contains **Mods**, **Browse mods**, and
-**Resource packs**. Existing custom mod imports remain available. Resource packs
-can be imported from ZIP files or installed individually from Modernity's GitHub
-release assets. Mods can be found on Modrinth and installed as a reviewed set.
+> Checksums, compatibility checks, receipts and storage work as described here. The screens are simpler in the
+> [Blood launcher](blood/README.md): **Find mods** installs one mod and what it needs at a time, always in the
+> newest fitting version and without a review step, and Modernity's files are added one by one.
 
 ## Modrinth
 
@@ -69,14 +68,14 @@ only displayed and do not affect checksum verification of an install. Packs with
 one show a neutral icon, and MyCTMLib shows its initials. The installed list reads
 thumbnails from the files on disk, for imported packs too.
 
-| Group | Files | Choice |
-| --- | --- | --- |
-| Main pack | `Modernity-<build>.zip` | Preselected when no main build is installed |
-| Connected textures | `MyCTMLib-*.jar`, newest first | One version |
-| Interface style | `Modernity-GTNH-*UI.zip` | One |
-| Bee style | `Modernity-GTNHAddon-*Bees.zip` | One |
-| Texture extras | Known `Modernity-GTNHAddon-*.zip` files | Any |
-| Other files | Unrecognized `Modernity-*.zip` files, with the filename as description | Any |
+| Group              | Files                                                                  | Choice                                      |
+| ------------------ | ---------------------------------------------------------------------- | ------------------------------------------- |
+| Main pack          | `Modernity-<build>.zip`                                                | Preselected when no main build is installed |
+| Connected textures | `MyCTMLib-*.jar`, newest first                                         | One version                                 |
+| Interface style    | `Modernity-GTNH-*UI.zip`                                               | One                                         |
+| Bee style          | `Modernity-GTNHAddon-*Bees.zip`                                        | One                                         |
+| Texture extras     | Known `Modernity-GTNHAddon-*.zip` files                                | Any                                         |
+| Other files        | Unrecognized `Modernity-*.zip` files, with the filename as description | Any                                         |
 
 Only the main pack is ever preselected; optional extras are not. Round controls
 allow one choice, and picking another file in the group replaces it. Files the
@@ -141,26 +140,11 @@ No third-party content is silently updated by the hourly GTNH pack-status poll.
 - Original update/reinstall and launch overlay restoration preserve resource
   packs and receipts. Downloaded MyCTMLib is removable in the existing Mods UI.
 
-## Provider foundation
+## Where the code is
 
-`content.rs` owns the shared typed `ContentKind`, `SourceRecord`, inventory,
-validated byte installation, safe local resource-pack imports, batch
-installation and removal. `content_archive.rs` owns archive validation/
-normalization. `modernity.rs` resolves upstream releases into typed
-`ReleaseAsset` values, names and groups them (`describe`), and verifies downloads
-before calling the content service.
-`modrinth.rs` owns Modrinth search, version selection, required-dependency
-resolution, checksum verification and the reviewed install plan. UI state and
-asynchronous dispatch live in `views/content.rs`, `views/modernity_browser.rs` and
-`views/mod_browser.rs`;
-existing local mod behavior stays in `custom_mods.rs`.
-
-To add a provider, implement a separate catalog/resolver using the shared kind,
-provenance and installation contract. A provider must define its supported game/
-loader versions, exact artifact identity, source allowlist and trusted checksum
-before exposing an Install action. Keep library/API credentials out of UI state.
-Do not treat a ZIP extension alone as evidence that an artifact is a resource
-pack. New source catalogs should not change the GTNH updater or account store.
+Under `blood/backend/`: `modrinth.blood` for Modrinth, `resource_packs.blood` for resource packs and
+Modernity, `addons.blood` for the GTNH add-ons and `mods.blood` for your own mods. `blood test backend`
+checks them without the network.
 
 Follow-up work for a general marketplace (separate from UI parity):
 
@@ -171,43 +155,3 @@ Follow-up work for a general marketplace (separate from UI parity):
 - [ ] Add opt-in third-party update checks and replacement/rollback per project.
 - [ ] Add in-launcher resource-pack activation and load-order management if wanted;
       current installation leaves Minecraft's existing selection untouched.
-
-## Verification
-
-Automated Launcher tests exercise ZIP picker cancellation, valid imports, invalid
-archives, real paired files, confirmed removal and maintenance guards. Backend
-checks cover wrapper normalization, invalid archives, identity collisions,
-source receipts, restoration, safe removal, compatibility changes, Modrinth
-catalog/URL/checksum validation and all-or-nothing batch rollback. Modernity
-checks cover both tag spellings, file grouping and unknown names, pick-one
-selection, installed and older builds, and a set that spans packs and mods. The
-Modrinth browser test adds and removes install-list entries without network
-access. The existing staged GTNH update test now preserves a real imported
-resource pack and its receipt through the actual maintenance pipeline.
-
-The opt-in headless online acceptance uses a newly generated temporary profile:
-
-```powershell
-cargo run -p industrialis-backend --example third_party_content_smoke --locked --jobs 1
-```
-
-It downloads current upstream main/Outlined Ores/MyCTMLib assets, verifies their
-checksums, installs, restores overlays, removes content and checks unrelated
-instance metadata. It never uses the default/user profile. This tests installation,
-not Minecraft rendering or connected textures on the user's game.
-
-The native acceptance runner uses an explicitly owned Docker/Xvfb desktop and
-the compiled `profile_ownership_smoke` app. It clicks Add-ons, Resource packs,
-the release browser and the individual main/Outlined Ores/MyCTMLib Install
-controls. It verifies active/persistent bytes, source receipts and unchanged
-metadata, visits the existing Mods manager and closes the app normally:
-
-```sh
-LAUNCHER_ISOLATED_CONTENT_CONTAINER=1 sh scripts/test-linux-content.sh \
-  /target/debug/examples/profile_ownership_smoke /output
-```
-
-The runner rejects an unowned/non-container desktop before creating a window.
-Receipts, binary/source hashes, test logs and inspected screenshots are under
-`target/live-acceptance/content-20261012/`. The migration tracker records the
-latest results. No physical desktop or original user profile is used.

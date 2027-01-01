@@ -1,0 +1,233 @@
+namespace industrialis.app
+
+test "the title bar drags the window, except over its buttons, and its edge resizes" {
+    assert window_part(500.0, 20.0, 1100.0, false) == 2 && window_part(500.0, 2.0, 1100.0, false) == 12 && window_part(500.0, 2.0, 1100.0, true) == 2
+    assert window_part(1000.0, 20.0, 1100.0, false) == 1 && window_part(500.0, 60.0, 1100.0, false) == 1
+    // A screen to the left and above.
+    assert halves(0xFF38FFF6) == (-10, -200) && halves(0x00140064) == (100, 20)
+}
+
+test "a file dialog gives back one path, or a folder with names, also with letters beyond 16 bits" {
+    let one = industrialis.backend.utf16("C:\\mods\\ünï 🦀.jar")
+    one.push(0u16)
+    assert picked_files(one) == ["C:\\mods\\ünï 🦀.jar"]
+    let several: Vec<u16> = []
+    for part in ["C:\\mods", "a.jar", "b.jar"] { for unit in industrialis.backend.utf16(part) { several.push(unit) } }
+    several.push(0u16)
+    assert picked_files(several) == ["C:\\mods\\a.jar", "C:\\mods\\b.jar"] && picked_files([0u16]).is_empty()
+}
+
+test "an instance is dragged to another place, and a click stays a click" {
+    let state = sample(3)
+    state.tab = .Instances
+    state.pressed = "instance.0"
+    state.pressed_at = .Some(MousePlace { x: 100.0, y: 100.0 })
+    let _ = state.move_mouse(103.0, 101.0, "instance.0", true)
+    assert state.drag is .None && !state.drop_dragged()
+    let _ = state.move_mouse(300.0, 101.0, "instance.1", true)
+    assert state.drag.is_some() && state.drop_dragged() && state.drag is .None
+    assert state.action == .Some(.Group { change: .Place { id: "pack-0", group: "Main", at: "pack-1" } })
+    state.action = .None
+    let _ = state.move_mouse(300.0, 101.0, "instance.1", true)
+    let _ = state.move_mouse(300.0, 400.0, "group.fold.1", true)
+    assert state.drop_dragged() && state.action == .Some(.Group { change: .Place { id: "pack-0", group: "", at: "" } })
+}
+
+test "the right button's menu does what its rows say, and a click beside it only closes it" {
+    let state = sample(2)
+    state.tab = .Instances
+    let _ = state.move_mouse(1270.0, 790.0, "instance.1", false)
+    state.open_menu(1280.0, 800.0)
+    let .Some(menu) = state.menu.clone() else { assert false; return }
+    assert state.selected == 1 && menu.rows[0] == ("home.play", "Play") && menu.x + MENU_WIDTH < 1280.0 && menu.y + menu.rows.len().to_f32() * MENU_ROW < 800.0
+    assert state.click("menu.away") && state.menu is .None && state.action is .None && state.tab == .Instances
+    state.open_menu(1280.0, 800.0)
+    for i in 0..menu.rows.len() { if menu.rows[i].1 == "Open folder" { let _ = state.click("menu.row.$i") } }
+    assert state.action == .Some(.OpenGameFolder { id: "pack-1", dir: "" }) && state.menu is .None
+    // On a field it's about its text.
+    let _ = state.click("nav.accounts")
+    state.over = "field.account"
+    state.open_menu(1280.0, 800.0)
+    assert state.focus == ACCOUNT_NAME && state.click("menu.row.2") && state.clipboard == .Some(.Paste) && state.focus == ACCOUNT_NAME
+}
+
+test "dropped files go to the mods or the resource packs" {
+    let state = sample(1)
+    state.drop_files(["C:/a.jar", "C:/b.JAR", "C:/c.zip"])
+    assert state.tab == .Mods && state.action == .Some(.AddMod { id: "pack-0", paths: ["C:/a.jar", "C:/b.JAR"] }) && !state.said.is_empty()
+    state.drop_files(["C:/c.zip"])
+    assert state.tab == .Packs && state.action == .Some(.AddPack { id: "pack-0", paths: ["C:/c.zip"] })
+    state.action = .None
+    state.drop_files(["C:/readme.txt"])
+    assert state.action is .None && !state.said.is_empty()
+    state.games.insert("pack-0", .Running)
+    state.drop_files(["C:/a.jar"])
+    assert !(state.action is .Some(.AddMod { .. }))
+    let none = sample(0)
+    none.drop_files(["C:/a.jar"])
+    assert none.action is .None && !none.said.is_empty()
+}
+
+test "chosen files are used at once, and nothing happens when none was" {
+    let state = sample(1)
+    let _ = state.click("home.mods")
+    assert state.click("pick.mod_path") && state.picking == MOD_PATH
+    state.action = .None
+    state.picked(MOD_PATH, [])
+    assert state.action is .None
+    state.picked(MOD_PATH, ["a.jar", "b.jar"])
+    assert state.action == .Some(.AddMod { id: "pack-0", paths: ["a.jar", "b.jar"] })
+    state.picked(BACKGROUND_PATH, ["a.png"])
+    assert state.action == .Some(.Look { change: .Picture { id: "pack-0", path: "a.png" } })
+}
+
+priv fn open_lines(text: str) -> LauncherState {
+    let state = sample(1)
+    state.tab = .Files
+    state.editing = "pack-0"
+    state.file = .Some(OpenFile.new("pack-0", "config/a.cfg", text))
+    state
+}
+
+priv fn now_says(state: LauncherState) -> str { if state.file is .Some(file) { file.text() } else { "" } }
+
+test "text over several lines is selected, replaced, and brought back" {
+    let state = open_lines("one\r\ntwo\r\nthree\r\nfour")
+    state.edit_line(0, 1)
+    keys(mut state, ["shift-down", "shift-down"])?
+    assert state.selected_text() == "ne\ntwo\nt"
+    keys(mut state, ["backspace"])?
+    assert now_says(state) == "ohree\r\nfour" && state.selected_lines() is .None
+    keys(mut state, ["ctrl-z"])?
+    assert now_says(state) == "one\r\ntwo\r\nthree\r\nfour"
+    keys(mut state, ["ctrl-shift-z"])?
+    assert now_says(state) == "ohree\r\nfour"
+    keys(mut state, ["ctrl-z", "ctrl-a"])?
+    assert state.selected_text() == "one\ntwo\nthree\nfour"
+    state.insert("x\ny")
+    assert now_says(state) == "x\r\ny"
+    keys(mut state, ["ctrl-z", "ctrl-z", "ctrl-z"])?
+    assert now_says(state) == "one\r\ntwo\r\nthree\r\nfour"
+    // Backwards, and back into the line it began in.
+    state.put_caret(2, 2, false)
+    state.put_caret(1, 1, true)
+    assert state.selected_text() == "wo\nth"
+    state.put_caret(2, 4, true)
+    assert state.selected_text() == "re"
+    // Letting go of the button keeps it, also over another line.
+    state.put_caret(0, 1, false)
+    state.pressed = "file.line.0"
+    state.put_caret(1, 2, true)
+    state.pressed = "file.line.1"
+    assert !state.release("file.line.1") && state.selected_text() == "ne\ntw" && state.pressed.is_empty()
+    state.pressed = "file.line.0"
+    let _ = state.release("file.line.1")
+    assert state.selected_text() == "ne\ntw"
+    // Past the end of a line, and a letter in place of what's selected.
+    state.put_caret(0, 3, false)
+    keys(mut state, ["right"])?
+    assert (if state.file is .Some(file) { file.at == 1 } else { false }) && state.field.selection.caret == 0
+    keys(mut state, ["shift-down"])?
+    let _ = state.press(bloodui.Keystroke { key: "q", modifiers: bloodui.Modifiers {}, key_char: .Some("q") }, 1)
+    assert now_says(state) == "one\r\nqthree\r\nfour"
+}
+
+test "typing in a line is undone word by word" {
+    let state = open_lines("")
+    state.edit_line(0, 0)
+    for c in ["a", "b", " ", "c", "d"] { let _ = state.press(bloodui.Keystroke { key: c.clone(), modifiers: bloodui.Modifiers {}, key_char: .Some(c.clone()) }, 1) }
+    assert now_says(state) == "ab cd"
+    keys(mut state, ["ctrl-z"])?
+    assert now_says(state) == "ab" && state.field.selection.caret == 2
+    keys(mut state, ["ctrl-z", "ctrl-z", "ctrl-y", "ctrl-y"])?
+    assert now_says(state) == "ab cd"
+}
+
+test "names, values, strings and comments are told apart" {
+    assert line_inks("a.cfg", "    B:\"Some name\"=true # why") == [(4, 5, .Word), (6, 17, .Name), (18, 22, .Value), (23, 28, .Comment)]
+    assert line_inks("a.json", r#"{"size": -1.5, "x": "é\"n"}"#) == [(1, 7, .Name), (9, 13, .Value), (15, 18, .Name), (20, 27, .Text)]
+    assert line_inks("a.zs", "var x = 0x1F; // é") == [(0, 3, .Word), (8, 12, .Value), (14, 19, .Comment)]
+    assert line_inks("a.txt", "x = 1").is_empty() && line_inks("a.cfg", "\"open").len() == 1 && line_inks("a.cfg", "ä = 1").len() == 1
+    let whole = ""
+    for (from, to, _) in line_parts("a.cfg", "I:x=12 # é") { whole = "$whole${"I:x=12 # é"[from..to]}" }
+    assert whole == "I:x=12 # é"
+}
+
+test "the launcher asks about text that isn't saved before it closes, and minimizes when a game starts" {
+    let state = open_lines("one")
+    state.tab = .Home
+    assert state.may_close()
+    state.edit_line(0, 0)
+    state.insert("x")
+    assert state.click("window.close") && !state.quit && state.tab == .Files
+    assert state.click("file.keep") && !state.leaving && state.click("window.close") && state.click("file.close") && state.quit
+    let game = sample(1)
+    game.library.instances[0].settings.override_window = true
+    game.library.instances[0].settings.close_after_launch = true
+    game.hear(TaskEvent { id: "pack-0", news: .Started })
+    assert game.window_step is .None
+    game.games.insert("pack-0", .Starting)
+    game.hear(TaskEvent { id: "pack-0", news: .Started })
+    assert game.window_step == .Some(.Minimize)
+    game.hear(TaskEvent { id: "pack-0", news: .Ended { problem: .Some("It crashed.") } })
+    assert game.window_step == .Some(.Restore)
+}
+
+test "a new instance can start with a profile, and with more tweaks than that" {
+    let state = sample(1)
+    let edit = industrialis.backend.ConfigEdit { file: "config/a.cfg", key: "k", value: "1" }
+    state.profiles = [industrialis.backend.ConfigProfile { name: "Mine", edits: [edit.clone()] }]
+    let _ = state.click("install.open")
+    state.hear(TaskEvent { id: INSTALL, news: .Versions { found: [version("2.8.4", true)] } })
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    assert state.click("profile.use.0") && state.install_profile == "Mine" && state.install_tweaks == [edit.clone()]
+    // It isn't that profile any more, which stays as it was.
+    assert state.click("install.tweaks") && state.click("profile.tweak.0.0") && state.install_profile.is_empty() && state.install_tweaks.len() > 1 && state.profiles[0].edits.len() == 1
+    let tweaks = state.install_tweaks.clone()
+    assert state.click("version.0") && state.action == .Some(.Install { version: "2.8.4", name: "", group: "", profile: "", tweaks }) && !state.click("profile.none")
+}
+
+test "releases are asked for once a channel, and the faces again once they're fetched" {
+    let state = sample(1)
+    assert state.click("launcher.changes") && state.tab == .Changelog && state.action == .Some(.ListReleases { channel: .Stable })
+    state.action = .None
+    state.hear(TaskEvent { id: RELEASES, news: .Releases { channel: .Stable, found: [industrialis.backend.ReleaseNote { label: "v1", notes: "", page: "https://p" }] } })
+    assert state.click("launcher.note.0") && state.action == .Some(.OpenPage { url: "https://p" })
+    state.action = .None
+    assert state.click("launcher.changes") && state.action is .None
+    state.accounts = [industrialis.backend.Account { id: "a", offline: false, username: "Alex", uuid: "u", skin: "ab" }]
+    assert state.missing_icons().contains("${FACE}ab")
+    state.icons.insert("${FACE}ab", false)
+    assert !state.missing_icons().contains("${FACE}ab")
+    state.hear(TaskEvent { id: SKINS, news: .Ended { problem: .None } })
+    assert state.missing_icons().contains("${FACE}ab")
+}
+
+test "a face is the head of the skin with its hat on" {
+    let pixels: Vec<u8> = [0u8 for _ in 0..16384u64]
+    for y in 8..16u64 { for x in 8..16u64 { pixels[(y * 64 + x) * 4] = 200; pixels[(y * 64 + x) * 4 + 3] = 255 } }
+    for c in 1..4u64 { pixels[(8 * 64 + 40) * 4 + c] = 255 }
+    let shown = face(bloodui.DecodedBitmap { width: 64, height: 64, pixels })
+    // Blue, green, red: the hat's first pixel, then the head.
+    assert shown[BMP_HEAD..BMP_HEAD + 3].to_vec() == [255, 255, 0] && shown[BMP_HEAD + 32..BMP_HEAD + 35].to_vec() == [0, 0, 200]
+    assert face(bloodui.DecodedBitmap { width: 8, height: 8, pixels: [] }).is_empty()
+}
+
+test "a file in its own window closes that window, and a picture is taken with one click" {
+    let state = sample(1)
+    state.logo = "/assets/gtnh-logo.png"
+    let _ = state.click("home.settings")
+    assert state.click("icon.pick.0") && state.action == .Some(.SetIcon { id: state.editing.clone(), path: "/assets/gtnh-logo.png" })
+    state.library.icons = ["/p/icons/custom-a.png", "/p/icons/gtnh-logo.png"]
+    assert state.gallery().len() == 2
+    state = open_lines("a")
+    assert state.click("file.window") && state.file is .None
+    state = open_lines("a")
+    state.alone = true
+    assert !state.click("file.window") && state.click("file.close") && state.quit
+}
+
+test "release notes keep their lines, without the Markdown" {
+    let notes = "May break.\r\n\r\n## What's Changed\n* fix: one\n- two\n\n**Full Changelog**: https://example.com"
+    assert note_lines(notes) == [("May break.", false), ("What's Changed", true), ("• fix: one", false), ("• two", false)]
+}

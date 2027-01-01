@@ -98,10 +98,12 @@ test "a pack resolves its patches, natives and newest libraries" {
         assert std.sys.Fs.read_text("/i/natives/lwjgl.dll")? == "native"
         assert !std.sys.Fs.exists("/i/natives/META-INF/SIGN")? && !std.sys.Fs.exists("/i/natives/skip/me")?
         let account = Account { id: "1", offline: true, username: "Steve", uuid: "u" }
-        let args = launch_args(config, industrialis.core.InstanceSettings {}, account)?
+        let args = launch_args(config, industrialis.core.InstanceSettings {}, account, "0")?
         assert args[0] == "-Xms4096M" && args[args.len() - 2] == "--name" && args[args.len() - 1] == "Steve"
+        config.minecraft_arguments = .Some(r#"--accessToken ${auth_access_token} --userType ${user_type}"#)
         account.offline = false
-        assert (try launch_args(config, industrialis.core.InstanceSettings {}, account)) is .Err(_)
+        let online = launch_args(config, industrialis.core.InstanceSettings {}, account, "t")?
+        assert online.slice(online.len() - 4, online.len()) == ["--accessToken", "t", "--userType", "msa"]
     }
 }
 

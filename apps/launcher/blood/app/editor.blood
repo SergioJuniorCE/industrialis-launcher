@@ -1,0 +1,247 @@
+/// The text editor's undo, selections over several lines, and colors. What's typed in one line is its field's business.
+namespace industrialis.app
+
+const UNDO_STEPS: u64 = 500
+/// Extra lines drawn, so that a scroll by a few pixels has them.
+const LINES_BEYOND: u64 = 2
+
+/// One change to the lines of a file: `old` became `new`, from line `at` on.
+pub struct TextStep { pub at: u64, pub old: Vec<str>, pub new: Vec<str>, pub typing: bool }
+
+@derive(Copy, Eq)
+pub enum Ink { Comment, Text, Value, Name, Word }
+
+/// One line as the window measured it: where each colored part begins, and the selected stretch.
+pub struct LinePaint { pub parts: Vec<(f32, str, Option<Ink>)> = [], pub selected: Option<(f32, f32)> = .None }
+
+/// What changed between two versions of a file, or `.None`.
+fn step_between(before: Vec<str>, after: Vec<str>, typing: bool) -> Option<TextStep> {
+    let least = std.num.min(before.len(), after.len())
+    let first: u64 = 0
+    while first < least && before[first] == after[first] { first += 1 }
+    if first == before.len() && first == after.len() { return .None }
+    let last: u64 = 0
+    while last < least - first && before[before.len() - 1 - last] == after[after.len() - 1 - last] { last += 1 }
+    .Some(TextStep { at: first, old: before[first..before.len() - last].to_vec(), new: after[first..after.len() - last].to_vec(), typing })
+}
+
+priv fn swapped(lines: Vec<str>, at: u64, out: u64, put: Vec<str>) -> Vec<str> {
+    let done = lines[0..at].to_vec()
+    for line in put { done.push(line.clone()) }
+    for i in at + out..lines.len() { done.push(lines[i].clone()) }
+    done
+}
+
+/// Takes in the changed file, and remembers how to go back. Typing in one line is one step until it has a space.
+fn LauncherState.change_file(mut state: LauncherState, file: OpenFile, typing: bool) {
+    let next = file.clone()
+    if state.file is .Some(before) {
+        if step_between(before.lines, next.lines, typing) is .Some(step) {
+            let count = next.undo.len()
+            let goes_on = if typing && count > 0 && step.old.len() == 1 && step.new.len() == 1 { next.undo[count - 1].typing && next.undo[count - 1].at == step.at && next.undo[count - 1].new == step.old && !step.new[0].ends_with(" ") } else { false }
+            if goes_on { next.undo[count - 1].new = step.new.clone() } else { next.undo.push(step.clone()) }
+            if next.undo.len() > UNDO_STEPS { next.undo = next.undo[1..next.undo.len()].to_vec() }
+            next.redo = []
+        }
+    }
+    state.file = .Some(next)
+    state.file_note = ""
+}
+
+/// Goes one step back, or forward again.
+fn LauncherState.step_back(mut state: LauncherState, again: bool) {
+    let .Some(file) = state.file.clone() else { return }
+    let from = if again { file.redo.clone() } else { file.undo.clone() }
+    if from.is_empty() || state.locked() { return }
+    let step = from[from.len() - 1].clone()
+    let rest = from[0..from.len() - 1].to_vec()
+    let (out, put) = if again { (step.old.clone(), step.new.clone()) } else { (step.new.clone(), step.old.clone()) }
+    file.lines = swapped(file.lines, step.at, out.len(), put)
+    step.typing = false
+    if again { file.redo = rest; file.undo.push(step.clone()) } else { file.undo = rest; file.redo.push(step.clone()) }
+    state.file = .Some(file.clone())
+    state.file_note = ""
+    // Behind what came back.
+    if put.is_empty() { state.edit_line(step.at, 0); return }
+    let line = put[put.len() - 1].clone()
+    let other = if out.is_empty() { "" } else { out[out.len() - 1].clone() }
+    let same: u64 = 0
+    while same < line.len() && same < other.len() && line.byte(line.len() - 1 - same) == other.byte(other.len() - 1 - same) { same += 1 }
+    state.edit_line(step.at + put.len() - 1, line.len() - same)
+}
+
+/// The first and the last place of a selection over several lines, as line and byte.
+fn LauncherState.selected_lines(state: LauncherState) -> Option<((u64, u64), (u64, u64))> {
+    if state.focus != FILE_LINE { return .None }
+    let .Some(file) = state.file.clone() else { return .None }
+    let .Some((line, at)) = file.anchor else { return .None }
+    if line == file.at { return .None }
+    let caret = (file.at, state.field.selection.caret)
+    .Some(if line < file.at { ((line, at), caret) } else { (caret, (line, at)) })
+}
+
+/// What copying takes.
+pub fn LauncherState.selected_text(state: LauncherState) -> str {
+    if state.selected_lines() is .Some((first, last)) {
+        if state.file is .Some(file) {
+            let parts: Vec<str> = []
+            for i in first.0..last.0 + 1 {
+                let line = file.line(i)
+                let end = if i == last.0 { std.num.min(last.1, line.len()) } else { line.len() }
+                parts.push(line[if i == first.0 { std.num.min(first.1, end) } else { 0 }..end].clone())
+            }
+            return std.text.join(parts, "\n")
+        }
+    }
+    state.field.selected()
+}
+
+/// Deletes a selection over several lines. Whether there was one.
+fn LauncherState.remove_selected(mut state: LauncherState) -> bool {
+    let .Some((first, last)) = state.selected_lines() else { return false }
+    let .Some(file) = state.file.clone() else { return false }
+    let head = file.line(first.0)[0..first.1].clone()
+    let rest = file.lines[last.0].clone()
+    file.lines = swapped(file.lines, first.0, last.0 - first.0 + 1, ["$head${rest[last.1..rest.len()]}"])
+    file.anchor = .None
+    state.change_file(file, false)
+    state.edit_line(first.0, first.1)
+    true
+}
+
+fn LauncherState.select_file(mut state: LauncherState) {
+    let .Some(file) = state.file.clone() else { return }
+    state.put_caret(0, 0, false)
+    state.put_caret(file.lines.len() - 1, 1000000, true)
+}
+
+/// Puts the caret somewhere else in the file. What was between is selected when `extend` is on.
+pub fn LauncherState.put_caret(mut state: LauncherState, line: u64, at: u64, extend: bool) {
+    let .Some(file) = state.file.clone() else { return }
+    let from = if state.selected_lines().is_some() { file.anchor ?? (0, 0) } else { (file.at, state.field.selection.anchor) }
+    let chosen = extend && state.focus == FILE_LINE
+    state.edit_line(line, at)
+    if !chosen { return }
+    let .Some(moved) = state.file.clone() else { return }
+    moved.anchor = .Some(from)
+    if from.0 == moved.at { state.field.select(from.1, state.field.selection.caret) }
+    state.file = .Some(moved)
+}
+
+/// The colored parts of a line, in order: from, to and what it is. Files without a known syntax have none.
+/// shortcut: looks at one line alone, so the middle of a comment over several lines counts only if it begins with *; carry
+/// the state from line to line if anyone edits such scripts
+pub fn line_inks(path: str, line: str) -> Vec<(u64, u64, Ink)> {
+    let found: Vec<(u64, u64, Ink)> = []
+    let parts = path.lower().split(".")
+    let kind = parts[parts.len() - 1].clone()
+    let script: bool = is_one(kind, ["zs", "java", "js"])
+    let json = is_one(kind, ["json", "json5", "mcmeta"])
+    let named = is_one(kind, ["cfg", "properties", "ini", "conf", "toml", "lang", "yaml", "yml"])
+    if !script && !json && !named { return found }
+    let end = line.len()
+    let i: u64 = 0
+    let first = true
+    while i < end {
+        let c = line.byte(i)
+        if c == ' ' || c == '\t' { i += 1; continue }
+        let next: u8 = if i + 1 < end { line.byte(i + 1) } else { 0 }
+        let note = if named { c == '#' && (first || kind != "properties" && kind != "lang") || c == ';' && first } else { c == '/' && (next == '/' || next == '*') || first && c == '*' || script && first && c == '#' }
+        if note { found.push((i, end, .Comment)); return found }
+        first = false
+        let from = i
+        if c == '"' || c == '\'' && !json && kind != "lang" && kind != "properties" {
+            i += 1
+            while i < end && line.byte(i) != c { i += if line.byte(i) == '\\' { 2 } else { 1 } }
+            i = std.num.min(i + 1, end)
+            found.push((from, i, if is_name(line, i, json, named) { .Name } else { .Text }))
+            continue
+        }
+        if !is_word(c) && !(c == '-' && std.text.is_ascii_digit(next)) { i = std.text.next_grapheme(line, i); continue }
+        i += 1
+        while i < end && (is_word(line.byte(i)) || (line.byte(i) == '.' || line.byte(i) == '-') && !script) { i += 1 }
+        let word = line[from..i].clone()
+        if named && i < end && word.len() == 1 && line.byte(i) == ':' { found.push((from, i, .Word)); continue }
+        if is_name(line, i, json, named) { found.push((from, i, .Name)); continue }
+        if std.text.is_ascii_digit(c) || c == '-' || is_one(word.lower(), ["true", "false", "null"]) { found.push((from, i, .Value)); continue }
+        if script && is_one(word, ["import", "var", "val", "if", "else", "for", "in", "while", "return", "function", "class", "new", "as", "static", "global", "public", "private", "void", "int", "string", "bool"]) { found.push((from, i, .Word)) }
+    }
+    found
+}
+
+priv fn is_one(word: str, of: Vec<str>) -> bool { of.contains(word) }
+
+priv fn is_word(c: u8) -> bool { std.text.is_ascii_digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == '_' || c == '$' }
+
+/// Whether what ends at `i` is the name of a setting.
+priv fn is_name(line: str, i: u64, json: bool, named: bool) -> bool {
+    let at = i
+    while at < line.len() && line.byte(at) == ' ' { at += 1 }
+    if at >= line.len() { return false }
+    let c = line.byte(at)
+    (json && c == ':') || (named && (c == '=' || c == '<' || c == ':'))
+}
+
+/// A line in parts that follow each other, colored or not.
+fn line_parts(path: str, line: str) -> Vec<(u64, u64, Option<Ink>)> {
+    let out: Vec<(u64, u64, Option<Ink>)> = []
+    let at: u64 = 0
+    for (from, to, ink) in line_inks(path, line) {
+        if from > at { out.push((at, from, .None)) }
+        out.push((from, to, .Some(ink)))
+        at = to
+    }
+    if at < line.len() || out.is_empty() { out.push((at, line.len(), .None)) }
+    out
+}
+
+/// The theme's own color for it when it came from VS Code, or else one that suits a dark or a light background.
+fn LauncherState.ink_color(state: LauncherState, ink: Ink) -> bloodui.Rgba {
+    for preset in state.settings.custom_theme_presets {
+        let own = if preset.get_view("id") is .Some(id) { id.as_str() == .Some(state.settings.theme_preset.clone()) } else { false }
+        if own {
+            let scopes: Vec<str> = match ink { .Comment => ["comment"], .Text => ["string"], .Value => ["constant.numeric", "constant.language", "constant"], .Name => ["support.type.property-name", "entity.name.tag", "variable"], .Word => ["storage", "storage.type", "keyword"] }
+            if industrialis.backend.code_color(preset, scopes) is .Some(color) { return hex_color(color) }
+        }
+    }
+    bloodui.rgb(if state.settings.light { match ink { .Comment => 0x6E7781, .Text => 0x183691, .Value => 0x0550AE, .Name => 0x116329, .Word => 0xA71D5D } } else { match ink { .Comment => 0x8A96A3, .Text => 0xA3BE8C, .Value => 0xE0A07A, .Name => 0x8FC1E3, .Word => 0xC9A0DC } })
+}
+
+/// The lines in sight, and how many pixels from the left everything in them is. Only the window can tell.
+fn LauncherState.lines_in_sight(state: LauncherState, height: f32) -> (u64, u64) {
+    let .Some(file) = state.file.clone() else { return (0, 0) }
+    let first = std.num.min((state.scroll / LOG_ROW).to_u64(), file.lines.len())
+    (first, std.num.min(first + (std.num.max(height, 1.0) / LOG_ROW).to_u64() + LINES_BEYOND, file.lines.len()))
+}
+
+fn measured_lines(window: bloodui.NativeWindow, state: LauncherState, height: f32) -> (u64, Vec<LinePaint>) needs { ui.WindowHost } {
+    let shown: Vec<LinePaint> = []
+    let (first, end) = state.lines_in_sight(height)
+    let .Some(file) = state.file.clone() else { return (0, shown) }
+    if state.tab != .Files || file.settings.is_some() { return (0, shown) }
+    let chosen = state.selected_lines()
+    for i in first..end {
+        let whole = file.line(i)
+        let text = whole[0..shown_length(whole)].clone()
+        let paint = LinePaint {}
+        for (from, to, ink) in line_parts(file.path, text) { paint.parts.push((text_width(window, text, from), text[from..to].clone(), ink)) }
+        if chosen is .Some((a, b)) {
+            if i >= a.0 && i <= b.0 {
+                let start = if i == a.0 { text_width(window, text, std.num.min(a.1, text.len())) } else { 0.0 }
+                // The line break is selected too.
+                paint.selected = .Some((start, if i == b.0 { text_width(window, text, std.num.min(b.1, text.len())) } else { text_width(window, text, text.len()) + 6.0 }))
+            }
+        }
+        shown.push(paint)
+    }
+    (first, shown)
+}
+
+/// For [[caret_to]]: the line of an element, its text, where it begins, and how far it's moved to the left.
+fn LauncherState.line_under(state: LauncherState, name: str) -> Option<(u64, str, f32, f32)> {
+    let .Some(file) = state.file.clone() else { return .None }
+    let row = std.text.parse_i64(name[10..name.len()]) catch { _ => return .None }
+    if row < 0 || row.to_u64() >= file.lines.len() { return .None }
+    let (left, width) = state.text_places.lookup(name) ?? (SIDEBAR_WIDTH + EDITOR_SIDE, 1000.0)
+    .Some((row.to_u64(), file.line(row.to_u64()), left, if row.to_u64() == file.at { std.num.max(0.0, state.caret.caret - width) } else { 0.0 }))
+}

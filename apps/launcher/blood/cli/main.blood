@@ -1,6 +1,6 @@
 namespace industrialis.cli
 
-const USAGE: str = "usage: industrialis-cli [--data-dir DIR] detect-java | test-java [PATH] | list-instances | verify-profile | refresh-sizes [ID] | launch ID [--dry-run] | kill ID | list-mods ID | ps | show-settings [ID] | list-accounts | create-offline-account NAME | enable-mod|disable-mod ID MOD | list-versions | install ID --pack-version VERSION [--java-type java8|java17+] [--name NAME] [--group GROUP] | update|reinstall ID --pack-version VERSION [--java-type java8|java17+] [--drop-mod MOD]... | preview-update ID --pack-version VERSION [--java-type java8|java17+]"
+const USAGE: str = "usage: industrialis-cli [--data-dir DIR] detect-java | test-java [PATH] | list-instances | verify-profile | refresh-sizes [ID] | launch ID [--dry-run] | kill ID | list-mods ID | ps | show-settings [ID] | list-accounts | create-offline-account NAME | ms-login | check-launcher-update VERSION [stable|nightly|preview] | enable-mod|disable-mod ID MOD | preset-status ID aditya | apply-preset ID aditya [--disable] | list-versions | install ID --pack-version VERSION [--java-type java8|java17+] [--name NAME] [--group GROUP] | update|reinstall ID --pack-version VERSION [--java-type java8|java17+] [--drop-mod MOD]... | preview-update ID --pack-version VERSION [--java-type java8|java17+]"
 /// The commands that need a pack version.
 const PACK_COMMANDS: Vec<str> = ["install", "update", "reinstall", "preview-update"]
 
@@ -10,6 +10,7 @@ struct Request {
     mod_name: str = ""
     data_dir: Option<str> = .None
     dry_run: bool = false
+    disable: bool = false
     pack_version: str = ""
     java_type: str = ""
     /// For a new instance.
@@ -32,6 +33,8 @@ fn parse_args(args: Vec<str>) -> Option<Request> {
             if arg == "--data-dir" { request.data_dir = .Some(value) } else if arg == "--pack-version" { request.pack_version = value } else if arg == "--drop-mod" { request.dropped.push(value.lower()) } else if arg == "--name" { request.name = value } else if arg == "--group" { request.group = value } else { request.java_type = value }
         } else if arg == "--dry-run" {
             request.dry_run = true
+        } else if arg == "--disable" {
+            request.disable = true
         } else if arg.starts_with("-") {
             return .None
         } else if request.command.is_empty() {
@@ -47,9 +50,11 @@ fn parse_args(args: Vec<str>) -> Option<Request> {
     if packs == request.pack_version.is_empty() || (!packs && !request.java_type.is_empty()) { return .None }
     if !request.dropped.is_empty() && request.command != "update" && request.command != "reinstall" { return .None }
     if request.command != "install" && (!request.name.is_empty() || !request.group.is_empty()) { return .None }
-    let switches = request.command == "enable-mod" || request.command == "disable-mod"
+    if request.command == "check-launcher-update" { return if request.id.is_empty() || request.dry_run { .None } else { .Some(request) } }
+    let switches = request.command == "enable-mod" || request.command == "disable-mod" || request.command == "preset-status" || request.command == "apply-preset"
+    if request.disable && request.command != "apply-preset" { return .None }
     if switches == request.mod_name.is_empty() { return .None }
-    let known = request.command == "detect-java" || request.command == "test-java" || request.command == "verify-profile" || request.command == "refresh-sizes" || request.command == "list-instances" || request.command == "list-versions" || request.command == "ps" || request.command == "show-settings" || request.command == "list-accounts"
+    let known = request.command == "detect-java" || request.command == "test-java" || request.command == "verify-profile" || request.command == "refresh-sizes" || request.command == "list-instances" || request.command == "list-versions" || request.command == "ps" || request.command == "show-settings" || request.command == "list-accounts" || request.command == "ms-login"
     if known && request.id.is_empty() && !request.dry_run { return .Some(request) }
     let named = request.command == "launch" || ((request.command == "kill" || request.command == "list-mods" || request.command == "test-java" || request.command == "refresh-sizes" || request.command == "show-settings" || request.command == "create-offline-account" || switches || packs) && !request.dry_run)
     if named && !request.id.is_empty() { .Some(request) } else { .None }
@@ -140,15 +145,37 @@ priv fn update_preview(preview: industrialis.backend.UpdatePreview) -> std.json.
 
 priv fn account_list(paths: industrialis.backend.LauncherPaths) -> std.json.Value needs { std.sys.Fs } fails { industrialis.backend.BackendError } {
     let items: Vec<std.json.Value> = []
-    for account in industrialis.backend.load_accounts(paths)? {
-        let o = std.json.object()
-        o.push("id", text(account.id))
-        o.push("username", text(account.username))
-        o.push("uuid", text(account.uuid))
-        o.push("account_type", text(if account.offline { "offline" } else { "msa" }))
-        items.push(o.finish())
-    }
+    for account in industrialis.backend.load_accounts(paths)? { items.push(account_entry(account)) }
     list(move items)
+}
+
+priv fn update_check(version: str, wanted: str) -> std.json.Value needs { industrialis.backend.SafeWeb } fails { industrialis.backend.BackendError } {
+    let channel = industrialis.core.UpdateChannel.Stable
+    let known = wanted.is_empty()
+    for one in [industrialis.core.UpdateChannel.Stable, .Nightly, .Preview] { if one.name() == wanted { channel = one; known = true } }
+    if !known { fail industrialis.backend.BackendError { message: "Unknown channel $wanted" } }
+    let found = industrialis.backend.check_launcher_update(version, "", channel)?
+    let o = std.json.object()
+    o.push("status", text(match found { .Current => "up-to-date", .NoReleases => "no-releases", .Available { .. } => "available" }))
+    o.push("current_version", text(version))
+    if found is .Available { update } {
+        o.push("channel", text(update.channel.name()))
+        o.push("channel_switch", .Bool { value: update.switches })
+        o.push("is_downgrade", .Bool { value: update.older })
+        o.push("version", text(update.version))
+        o.push("release_url", text(update.page))
+        o.push("windows_installer", .Bool { value: update.url.ends_with(".exe") })
+    } else { o.push("channel", text(channel.name())) }
+    o.finish()
+}
+
+priv fn account_entry(account: industrialis.backend.Account) -> std.json.Value {
+    let o = std.json.object()
+    o.push("id", text(account.id))
+    o.push("username", text(account.username))
+    o.push("uuid", text(account.uuid))
+    o.push("account_type", text(if account.offline { "offline" } else { "msa" }))
+    o.finish()
 }
 
 /// The same Java the game would get when no `path` is given.
@@ -244,7 +271,7 @@ priv fn full_path(dir: str) -> str needs { std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, ConsoleLog } {
+    provide { std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, industrialis.backend.Kernel, industrialis.backend.Dpapi, industrialis.backend.SafeWeb.Curl, ConsoleLog } {
         if industrialis.backend.run_broker_if_requested() { return 0 }
         let args: Vec<str> = []
         while std.sys.Env.arg(args.len()) is .Some(arg) { args.push(arg) }
@@ -260,6 +287,22 @@ pub fn main() -> u8 {
                 let (doc, fine) = profile_check(paths)?
                 healthy = fine
                 doc.clone()
+            } else if request.command == "check-launcher-update" { update_check(request.id, request.mod_name)? } else if request.command == "preset-status" || request.command == "apply-preset" {
+                if request.command == "apply-preset" {
+                    let claim = industrialis.backend.claim_profile(paths)?
+                    defer std.sys.Net.close_quiet(move claim)
+                    industrialis.backend.recover_updates(paths)?
+                    industrialis.backend.apply_preset(paths, request.id, request.mod_name, !request.disable)?
+                }
+                let o = std.json.object()
+                o.push("preset", text(request.mod_name))
+                o.push("enabled", .Bool { value: industrialis.backend.preset_is_on(paths, request.id, request.mod_name)? })
+                o.finish()
+            } else if request.command == "ms-login" {
+                let claim = industrialis.backend.claim_profile(paths)?
+                defer std.sys.Net.close_quiet(move claim)
+                // The log line already names the page and the code.
+                account_entry(industrialis.backend.sign_in(paths, |_| {})?)
             } else if request.command == "refresh-sizes" {
                 let claim = industrialis.backend.claim_profile(paths)?
                 defer std.sys.Net.close_quiet(move claim)

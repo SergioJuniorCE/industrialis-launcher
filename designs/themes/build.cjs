@@ -69,9 +69,9 @@ const html = read("lab.template.html")
   .replace("@images", images)
   .replace("@rows", rows)
   .replace("@slots", slots)
-  .replaceAll("@assets", "../../apps/launcher/crates/app/assets");
+  .replaceAll("@assets", "../../apps/launcher/assets");
 const icon = (_, name) =>
-  read("../../apps/launcher/crates/app/assets/icons/" + name + ".svg")
+  read("../assets/icons/" + name + ".svg")
     .trim()
     .replace('stroke="black"', 'stroke="currentColor"');
 fs.writeFileSync(path.join(__dirname, "index.html"), html.replace(/@icon\(([a-z-]+)\)/g, icon));

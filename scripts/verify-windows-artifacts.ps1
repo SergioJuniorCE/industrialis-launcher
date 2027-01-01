@@ -23,8 +23,11 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $executableHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash
 $archive = [System.IO.Compression.ZipFile]::OpenRead($portable)
 try {
-  $expectedNames = @('industrialis.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_NOTICES.txt')
-  $actualNames = @($archive.Entries | ForEach-Object { $_.FullName })
+  $assetRoot = Join-Path $appRoot 'assets'
+  $assetNames = @(Get-ChildItem -LiteralPath $assetRoot -Recurse -File | Where-Object { $_.Extension -ne '.icns' } | ForEach-Object { 'industrialis-assets/' + $_.FullName.Substring($assetRoot.Length + 1).Replace('\', '/') })
+  $expectedNames = @('industrialis.exe', 'LICENSE', 'README.txt', 'THIRD_PARTY_NOTICES.txt') + $assetNames
+  # Windows PowerShell writes backslashes and may add entries for folders.
+  $actualNames = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') } | Where-Object { -not $_.EndsWith('/') })
   if ($actualNames.Count -ne $expectedNames.Count -or (Compare-Object $expectedNames $actualNames)) {
     throw 'Portable archive has missing, duplicate or unexpected entries'
   }
@@ -57,8 +60,8 @@ try {
   }
   $reader = [System.IO.StreamReader]::new($archive.GetEntry('THIRD_PARTY_NOTICES.txt').Open())
   try { $notices = $reader.ReadToEnd() } finally { $reader.Dispose() }
-  $artworkLicense = [System.IO.File]::ReadAllText((Join-Path $appRoot 'crates/app/assets/LICENSE-LUCIDE'))
-  if (-not $notices.Contains($artworkLicense) -or -not $notices.Contains('gpui-pre')) {
+  $artworkLicense = [System.IO.File]::ReadAllText((Join-Path $appRoot 'assets/LICENSE-LUCIDE'))
+  if (-not $notices.Contains($artworkLicense) -or -not $notices.Contains('Blood runtime and standard library')) {
     throw 'Dependency or complete artwork notices are missing from the portable artifact'
   }
 } finally { $archive.Dispose() }

@@ -62,6 +62,8 @@ test "groups are changed without losing what this version doesn't know" {
             (.Assign { id: "c", group: " main " }, "Empty: Main:b,a,c :"), (.Assign { id: "b", group: "New" }, "Empty: Main:a,c New:b :"),
             (.Assign { id: "c", group: "ungrouped" }, "Empty: Main:a New:b :c"), (.Rename { old: "New", name: "Alpha" }, "Alpha:b Empty: Main:a :c"),
             (.Rename { old: "Alpha", name: "ALPHA" }, "ALPHA:b Empty: Main:a :c"), (.Delete { group: "ALPHA" }, "Empty: Main:a :c,b"),
+            (.Place { id: "b", group: "Main", at: "a" }, "Empty: Main:b,a :c"), (.Place { id: "b", group: "Main", at: "a" }, "Empty: Main:a,b :c"), (.Place { id: "b", group: "Main", at: "a" }, "Empty: Main:b,a :c"),
+            (.Place { id: "b", group: "", at: "" }, "Empty: Main:a :c,b"),
         ]
         for (change, wanted) in changes { change_groups(profile(), change)?; assert grouped(profile())? == wanted }
         for (old, name) in [("Main", "empty"), ("Main", "Ungrouped"), ("Main", " "), ("", "main")] { assert (try change_groups(profile(), .Rename { old: old.clone(), name: name.clone() })) is .Err(_) }

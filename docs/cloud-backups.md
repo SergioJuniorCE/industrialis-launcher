@@ -85,17 +85,16 @@ and [OAuth client guidance](https://support.google.com/cloud/answer/15549257).
 ### 5. Connect Industrialis Launcher
 
 1. Open Industrialis Launcher.
-2. Open **Launcher Settings > Backups**.
-3. Paste the Google OAuth Desktop app **Client ID** into the Google Drive card.
-4. Select **Save ID**.
-5. Select **Connect**.
-6. In the browser window, sign in with the Google account where you want to
+2. Open **Settings** and scroll to **Google Drive backups**.
+3. Paste the Google OAuth Desktop app **Client ID**.
+4. Select **Connect**.
+5. In the browser window, sign in with the Google account where you want to
    store backups. If the app is in Testing, use an account listed as a test
    user.
-7. Review the requested Drive access and approve it. The browser should report
+6. Review the requested Drive access and approve it. The browser should report
    that Google Drive is connected and can then be closed.
-8. For each Minecraft instance to protect, open **Instance Settings > General**
-   and enable **Cloud backups**.
+7. For each Minecraft instance to protect, open its **Backups** screen and turn
+   on **Send new backups of this instance**.
 
 The launcher listens on a temporary `127.0.0.1` port to receive the OAuth
 response, then closes that listener. This is Google's recommended loopback
@@ -123,7 +122,8 @@ also uses PKCE. See
   secrets in a Minecraft world archive if this protection model is unsuitable
   for you.
 - The OAuth client ID is an app identifier, not a password. The account refresh
-  token is encrypted using the operating system's secure credential storage.
+  token is encrypted for your Windows account. On macOS and Linux it is stored in
+  the launcher's data folder without encryption, like the Microsoft sign-in.
   Google also recommends keeping refresh tokens in secure, long-term storage.
 - Disconnecting Google Drive removes the launcher's locally stored connection
   token. It does not delete the **Industrialis Backups** folder or existing
@@ -135,10 +135,9 @@ also uses PKCE. See
 
 ## Troubleshooting
 
-### Connect is disabled
+### Connect does nothing
 
-Paste the complete Desktop app client ID and select **Save ID** first. A client
-secret or the contents of a downloaded JSON credentials file are not valid
+Paste the complete Desktop app client ID first. A client secret or the contents of a downloaded JSON credentials file are not valid
 values.
 
 ### `access_denied`, `access blocked`, or the account cannot authorize

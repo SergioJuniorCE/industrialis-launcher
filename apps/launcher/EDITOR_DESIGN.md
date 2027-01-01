@@ -1,5 +1,7 @@
 # Files editor design and acceptance
 
+> This is the record of the earlier Rust launcher, which was replaced by the one in [blood/](blood/README.md). File paths, commands and results here are about that version.
+
 ## Easy mode responsiveness, 2026-10-15
 
 Easy forms use the UI's variable-height virtual list, retaining each visible input's

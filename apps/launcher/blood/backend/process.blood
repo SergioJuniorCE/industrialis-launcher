@@ -7,26 +7,65 @@ namespace industrialis.backend
     high: u32 = 0u32
 }
 
+/// Only its size says something: everything in it is left to Windows.
+@repr(C) struct StartupInfo { size: u32 = 104u32, pad: u32 = 0u32, a: u64 = 0, b: u64 = 0, c: u64 = 0, d: u64 = 0, e: u64 = 0, f: u64 = 0, g: u64 = 0, h: u64 = 0, i: u64 = 0, j: u64 = 0, k: u64 = 0, l: u64 = 0 }
+
+@repr(C) struct ProcessInfo { process: u64 = 0, thread: u64 = 0, pid: u32 = 0u32, tid: u32 = 0u32 }
+
+/// Text as Windows takes it, with the zero at its end.
+pub fn utf16(text: str) -> Vec<u16> {
+    let out: Vec<u16> = []
+    for c in text.chars() {
+        let code: u32 = c.to_u64().to_u32()
+        if code < 0x10000 { out.push(code.to_u16()) } else { out.push((0xD800 + (code - 0x10000) / 0x400).to_u16()); out.push((0xDC00 + (code - 0x10000) % 0x400).to_u16()) }
+    }
+    out.push(0u16)
+    out
+}
+
+/// Starts a program without a window that stays when the terminal or tool this one was started from ends everything it
+/// started. `.None` when that isn't allowed, and always outside Windows.
+priv fn start_apart(program: str, args: Vec<str>) -> Option<u32> needs { Kernel } {
+    if std.os.target() is .Windows {
+        // A path can't have quotes in it, and none of these ends in a backslash.
+        let line = "\"$program\""
+        for arg in args { line = "$line \"$arg\"" }
+        let command = utf16(line)
+        let made = ProcessInfo {}
+        // CREATE_NO_WINDOW and CREATE_BREAKAWAY_FROM_JOB
+        if Kernel.create_process(0, mut command, 0, 0, 0, 0x09000000u32, 0, 0, StartupInfo {}, mut made) == 0 { return .None }
+        let _ = Kernel.close_handle(made.thread)
+        let _ = Kernel.close_handle(made.process)
+        return .Some(made.pid)
+    }
+    .None
+}
+
 pub shareable extern service Kernel {
-    fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
-    fn process_times(handle: u64, mut created: FileTime, mut ended: FileTime, mut kernel: FileTime, mut user: FileTime) -> i32 = "GetProcessTimes";
-    fn close_handle(handle: u64) -> i32 = "CloseHandle";
+    @target(os: "windows") fn open_process(access: u32, inherit: i32, pid: u32) -> u64 = "OpenProcess";
+    @target(os: "windows") fn process_times(handle: u64, mut created: FileTime, mut ended: FileTime, mut kernel: FileTime, mut user: FileTime) -> i32 = "GetProcessTimes";
+    @target(os: "windows") fn create_process(program: u64, @ptr mut command: [u16], process_rules: u64, thread_rules: u64, inherit: i32, flags: u32, environment: u64, folder: u64, startup: StartupInfo, mut made: ProcessInfo) -> i32 = "CreateProcessW";
+    @target(os: "windows") fn close_handle(handle: u64) -> i32 = "CloseHandle";
 }
 
 /// When the process started, and whether it's still running. Windows remembers one that ended while someone holds it open.
 priv fn windows_process(pid: u32) -> Option<(str, bool)> needs { Kernel } {
-    let handle = Kernel.open_process(0x1000u32, 0, pid)
-    if handle == 0 { return .None }
-    let created = FileTime {}
-    let ended = FileTime {}
-    let kernel = FileTime {}
-    let user = FileTime {}
-    let read = Kernel.process_times(handle, mut created, mut ended, mut kernel, mut user)
-    let _ = Kernel.close_handle(handle)
-    if read == 0 { return .None }
-    // Counted from the year 1 in milliseconds, as the first launcher saved it.
-    let ticks = created.high.to_u64() * 4294967296 + created.low.to_u64()
-    .Some(("${(ticks + 504911232000000000) / 10000}", ended.high == 0 && ended.low == 0))
+    // Written as a block around the calls, so that they're left out on other systems, which don't have them.
+    if std.os.target() is .Windows {
+        let handle = Kernel.open_process(0x1000u32, 0, pid)
+        if handle == 0 { return .None }
+        let created = FileTime {}
+        let ended = FileTime {}
+        let kernel = FileTime {}
+        let user = FileTime {}
+        let read = Kernel.process_times(handle, mut created, mut ended, mut kernel, mut user)
+        let _ = Kernel.close_handle(handle)
+        if read == 0 { return .None }
+        // Counted from the year 1 in milliseconds, as the first launcher saved it.
+        let ticks = created.high.to_u64() * 4294967296 + created.low.to_u64()
+        return .Some(("${(ticks + 504911232000000000) / 10000}", ended.high == 0 && ended.low == 0))
+    }
+    .None
 }
 
 /// `.None` when no such process can be seen.

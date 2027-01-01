@@ -367,7 +367,7 @@
   </style>
   <main>
     <aside aria-hidden="true">
-      <img width="32" src="../apps/launcher/crates/app/assets/brand.png" alt="" />
+      <img width="32" src="../apps/launcher/assets/brand.png" alt="" />
       <span><i data-icon="panels-top-left"></i>Home</span>
       <span class="selected"><i data-icon="boxes"></i>Instances</span>
       <span><i data-icon="activity"></i>Processes</span>
@@ -398,7 +398,7 @@
     const models = ["Ember", "Nightshift", "Astra", "Opus", "Neon", "DeepSeek"];
     const frames = new Map();
     for (const icon of document.querySelectorAll("i")) {
-      icon.style.setProperty("--icon", 'url("../apps/launcher/crates/app/assets/icons/' + icon.dataset.icon + '.svg")');
+      icon.style.setProperty("--icon", 'url("assets/icons/' + icon.dataset.icon + '.svg")');
     }
     const names = ["Overworld Foundry", "Steam Age Hardcore", "Nightly Test Bench", "Modernity Sandbox", "Sky Factory", "Creative Laboratory"];
     names.forEach((name, i) => {

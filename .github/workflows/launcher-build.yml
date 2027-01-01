@@ -35,26 +35,39 @@ jobs:
             artifact: windows-x64
           - os: ubuntu-22.04
             artifact: linux-x64
-          - os: macos-15-intel
+          - os: macos-15
             artifact: macos-arm64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
+    env:
+      BLOOD_VERSION: 0.0.24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - uses: dtolnay/rust-toolchain@stable
-      - name: macOS arm64 target
-        if: runner.os == 'macOS'
-        run: rustup target add aarch64-apple-darwin
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/launcher
-          cache-on-failure: true
       - name: Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev libfontconfig1-dev libfreetype6-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libvulkan-dev mesa-vulkan-drivers libegl1 libegl-mesa0 libgl1-mesa-dri xvfb xauth openbox dbus xdg-utils fonts-dejavu-core python3 libxres1
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/llvm.sh" https://apt.llvm.org/llvm.sh
+          sudo bash "$RUNNER_TEMP/llvm.sh" 19
+          sudo apt-get install -y libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libdbus-1-dev mesa-vulkan-drivers libvulkan1 xvfb xauth openbox dbus fontconfig fonts-dejavu-core python3 libxres1
+          sudo sh scripts/setup-linux-build.sh
+          echo "BLOOD_CC=/usr/bin/clang-19" >>"$GITHUB_ENV"
+      - name: Install Blood
+        shell: bash
+        run: |
+          installer="https://raw.githubusercontent.com/anomalyco/blood/v${BLOOD_VERSION}/tools/install"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            curl --fail --location --retry 3 --output install.ps1 "$installer/install.ps1"
+            powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1 -Version "$BLOOD_VERSION" -NoPathUpdate
+            rm install.ps1
+            cygpath -w "$LOCALAPPDATA/Programs/Blood/bin" >>"$GITHUB_PATH"
+          else
+            curl --fail --location --retry 3 --output "$RUNNER_TEMP/install.sh" "$installer/install.sh"
+            sh "$RUNNER_TEMP/install.sh" --version "$BLOOD_VERSION"
+            echo "$HOME/.blood/bin" >>"$GITHUB_PATH"
+          fi
       - name: Windows installer compiler
         if: runner.os == 'Windows'
         run: |
@@ -77,7 +90,6 @@ jobs:
           BUILD_VERSION: ${{ inputs.version }}
           BUILD_TAG: ${{ inputs.build_tag }}
         run: |
-          cargo fetch --locked --manifest-path apps/launcher/Cargo.toml
           if [[ "$RELEASE_TAG" == launcher-preview-v* ]]; then
             version="${RELEASE_TAG#launcher-preview-v}"
           elif [[ "$RELEASE_TAG" == launcher-v* ]]; then
@@ -85,48 +97,24 @@ jobs:
           else
             version="${BUILD_VERSION:-0.4.0}"
           fi
-          node scripts/launcher-version.mjs "$version"
-          cargo update --workspace --offline --manifest-path apps/launcher/Cargo.toml
           # The release tag is compiled in so the launcher can name its own channel.
           build_tag="$BUILD_TAG"
           if [[ "$RELEASE_TAG" == launcher-*v* ]]; then
             build_tag="$RELEASE_TAG"
           fi
-          if [[ -n "$build_tag" ]]; then
-            echo "INDUSTRIALIS_BUILD_TAG=$build_tag" >>"$GITHUB_ENV"
-          fi
-      - name: Test macOS backend and core
-        if: runner.os == 'macOS'
-        working-directory: apps/launcher
-        run: cargo test -p industrialis-core -p industrialis-backend --lib --tests --jobs 1 --locked
-      - name: Test backend, core and launcher interactions
-        if: runner.os != 'macOS'
-        working-directory: apps/launcher
-        run: cargo test --workspace --lib --bins --tests --jobs 1 --features industrialis-app/packaged-updates --locked -- --test-threads=1
-      - name: Build native process fixtures
-        if: runner.os == 'Windows'
-        working-directory: apps/launcher
-        run: cargo build -p industrialis-app -p industrialis-backend -p industrialis-cli --examples --bin industrialis-cli --jobs 1 --locked
-      - name: Test detached game lifetime
-        if: runner.os == 'Windows'
-        run: node --test scripts/game-broker.test.mjs
-      - name: Linux native renderer startup and shutdown
-        if: runner.os == 'Linux'
-        run: sh scripts/test-linux-render.sh
+          node scripts/launcher-version.mjs "$version" "$build_tag"
+      - name: Test the launcher
+        working-directory: apps/launcher/blood
+        run: |
+          blood pkg fetch
+          blood test core backend cli app
       - name: Test version and artifact contracts
         run: node --test scripts/packaging.test.mjs scripts/notices.test.mjs scripts/windows-runtime.test.mjs
-      - name: Test Windows installer wait and guest interop declarations
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: powershell -NoProfile -File scripts/test-windows-process-exit.ps1
       - name: Test Linux portable extraction guards
         if: runner.os == 'Linux'
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/linux-portable-smoke.test.py
-      - name: Test prepared stable update channel
-        working-directory: apps/launcher
-        run: cargo test -p industrialis-backend --lib release_updater::tests --features stable-updates --jobs 1 --locked
       - name: Build and package
         shell: bash
         env:
@@ -136,7 +124,6 @@ jobs:
         if: runner.os == 'Linux'
         env:
           LAUNCHER_PACKAGE_CHANNEL: ${{ inputs.channel }}
-          LIBGL_ALWAYS_SOFTWARE: "1"
         run: sh scripts/test-linux-portable.sh "$PWD/apps/launcher/dist/IndustrialisLauncher-linux-x64.tar.gz" "$PWD/apps/launcher/target/release/industrialis" "$PWD/apps/launcher/dist"
       - name: Retain Linux packaged acceptance evidence
         if: always() && runner.os == 'Linux'
@@ -164,11 +151,7 @@ jobs:
         env:
           BUILD_CHANNEL: ${{ inputs.channel }}
         run: powershell -NoProfile -File scripts/verify-windows-artifacts.ps1 -Channel $env:BUILD_CHANNEL
-      - name: Windows installer handoff smoke test
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: powershell -NoProfile -File scripts/test-windows-updater.ps1 -MakeNSIS "$env:MAKENSIS"
-      - name: Windows legacy-folder migration
+      - name: Install, update, migrate and uninstall on Windows
         if: runner.os == 'Windows'
         shell: powershell
         run: powershell -NoProfile -File scripts/test-windows-migration.ps1 -MakeNSIS "$env:MAKENSIS"
