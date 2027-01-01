@@ -189,6 +189,8 @@ test "a new instance can start with a profile, and with more tweaks than that" {
 
 test "releases are asked for once a channel, and the faces again once they're fetched" {
     let state = sample(1)
+    // A released build starts on its own channel.
+    state.settings.update_channel = .Some(.Stable)
     assert state.click("launcher.changes") && state.tab == .Changelog && state.action == .Some(.ListReleases { channel: .Stable })
     state.action = .None
     state.hear(TaskEvent { id: RELEASES, news: .Releases { channel: .Stable, found: [industrialis.backend.ReleaseNote { label: "v1", notes: "", page: "https://p" }] } })

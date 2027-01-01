@@ -70,6 +70,8 @@ test "Play without an account leads to Accounts, where one can be typed in" {
 
 test "a launcher update is downloaded, then waits for what can't be interrupted" {
     let state = sample(1)
+    // A released build starts on its own channel.
+    state.settings.update_channel = .Some(.Stable)
     let update = industrialis.backend.LauncherUpdate { version: "9.0.0", tag: "t", channel: .Stable, date: "", switches: false, older: false, notes: "New", page: "https://p", url: "https://x", size: 5, sha256: "" }
     assert state.click("launcher.check") && state.action == .Some(.CheckUpdate { channel: .Stable }) && !state.click("launcher.check")
     // It was asked for another channel.
@@ -484,11 +486,12 @@ test "a Forge config is edited as settings" {
 
 test "a key combination plays an instance, or shows its log" {
     let state = sample(2)
-    keys(mut state, ["2", "ctrl-3"])?
+    let held = if std.os.macos() { "cmd" } else { "ctrl" }
+    keys(mut state, ["2", "$held-3"])?
     assert state.games.len() == 0
-    keys(mut state, ["ctrl-2"])?
+    keys(mut state, ["$held-2"])?
     assert state.action == .Some(.Play { id: "pack-1" }) && state.selected == 1
-    keys(mut state, ["ctrl-2"])?
+    keys(mut state, ["$held-2"])?
     assert state.tab == .Log && state.editing == "pack-1"
 }
 
