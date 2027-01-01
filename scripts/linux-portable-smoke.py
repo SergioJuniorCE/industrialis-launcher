@@ -162,7 +162,7 @@ def main():
                     if len(matches) == 1 and matches[0][3] >= 800 and matches[0][4] >= 600:
                         break
                     time.sleep(0.2)
-                assert len(matches) == 1, "Portable launcher has no unique visible owned window"
+                assert len(matches) == 1, f"Portable launcher has no unique visible owned window: {windows}"
                 window, _, _, width, height = matches[0]
                 colors = wait_for_render(child, window, width, height, output / "portable-render.png")
                 helper.close_game(child.pid)
