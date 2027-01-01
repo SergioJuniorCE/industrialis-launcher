@@ -554,7 +554,14 @@ priv fn click(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: blood
         if held && pressed.starts_with("file.line.") && name.starts_with("file.line.") { caret_to(mut native, id, entity, name, moved.position.x.value, true)? }
         return
     }
-    if mouse.event is .Up(up) { if up.button == .Right || (std.os.macos() && up.modifiers.control) { open_menu(mut native, id, entity)?; return } }
+    if mouse.event is .Up(up) {
+        if up.button == .Right || (std.os.macos() && up.modifiers.control) {
+            // The last move may have been the pointer leaving.
+            let _ = native.app.update_entity(entity) { state, _ => state.move_mouse(up.position.x.value, up.position.y.value, name, false) }?
+            open_menu(mut native, id, entity)?
+            return
+        }
+    }
     let left = match mouse.event { .Down(down) => down.button == .Left, .Up(up) => up.button == .Left, _ => false }
     if !left { return }
     let released = mouse.event is .Up(_)
