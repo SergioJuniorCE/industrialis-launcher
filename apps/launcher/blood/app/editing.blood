@@ -136,7 +136,51 @@ fn LauncherState.enter_field(mut state: LauncherState, name: str) -> bool {
 /// A number that can't be used goes back to the last good one.
 fn LauncherState.leave_field(mut state: LauncherState) {
     if state.bad_number { state.bad_number = false; state.settings_note = ""; state.file_note = "" }
+    let left = state.focus.clone()
     state.focus = ""
+    if state.tab == .Preferences { state.save_field(left) }
+}
+
+/// Shows a part of the launcher's settings, with its fields as they are saved.
+fn LauncherState.open_section(mut state: LauncherState, section: Section) {
+    state.section = section
+    state.go(.Preferences)
+    state.preferences_note = ""
+    state.removing = ""
+    state.fill_preferences()
+}
+
+priv fn LauncherState.fill_preferences(mut state: LauncherState) {
+    let hex = state.settings.hex_field.clone()
+    let window = state.settings.window
+    for (name, text) in [(LAUNCHER_JAVA, state.settings.default_java_path.clone() ?? ""), (DRIVE_CLIENT, state.drive.client.clone()), (CLOUD_LIMIT, "${state.settings.backup_retention_limit}"), (WINDOW_W, "${window.window_width}"), (WINDOW_H, "${window.window_height}"), (HEX_EYEBROW, hex.eyebrow.clone()), (HEX_TITLE, hex.title.clone()), (HEX_SUBTITLE, hex.subtitle.clone())] { state.texts.insert(name.clone(), text.clone()) }
+}
+
+/// Saves a field of the launcher's settings when it's left. The settings change right away, so what the same click saves
+/// builds on it. What can't be used goes back to what it was.
+priv fn LauncherState.save_field(mut state: LauncherState, name: str) {
+    let text = state.field_text(name)
+    if name == LAUNCHER_JAVA {
+        if text.trim() != (state.settings.default_java_path.clone() ?? "") { state.saving.push(.UseJava { path: text.trim() }) }
+    } else if name == WINDOW_W || name == WINDOW_H {
+        let wide = name == WINDOW_W
+        let window = state.settings.window
+        match if wide { industrialis.core.validate_launcher_window_dimension(text, "The width", industrialis.core.LAUNCHER_WINDOW_MIN_WIDTH, industrialis.core.LAUNCHER_WINDOW_MAX_WIDTH) } else { industrialis.core.validate_launcher_window_dimension(text, "The height", industrialis.core.LAUNCHER_WINDOW_MIN_HEIGHT, industrialis.core.LAUNCHER_WINDOW_MAX_HEIGHT) } {
+            .Ok(value) => if wide { window.window_width = value } else { window.window_height = value }
+            .Err(problem) => state.preferences_note = problem.clone()
+        }
+        if window != state.settings.window { state.settings.window = window; state.saving.push(.SaveWindow { window }) }
+        state.texts.insert(name.clone(), "${if wide { window.window_width } else { window.window_height }}")
+    } else if name == CLOUD_LIMIT {
+        let limit = std.num.parse_u64(text.trim()) catch { _ => 0 }
+        if limit < 1 || limit > 1000 { state.preferences_note = "Keep between 1 and 1000 backups." } else if limit != state.settings.backup_retention_limit { state.settings.backup_retention_limit = limit; state.saving.push(.SaveCloudLimit { limit }) }
+        state.texts.insert(name.clone(), "${state.settings.backup_retention_limit}")
+    } else if name == HEX_EYEBROW || name == HEX_TITLE || name == HEX_SUBTITLE {
+        let hex = state.settings.hex_field.clone()
+        if name == HEX_EYEBROW { hex.eyebrow = limited(text) } else if name == HEX_TITLE { hex.title = limited(text) } else { hex.subtitle = limited(text) }
+        state.texts.insert(name.clone(), limited(text))
+        if hex != state.settings.hex_field { state.settings.hex_field = hex.clone(); state.saving.push(.SaveHex { hex }) }
+    }
 }
 
 fn LauncherState.change_setting(mut state: LauncherState, key: str, value: std.json.Value) {
@@ -153,11 +197,12 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
     if state.slot_of(key) is .Some(slot) { state.play_slot(slot); return .Handled }
     if state.focus == FILE_LINE && state.file_key(key) { return .Handled }
     if key.key == "tab" { state.next_field(key.modifiers.shift); return .Handled }
+    if key.key == "escape" && state.focus.is_empty() && state.in_settings() { if state.tab == .Preferences { state.close_settings() } else { state.go(.Preferences) }; return .Handled }
     if state.focus.is_empty() { return .Pass }
     if key.key_char is .Some(text) { return state.typed(state.field.commit(text, now_ns)) }
     let code: i32 = match key.key {
         "enter" => {
-            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (BACKGROUND_PATH, "background.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (LAUNCHER_JAVA, "java.save"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (WINDOW_W, "window.save"), (WINDOW_H, "window.save"), (DRIVE_CLIENT, "cloud.connect"), (CLOUD_LIMIT, "cloud.limit"), (HEX_EYEBROW, "hex.text"), (HEX_TITLE, "hex.text"), (HEX_SUBTITLE, "hex.text"), (SETUP_SERVER, "setup.next")]
+            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (BACKGROUND_PATH, "background.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (DRIVE_CLIENT, "cloud.connect"), (SETUP_SERVER, "setup.next")]
             for (field, button) in buttons { if state.focus == field {
                 // Clicking puts the field away, but the next match is one more Enter.
                 if field == FILE_SEARCH { let _ = state.click_files("find") } else { let _ = state.click(button) }
@@ -166,7 +211,7 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
             state.leave_field()
             return .Handled
         }
-        "escape" => { state.leave_field(); return .Handled }
+        "escape" => { if state.tab == .Preferences { state.fill_preferences() }; state.leave_field(); return .Handled }
         "backspace" => ui.engine.HOST_KEY_BACKSPACE
         "delete" => ui.engine.HOST_KEY_DELETE
         "left" => ui.engine.HOST_KEY_LEFT
@@ -185,11 +230,12 @@ priv fn LauncherState.fields(state: LauncherState) -> Vec<str> {
     match state.tab {
         .Accounts => [ACCOUNT_NAME.clone()]
         .Setup => match state.setup_step() { .Server => [SETUP_SERVER.clone()], .Account => if state.signing_in { [] } else { [ACCOUNT_NAME.clone()] }, _ => [] }
-        .Preferences => {
-            let names: Vec<str> = if state.hex_on() && state.settings.hex_field.labels { [HEX_EYEBROW.clone(), HEX_TITLE.clone(), HEX_SUBTITLE.clone()] } else { [] }
-            if !state.drive.connected { names.push(DRIVE_CLIENT.clone()) }
-            for name in [CLOUD_LIMIT, LAUNCHER_JAVA, WINDOW_W, WINDOW_H] { names.push(name.clone()) }
-            names
+        .Preferences => match state.section {
+            .General => [WINDOW_W.clone(), WINDOW_H.clone()]
+            .Appearance => if state.hex_on() && state.settings.hex_field.labels { [HEX_EYEBROW.clone(), HEX_TITLE.clone(), HEX_SUBTITLE.clone()] } else { [] }
+            .Java => [LAUNCHER_JAVA.clone()]
+            .Backups => if state.drive.connected { [CLOUD_LIMIT.clone()] } else if state.drive_steps() { [DRIVE_CLIENT.clone()] } else { [] }
+            _ => []
         }
         .Backups => ["backup_retention_override"]
         .Prism => [PRISM_DIR.clone()]
@@ -260,7 +306,6 @@ priv fn LauncherState.click_variables(mut state: LauncherState, name: str) -> bo
 priv fn LauncherState.click_preferences(mut state: LauncherState, id: str) -> bool {
     if id.starts_with("launcher.") && id != "launcher.folder" { return state.click_update(id) }
     match id {
-        "java.save" => { state.action = .Some(.UseJava { path: state.field_text(LAUNCHER_JAVA) }); return true }
         "java.find" => { state.java_note = "Looking for Java…"; state.action = .Some(.FindJava); return true }
         _ => {}
     }
@@ -275,17 +320,6 @@ priv fn LauncherState.click_preferences(mut state: LauncherState, id: str) -> bo
             state.action = .Some(.SaveMaterial { material: state.settings.window_material, opacity: if id == "window.clearer" { std.num.max(now, 30) - 10 } else { std.num.min(now + 10, 90) } })
             return true
         }
-        "window.save" => {
-            let width = industrialis.core.validate_launcher_window_dimension(state.field_text(WINDOW_W), "The width", industrialis.core.LAUNCHER_WINDOW_MIN_WIDTH, industrialis.core.LAUNCHER_WINDOW_MAX_WIDTH)
-            let height = industrialis.core.validate_launcher_window_dimension(state.field_text(WINDOW_H), "The height", industrialis.core.LAUNCHER_WINDOW_MIN_HEIGHT, industrialis.core.LAUNCHER_WINDOW_MAX_HEIGHT)
-            if width is .Err(problem) { state.preferences_note = problem.clone(); return true }
-            if height is .Err(problem) { state.preferences_note = problem.clone(); return true }
-            let window = state.settings.window
-            if width is .Ok(value) { window.window_width = value }
-            if height is .Ok(value) { window.window_height = value }
-            state.action = .Some(.SaveWindow { window })
-            return true
-        }
         "theme.new" => { state.edit_theme("", ""); return true }
         "theme.keep" => { state.removing = ""; return true }
         "theme.cancel" => { state.go(.Preferences); return true }
@@ -297,7 +331,7 @@ priv fn LauncherState.click_preferences(mut state: LauncherState, id: str) -> bo
     for material in [industrialis.core.WindowMaterial.Opaque, .Frosted, .Mica] { if id == "window.look.${material.name()}" { state.action = .Some(.SaveMaterial { material, opacity: state.settings.window_tint_opacity }); return true } }
     for i in 0..presets.len() {
         let theme = presets[i].id.clone()
-        if id == "theme.use.$i" { state.action = .Some(.UseTheme { id: theme }); return true }
+        if id == "theme.use.$i" { state.removing = ""; state.action = .Some(.UseTheme { id: theme }); return true }
         if i < industrialis.core.builtin_presets().len() { continue }
         // Its colors are shown by the launcher itself, so it has to be the one in use.
         if id == "theme.edit.$i" && theme == state.settings.theme_preset { state.edit_theme(theme, presets[i].name); return true }
@@ -606,6 +640,7 @@ fn LauncherState.click_form(mut state: LauncherState, id: str) -> bool {
     if id.starts_with("env.") { return state.click_variables(id[4..id.len()].clone()) }
     if id.starts_with("library.") || id.starts_with("background.") { return state.click_look(id) }
     if id.starts_with("java.") || id.starts_with("theme.") || id.starts_with("window.") || id.starts_with("hex.") || id.starts_with("launcher.") { return state.click_preferences(id) }
+    if id.starts_with("section.") { if section_of(id[8..id.len()].clone()) is .Some(section) { state.open_section(section); return true } }
     if id.starts_with("cloud.") { return state.click_cloud(id[6..id.len()].clone()) }
     if id.starts_with("prism.") { return state.click_prism(id[6..id.len()].clone()) }
     if id.starts_with("slot.") { return state.click_slots(id[5..id.len()].clone()) }

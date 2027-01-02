@@ -320,13 +320,15 @@ priv fn attend(paths: industrialis.backend.LauncherPaths, mut native: bloodui.Na
         let _ = events.drain(mut news)
         for event in news { if event.id == SIGN_IN && event.news is .Ended { .. } { let _ = jobs.try_send(.FetchSkins) } }
         if !news.is_empty() { tell(mut native.app, entity, news, .None)?; refresh(paths, mut native.app, entity, news)?; stale = true }
-        if act(paths, mut native.app, entity, jobs, events)? { stale = true }
+        // A click can save the field it left, and do something itself.
+        while act(paths, mut native.app, entity, jobs, events)? { stale = true }
         copy_text(mut native, id, entity)?
         if use_window(mut native, id, entity, window, mut look)? { stale = true }
         let quit = native.app.read(entity) { state => state.quit }?
         if quit { break }
         if follow_log(paths, mut native.app, entity)? { stale = true }
     }
+    while (native.app.read(entity) { state => !state.saving.is_empty() }?) { let _ = act(paths, mut native.app, entity, jobs, events)? }
     save_edits(paths, mut native.app, entity)?
     keep_setup(paths, mut native.app, entity, mut kept)?
 }
@@ -810,6 +812,8 @@ priv fn show_backups(paths: industrialis.backend.LauncherPaths, mut app: bloodui
 }
 
 priv fn take_action(mut app: bloodui.App, entity: bloodui.Entity<LauncherState>) -> Option<Action> fails { bloodui.AppError } {
+    let left = app.read(entity) { state => state.saving.clone() }?
+    if !left.is_empty() { app.update_entity(entity) { state, _ => state.saving = [left[i].clone() for i in 1..left.len()] }?; return .Some(left[0].clone()) }
     let wanted = app.read(entity) { state => state.action.clone() }?
     if wanted.is_some() { app.update_entity(entity) { state, _ => state.action = .None }?; return wanted }
     let themes = app.read(entity) { state => state.new_themes.clone() }?
@@ -967,7 +971,7 @@ priv fn reveal(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloo
         let at = if i == 0 || i == 19 { was } else { (i - 1).to_f32() * step }
         native.app.update_entity(entity) { state, _ => state.scroll = at }?
         let frame = paint(mut native, id, entity, extent)?
-        let (above, below) = native.app.read(entity) { state => (state.page_top(), state.band_heights().1 + state.footer()) }?
+        let (above, below) = native.app.read(entity) { state => state.edges() }?
         seen = in_sight(frame.hitboxes, "field.$name", above, extent.height.value - below)
     }
 }

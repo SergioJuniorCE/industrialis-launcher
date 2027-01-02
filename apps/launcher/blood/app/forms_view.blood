@@ -45,8 +45,10 @@ fn panel(title: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
         .child(label(title, 14.0, .Semibold, hex_color(t.foreground)))
 }
 
-fn message(text: str, color: bloodui.Rgba, t: industrialis.core.ThemeTokens) -> bloodui.Div {
-    bloodui.div().items_center().px(14.0).py(10.0).flex_shrink_0().rounded(8.0).bg(hex_color(t.card)).border(1.0).border_color(color).child(paragraph(text, hex_color(t.foreground)))
+fn message(text: str, color: bloodui.Rgba, t: industrialis.core.ThemeTokens) -> bloodui.Div { message_in(text, 800.0, color, t) }
+
+fn message_in(text: str, room: f32, color: bloodui.Rgba, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().items_center().px(14.0).py(10.0).flex_shrink_0().rounded(8.0).bg(hex_color(t.card)).border(1.0).border_color(color).child(lines_in(text, room - 30.0, hex_color(t.foreground)))
 }
 
 fn accounts(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
@@ -443,6 +445,6 @@ fn game_log(state: LauncherState, width: f32, height: f32, t: industrialis.core.
         body = body.child(bloodui.div().absolute().top(.Px(8.0 + i.to_f32() * LOG_ROW - state.scroll)).left(.Px(PAGE_PADDING)).w(.Px(6000.0)).h(.Px(LOG_ROW)).items_center()
             .child(bloodui.text(text).font_size(bloodui.px(12.0)).font(bloodui.Font { family: "monospace", weight: .Normal }).text_color(log_color(line))))
     }
-    let end = bloodui.div().id(bloodui.ElementId.new("page.end")).absolute().top(.Px(8.0 + state.log_height() - state.scroll)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT))
+    let end = bloodui.div().id(bloodui.ElementId.new(state.end_id())).absolute().top(.Px(8.0 + state.log_height() - state.scroll)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT))
     page.child(body.child(end))
 }

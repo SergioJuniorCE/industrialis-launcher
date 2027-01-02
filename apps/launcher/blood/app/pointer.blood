@@ -173,7 +173,7 @@ pub fn LauncherState.picked(mut state: LauncherState, field: str, paths: Vec<str
         "pack_path" => state.action = .Some(.AddPack { id, paths: paths.clone() })
         "icon_path" => state.action = .Some(.SetIcon { id, path })
         "java_path" => state.change_setting("java_path", .Str { value: path })
-        "launcher_java" => state.action = .Some(.UseJava { path })
+        "launcher_java" => { state.focus = ""; state.action = .Some(.UseJava { path }) }
         "setup_world" | "setup_zip" => { state.notes.insert(WORLD_CHECK.clone(), "Reading the world…"); state.action = .Some(.ReadWorld { path }) }
         "setup_options" => state.action = .Some(.FindOptions { dir: path })
         _ => {
@@ -188,6 +188,7 @@ pub fn LauncherState.dress(state: LauncherState) -> (industrialis.core.WindowMat
 
 /// Whether the launcher can close. Text that isn't saved is shown first, and asked about.
 pub fn LauncherState.may_close(mut state: LauncherState) -> bool {
+    if state.tab == .Preferences { state.leave_field() }
     let .Some(file) = state.file.clone() else { return true }
     if !file.changed() { return true }
     state.editing = file.id.clone()

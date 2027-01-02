@@ -563,41 +563,31 @@ priv fn hex_labels(state: LauncherState, width: f32, height: f32) -> bloodui.Div
 }
 
 /// A choice with its buttons at the right. None of them is `chosen` when they are steps.
-priv fn choice(name: str, about: str, id: str, chosen: str, options: Vec<(str, str)>, t: industrialis.core.ThemeTokens) -> bloodui.Div {
-    let row = bloodui.div().gap(6.0).flex_shrink_0()
-    for (value, shown) in options {
-        let one = button("hex.$id.$value", shown, t).h(.Px(30.0))
-        row = row.child(if value == chosen { one.bg(tinted(hex_color(t.primary), hex_color(t.card))).border_color(hex_color(t.primary)) } else { one })
-    }
-    bloodui.div().items_center().gap(12.0).flex_shrink_0().child(two_lines(name, about, t)).child(row)
-}
-
 /// The choices about the field, for the launcher's settings.
-fn hex_controls(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+fn hex_controls(state: LauncherState, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
     let look = state.settings.hex_field
-    let box = panel("Background", t)
-        .child(choice("Pattern", "What happens behind the launcher.", "mode", look.mode.name(), [("operation", "Operation"), ("breach", "Breach"), ("spread", "Spread")], t))
-        .child(choice("Style", "Original glows. Modern and Mono are flat.", "style", look.style.name(), [("original", "Original"), ("modern", "Modern"), ("mono", "Mono")], t))
+    let box = rows()
+        .child(choice("Pattern", "What happens behind the launcher.", [("hex.mode.operation", "Operation", look.mode == .Operation), ("hex.mode.breach", "Breach", look.mode == .Breach), ("hex.mode.spread", "Spread", look.mode == .Spread)], room, t))
+        .child(choice("Style", "Original glows. Modern and Mono are flat.", [("hex.style.original", "Original", look.style == .Original), ("hex.style.modern", "Modern", look.style == .Modern), ("hex.style.mono", "Mono", look.style == .Mono)], room, t))
     // Operation only lights up for the mouse.
-    if look.mode != .Operation { box = box.child(choice("Intensity: ${look.intensity}%", "How large or hot the red part is.", "intensity", "", [("-10", "−10"), ("-1", "−1"), ("1", "+1"), ("10", "+10")], t)) }
-    box = box.child(choice("Warning stripes", "At the top and the bottom of every screen.", "bands", look.bands.name(), [("both", "Both"), ("top", "Top"), ("bottom", "Bottom"), ("none", "None")], t))
+    if look.mode != .Operation { box = box.child(choice("Intensity: ${look.intensity}%", "How large or hot the red part is.", [("hex.intensity.-10", "−10", false), ("hex.intensity.-1", "−1", false), ("hex.intensity.1", "+1", false), ("hex.intensity.10", "+10", false)], room, t)) }
+    box = box.child(choice("Warning stripes", "At the top and the bottom of every screen.", [("hex.bands.both", "Both", look.bands == .Both), ("hex.bands.top", "Top", look.bands == .Top), ("hex.bands.bottom", "Bottom", look.bands == .Bottom), ("hex.bands.none", "None", look.bands == .Off)], room, t))
     if look.mode == .Spread {
-        box = box.child(choice("Spread", "How it speeds up over time.", "curve", look.spread_curve.name(), [("linear", "Linear"), ("exponential", "Exponential"), ("logistic", "Logistic"), ("ease_out", "Ease out")], t))
-            .child(choice("Duration: ${look.spread_seconds} s", "Until the whole field is covered.", "seconds", "", [("-1", "−1"), ("1", "+1")], t))
-            .child(checkbox("hex.loop", "Start again after a short pause", look.spread_loop, true, t))
+        box = box.child(choice("Spread", "How it speeds up over time.", [("hex.curve.linear", "Linear", look.spread_curve == .Linear), ("hex.curve.exponential", "Exponential", look.spread_curve == .Exponential), ("hex.curve.logistic", "Logistic", look.spread_curve == .Logistic), ("hex.curve.ease_out", "Ease out", look.spread_curve == .EaseOut)], room, t))
+            .child(choice("Duration: ${look.spread_seconds} s", "Until the whole field is covered.", [("hex.seconds.-1", "−1", false), ("hex.seconds.1", "+1", false)], room, t))
+            .child(switch("hex.loop", "Repeat", "Starts again after a short pause.", look.spread_loop, true, room, t))
     }
-    box = box.child(checkbox("hex.frame", "Lines along the sides", look.frame, true, t))
-        .child(checkbox("hex.interactive", "Light up under the mouse, and ripple on clicks", look.interactive, true, t))
-        .child(checkbox("hex.motion", "Stand still", look.reduce_motion || state.still, !state.still, t))
-    if state.still { box = box.child(sentence("Windows is set to show no animations.", hex_color(t.muted_foreground))) }
-    box = box.child(checkbox("hex.labels", "Status plates", look.labels, true, t))
-    if !look.labels { return box }
+    box = box.child(switch("hex.frame", "Side lines", "Along the left and the right.", look.frame, true, room, t))
+        .child(switch("hex.interactive", "Follow the mouse", "Lights up under it, and ripples on clicks.", look.interactive, true, room, t))
+        .child(switch("hex.motion", "Stand still", if state.still { "Windows is set to show no animations." } else { "Stops the animation." }, look.reduce_motion || state.still, !state.still, room, t))
+        .child(switch("hex.labels", "Status plates", "Signs with text in the background.", look.labels, true, room, t))
+    if !look.labels { return group("Background", box, t) }
     let lines = plate_lines(industrialis.core.HexSettings { mode: look.mode, intensity: look.intensity })
-    box.child(bloodui.div().items_end().gap(12.0).child(setting(state, HEX_EYEBROW, "Unit", lines[0], 180.0, t)).child(setting(state, HEX_TITLE, "Title", lines[1], 200.0, t))
-        .child(setting(state, HEX_SUBTITLE, "Subtitle", lines[2], 220.0, t)).child(button("hex.text", "Save", t)))
+    for (field, name, usual) in [(HEX_EYEBROW, "Unit", lines[0].clone()), (HEX_TITLE, "Title", lines[1].clone()), (HEX_SUBTITLE, "Subtitle", lines[2].clone())] { box = box.child(preference(name, "", text_field(state, field, usual, 240.0, t), 240.0, room, t)) }
+    group("Background", box, t)
 }
 
-priv fn limited(text: str) -> str {
+fn limited(text: str) -> str {
     let kept = ""
     let n: u64 = 0
     for c in text.chars() { if n < industrialis.core.HEX_TEXT_LIMIT { std.text.push_char(mut kept, c) }; n += 1 }
@@ -613,12 +603,6 @@ fn LauncherState.changed_hex(state: LauncherState, id: str) -> Option<industrial
         "hex.motion" => { if state.still { return .None }; look.reduce_motion = !look.reduce_motion; return .Some(look) }
         "hex.labels" => { look.labels = !look.labels; return .Some(look) }
         "hex.loop" => { look.spread_loop = !look.spread_loop; return .Some(look) }
-        "hex.text" => {
-            look.eyebrow = limited(state.field_text(HEX_EYEBROW))
-            look.title = limited(state.field_text(HEX_TITLE))
-            look.subtitle = limited(state.field_text(HEX_SUBTITLE))
-            return .Some(look)
-        }
         _ => {}
     }
     for m in [industrialis.core.HexMode.Operation, .Breach, .Spread] { if id == "hex.mode.${m.name()}" { look.mode = m; return .Some(look) } }

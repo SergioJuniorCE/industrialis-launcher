@@ -44,9 +44,12 @@ fn clipped(text: str, limit: u64) -> str {
 
 /// A text that may be longer than the window is wide, such as why something failed.
 /// shortcut: breaks after 110 characters in any window; measure once BloodUI wraps text itself
-fn paragraph(content: str, color: bloodui.Rgba) -> bloodui.Div {
+fn paragraph(content: str, color: bloodui.Rgba) -> bloodui.Div { lines_in(content, 770.0, color) }
+
+/// As many lines as the text needs in that much room.
+fn lines_in(content: str, room: f32, color: bloodui.Rgba) -> bloodui.Div {
     let shown = bloodui.div().flex_col().gap(3.0).flex_shrink_0()
-    for line in wrapped(content, 110) { shown = shown.child(sentence(line, color)) }
+    for line in wrapped(content, (room / 7.0).to_u64()) { shown = shown.child(sentence(line, color)) }
     shown
 }
 
@@ -85,10 +88,10 @@ fn sidebar(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Di
     let bar = bloodui.div().flex_col().items_center().gap(5.0).px(6.0).pb(12.0).w(.Px(SIDEBAR_WIDTH)).h_full().flex_shrink_0().bg(state.glass(t.card))
         .child(bloodui.div().h(.Px(64.0)).flex_shrink_0().items_center().child(bloodui.Img.new("brand.png", brand)))
         .child(nav_button("nav.home", "panels-top-left", "Home", state.tab == .Home, t))
-        .child(nav_button("nav.instances", "boxes", "Instances", state.tab != .Home && state.tab != .Accounts && state.tab != .Preferences && state.tab != .Tasks && state.tab != .FindThemes && state.tab != .EditTheme && state.tab != .Changelog, t))
+        .child(nav_button("nav.instances", "boxes", "Instances", state.tab != .Home && state.tab != .Accounts && state.tab != .Tasks, t))
         .child(nav_button("nav.tasks", "activity", if state.install_busy { "Working" } else { "Activity" }, state.tab == .Tasks, t))
         .child(nav_button("nav.accounts", "user-circle", "Accounts", state.tab == .Accounts, t))
-        .child(nav_button("nav.preferences", "settings", "Settings", state.tab == .Preferences || state.tab == .Changelog || state.tab == .FindThemes || state.tab == .EditTheme, t))
+        .child(nav_button("nav.preferences", "settings", "Settings", state.covered_by.is_some(), t))
         .child(bloodui.div().flex_1())
     // Another channel can offer an older build, which is no update.
     if state.update is .Some(update) { if !update.older { bar = bar.child(nav_button("nav.update", "download", if state.update_busy { "Updating" } else { "Update" }, false, t)) } }
@@ -100,7 +103,7 @@ fn toolbar(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Di
     let muted = hex_color(t.muted_foreground)
     let bar = bloodui.div().items_center().gap(6.0).pl(16.0).h(.Px(TOOLBAR_HEIGHT)).w_full().flex_shrink_0().bg(state.glass(t.card))
         .child(label("Industrialis", 15.0, .Bold, hex_color(t.foreground))).child(label("/", 14.0, .Normal, muted))
-        .child(label(match state.tab { .Setup => "Setup", .Home => "Home", .Instances => "Instances", .Accounts => "Accounts", .Tasks => "Activity", .FindThemes => "Themes", .EditTheme => "Theme", .Preferences => "Launcher settings", .Changelog => "What changed", .Prism => "Import", .Settings => "Settings", .Mods => "Mods", .FindMods => "Find mods", .Packs => "Resource packs", .Files => "Files", .Profiles => "Config profiles", .Backups => "Backups", .Log => "Log", .Install => if state.target.is_empty() { "New instance" } else { "Change version" } }, 14.0, .Normal, muted))
+        .child(label(match state.tab { .Setup => "Setup", .Home => "Home", .Instances => "Instances", .Accounts => "Accounts", .Tasks => "Activity", .Preferences | .FindThemes | .EditTheme | .Changelog => "", .Prism => "Import", .Settings => "Settings", .Mods => "Mods", .FindMods => "Find mods", .Packs => "Resource packs", .Files => "Files", .Profiles => "Config profiles", .Backups => "Backups", .Log => "Log", .Install => if state.target.is_empty() { "New instance" } else { "Change version" } }, 14.0, .Normal, muted))
         .child(bloodui.div().flex_1()).child(label(state.said, 13.0, .Normal, hex_color(t.foreground)))
     if state.framed { bar.child(window_buttons(t)) } else { bar }
 }
@@ -316,16 +319,34 @@ fn install(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -
     page
 }
 
+/// BloodUI only cuts off what doesn't fit, so scrolling is moving the page. Its end is marked so [[settle_scroll]] can find it.
+fn scrolled(state: LauncherState, move page: bloodui.Div, width: f32) -> bloodui.Div {
+    page.child(bloodui.div().id(bloodui.ElementId.new(state.end_id())).h(.Px(END_HEIGHT)).w_full().flex_shrink_0()).absolute().top(.Px(0.0 - state.scroll)).left(.Px(0.0)).w(.Px(width))
+}
+
+/// The end of the screen under the settings isn't the one to scroll by.
+fn LauncherState.end_id(state: LauncherState) -> str { if state.covered_by.is_some() { "covered.end" } else { "page.end" } }
+
 pub fn LauncherState.view(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
+    let all = if state.in_settings() {
+        let below = state.clone()
+        below.covered_by = .Some(state.tab)
+        below.tab = state.under
+        below.scroll = state.under_scroll
+        below.screen(width, height).child(settings_over(state, width, height, state.tokens()))
+    } else { state.screen(width, height) }
+    if state.menu is .Some(menu) { all.child(menu_over(menu, width, height, state.tokens())) } else { all }
+}
+
+priv fn LauncherState.screen(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
     let t = state.tokens()
     let page_width = std.num.max(width - if state.alone || state.tab == .Setup { 0.0 } else { SIDEBAR_WIDTH }, 1.0)
     let (above, below) = state.band_heights()
     let page_height = std.num.max(height - TOOLBAR_HEIGHT - above - below - state.footer(), 1.0)
-    let page = match state.tab { .Setup => setup(state, page_width, t), .Home => home(state, page_width, page_height), .Instances => instances(state, page_width, page_height, t), .Install => install(state, page_width, t), .Changelog => changelog(state, t), .Accounts => accounts(state, t), .Tasks => activity(state, t), .FindThemes => find_themes(state, page_width, t), .EditTheme => edit_theme(state, page_width, t), .Preferences => preferences(state, page_width, t), .Prism => prism(state, page_width, t), .Settings => settings(state, page_width, t), .Mods => mods(state, page_width, t), .FindMods => find_mods(state, page_width, t), .Packs => packs(state, page_width, t), .Profiles => config_profiles(state, page_width, t), .Files => if state.file is .Some(file) { editor(state, file, page_width, page_height, t) } else { files(state, page_width, t) }, .Backups => backups(state, t), .Log => game_log(state, page_width, page_height, t) }
-    // BloodUI only cuts off what doesn't fit, so scrolling is moving the page. Its end is marked so [[settle_scroll]] can find it.
+    let page = match state.tab { .Setup => setup(state, page_width, t), .Home => home(state, page_width, page_height), .Instances => instances(state, page_width, page_height, t), .Install => install(state, page_width, t), .Accounts => accounts(state, t), .Tasks => activity(state, t), .Preferences | .FindThemes | .EditTheme | .Changelog => bloodui.div(), .Prism => prism(state, page_width, t), .Settings => settings(state, page_width, t), .Mods => mods(state, page_width, t), .FindMods => find_mods(state, page_width, t), .Packs => packs(state, page_width, t), .Profiles => config_profiles(state, page_width, t), .Files => if state.file is .Some(file) { editor(state, file, page_width, page_height, t) } else { files(state, page_width, t) }, .Backups => backups(state, t), .Log => game_log(state, page_width, page_height, t) }
     let shown = if state.tab == .Home || state.tab == .Log || (state.tab == .Files && state.file.is_some()) { page } else {
         bloodui.div().relative().w(.Px(page_width)).h(.Px(page_height)).overflow_hidden()
-            .child(page.child(bloodui.div().id(bloodui.ElementId.new("page.end")).h(.Px(END_HEIGHT)).w_full().flex_shrink_0()).absolute().top(.Px(0.0 - state.scroll)).left(.Px(0.0)).w(.Px(page_width)))
+            .child(scrolled(state, move page, page_width))
     }
     let room = bloodui.div().relative().w_full().h(.Px(page_height)).flex_shrink_0().bg(state.glass(t.background))
     if state.hex_on() && state.tab != .Home { room = room.child(hex_stage(state, page_width, page_height)) }
@@ -336,8 +357,7 @@ pub fn LauncherState.view(state: LauncherState, width: f32, height: f32) -> bloo
     if below > 0.0 { column = column.child(hex_band(state, false, page_width)) }
     let all = bloodui.div().relative().size_full()
     all = if state.alone || state.tab == .Setup { all.child(column) } else { all.child(sidebar(state, t)).child(column) }
-    if state.drag is .Some(drag) { all = all.child(dragged_over(drag, t)) }
-    if state.menu is .Some(menu) { all.child(menu_over(menu, width, height, t)) } else { all }
+    if state.drag is .Some(drag) { all.child(dragged_over(drag, t)) } else { all }
 }
 
 /// Everything under a page's end, so that it's also found when the end is above what's shown.
@@ -349,13 +369,14 @@ fn LauncherState.footer(state: LauncherState) -> f32 { if state.tab == .Setup { 
 /// Where to scroll back to when there is room left under the page's end, or `.None` when it's fine as it is.
 pub fn LauncherState.settle_scroll(state: LauncherState, hitboxes: Vec<bloodui.Hitbox>, height: f32) -> Option<f32> {
     if state.scroll <= 0.0 { return .None }
+    let (above, below) = state.edges()
     for hitbox in hitboxes {
         if hitbox.element_id is .Some(id) {
             if id.value != "page.end" { continue }
             let end = hitbox.bounds.origin().y.value
             // The page is short, or a search has just made it so, and all of it is out of sight.
-            if end <= state.page_top() + LOG_HEAD { return .Some(0.0) }
-            let room = height - state.band_heights().1 - state.footer() - PAGE_PADDING - end
+            if end <= above + LOG_HEAD { return .Some(0.0) }
+            let room = height - below - PAGE_PADDING - end
             return if room > 0.5 { .Some(std.num.max(0.0, state.scroll - room)) } else { .None }
         }
     }
