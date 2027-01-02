@@ -80,6 +80,7 @@ test "a launcher update is downloaded, then waits for what can't be interrupted"
     state.action = .None
     state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Update { channel: .Stable, found: .Available { update: update.clone() } } })
     state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Ended { problem: .None } })
+    assert state.click("nav.update") && state.tab == .Preferences && state.update.is_some()
     // This copy wasn't installed.
     assert !state.update_busy && !state.click("launcher.update")
     state.installed = "/app"
