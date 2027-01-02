@@ -10,7 +10,10 @@ $currentName = "Industrialis Launcher Smoke $suffix"
 $legacy = Join-Path $programs $legacyName
 $current = Join-Path $programs $currentName
 $setup = Join-Path $fixture 'setup.exe'
-$ready = Join-Path $fixture 'installer-ready'
+$ready = Join-Path $fixture 'installer ready'
+# How this launcher sends it, and how the ones up to 0.9.0 did.
+$readyNow = "/READYFILE=`"$ready`""
+$readyBefore = "`"/READYFILE=$ready`""
 $locks = @()
 $processes = @()
 $child = $null
@@ -26,7 +29,7 @@ function New-LegacyInstall {
   [IO.File]::WriteAllText((Join-Path $legacy 'industrialis-assets/old.svg'), 'old picture')
 }
 
-function Invoke-Migration([bool]$LockOldExe) {
+function Invoke-Migration([bool]$LockOldExe, [string]$ReadyArgument) {
   Remove-Item -LiteralPath $current -Recurse -Force -ErrorAction SilentlyContinue
   New-LegacyInstall
   New-Item -ItemType Directory -Path $current -Force | Out-Null
@@ -47,7 +50,7 @@ function Invoke-Migration([bool]$LockOldExe) {
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $setup
-  $psi.Arguments = "/S /UPDATEPID=$($script:child.Id) /READYFILE=$ready /D=$legacy"
+  $psi.Arguments = "/S /UPDATEPID=$($script:child.Id) $ReadyArgument /D=$legacy"
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $installer = [System.Diagnostics.Process]::Start($psi)
@@ -113,7 +116,7 @@ function Invoke-LockedRollback {
 
   $psi = New-Object System.Diagnostics.ProcessStartInfo
   $psi.FileName = $setup
-  $psi.Arguments = "/S /UPDATEPID=$($script:child.Id) /READYFILE=$ready /D=$current"
+  $psi.Arguments = "/S /UPDATEPID=$($script:child.Id) $readyNow /D=$current"
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true
   $installer = [System.Diagnostics.Process]::Start($psi)
@@ -187,8 +190,8 @@ public static class Sleeper { public static void Main() { System.Threading.Threa
     (Join-Path $app 'packaging/windows.nsi')
   if ($LASTEXITCODE -ne 0) { throw 'Migration installer compilation failed' }
 
-  Invoke-Migration -LockOldExe $false
-  Invoke-Migration -LockOldExe $true
+  Invoke-Migration -LockOldExe $false -ReadyArgument $readyBefore
+  Invoke-Migration -LockOldExe $true -ReadyArgument $readyNow
   Invoke-LockedRollback
   Invoke-Uninstall
 } finally {
