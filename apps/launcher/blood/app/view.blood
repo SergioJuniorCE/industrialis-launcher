@@ -90,7 +90,8 @@ fn sidebar(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Di
         .child(nav_button("nav.accounts", "user-circle", "Accounts", state.tab == .Accounts, t))
         .child(nav_button("nav.preferences", "settings", "Settings", state.tab == .Preferences || state.tab == .Changelog || state.tab == .FindThemes || state.tab == .EditTheme, t))
         .child(bloodui.div().flex_1())
-    if state.update.is_some() { bar = bar.child(nav_button("nav.update", "download", "Update", false, t)) }
+    // Another channel can offer an older build, which is no update.
+    if state.update is .Some(update) { if !update.older { bar = bar.child(nav_button("nav.update", "download", if state.update_busy { "Updating" } else { "Update" }, false, t)) } }
     bar.child(bloodui.div().id(bloodui.ElementId.new("theme")).size(.Px(40.0), .Px(40.0)).flex_shrink_0().items_center().justify_center()
             .rounded(7.0).cursor(.Pointer).hover(faded).child(glyph(if state.settings.light { "moon" } else { "sun" }, 18.0, hex_color(t.muted_foreground))))
 }

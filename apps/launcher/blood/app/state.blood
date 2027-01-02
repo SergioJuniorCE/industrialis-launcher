@@ -338,6 +338,8 @@ pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
             state.texts.insert(WINDOW_W.clone(), "${state.settings.window.window_width}")
             state.texts.insert(WINDOW_H.clone(), "${state.settings.window.window_height}")
             for (name, line) in [(HEX_EYEBROW, state.settings.hex_field.eyebrow.clone()), (HEX_TITLE, state.settings.hex_field.title.clone()), (HEX_SUBTITLE, state.settings.hex_field.subtitle.clone())] { state.texts.insert(name.clone(), line.clone()) }
+            // Settings shows how far it is, or why it can't.
+            if id == "nav.update" { let _ = state.click_update("launcher.update") }
         }
         "prism.open" => {
             state.go(.Prism)
