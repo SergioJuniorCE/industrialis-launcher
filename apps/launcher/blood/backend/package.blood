@@ -6,7 +6,7 @@ Package {
     // Windows only tells when a process started through these.
     // And only its own functions reach what it encrypts for the user.
     ffi: Ffi {
-        symbols: ["OpenProcess", "GetProcessTimes", "CloseHandle", "CreateProcessW", "CryptProtectData", "CryptUnprotectData", "LocalAlloc", "LocalFree", "RtlMoveMemory", "RtlCopyMemory"]
+        symbols: ["OpenProcess", "GetProcessTimes", "CloseHandle", "CreateProcessW", "GetPhysicallyInstalledSystemMemory", "CryptProtectData", "CryptUnprotectData", "LocalAlloc", "LocalFree", "RtlMoveMemory", "RtlCopyMemory"]
         windows: Link { libs: ["crypt32"] }
     }
     deps: [

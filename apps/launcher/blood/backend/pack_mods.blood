@@ -1,0 +1,47 @@
+namespace industrialis.backend
+
+/// The ids of the mods in GTNH 2.9.3, and of the parts Forge lists with them.
+/// shortcut: only right for 2.9; read them from the mod list file once servers' mods are installed from it
+const PACK_MODS: Vec<str> = [
+    "<CoFH ASM>,AFSU,AWWayofTime,AdvancedSolarPanel,AdvancedSolarPanel_1.7.10_Edition,AppleCore,ArchitectureCraft,Automagy,Avaritia"
+    "Backpack,Baubles,Baubles|Expanded,BetterAchievements,BiblioCraft,BiblioWoodsBoP,BiblioWoodsForestry,BiblioWoodsNatura,BinnieCore"
+    "BiomesOPlenty,BloodArsenal,Botania,Botany,BuildCraft|Builders,BuildCraft|Compat,BuildCraft|Core,BuildCraft|Energy"
+    "BuildCraft|Factory,BuildCraft|Robotics,BuildCraft|Silicon,BuildCraft|Transport,CarpentersBlocks,CoFHCore,CodeChickenCore"
+    "DraconicEvolution,DummyCore,EMT,EnderIO,EnderStorage,EnderZoo,ExtraBees,ExtraTrees,ExtraUtilities,FML,FloodLights,ForbiddenMagic"
+    "Forestry,Forge,ForgeMicroblock,ForgeMultipart,ForgeRelocation,GTNHLib Core,GTTweaker,GalacticraftAmunRa,GalacticraftCore"
+    "GalacticraftMars,GalaxySpace,Genetics,GoodGenerator,GraviSuite,HardcoreEnderExpansion,HelpFixer,HungerOverhaul,IC2"
+    "IC2NuclearControl,IguanaTweaksTConstruct,InGameInfoXML,InfernalMobs,IronChest,JABBA,JourneyMapServer,LogisticsPipes,LunatriusCore"
+    "MCFrames,MagicBees,Mantle,McMultipart,MineTweaker3,MobiusCore,MouseTweaks,MrTJPCoreMod,NEIAddons,NEIAddons|AppEng,NEIAddons|Botany"
+    "NEIAddons|CraftingTables,NEIAddons|Developer,NEIAddons|ExNihilo,NEIAddons|ExtraBees,NEIAddons|Forestry,NEIAddons|MiscPeripherals"
+    "Natura,NodalMechanics,NotEnoughItems,OilTweak,OpenBlocks,OpenComputers,OpenComputers|Core,OpenMods,OpenModsCore,Opis,PlayerAPI"
+    "ProjRed|Compatibility,ProjRed|Core,ProjRed|Expansion,ProjRed|Exploration,ProjRed|Fabrication,ProjRed|Illumination"
+    "ProjRed|Integration,ProjRed|Transmission,ProjRed|Transportation,ProjectBlue,RIO,RWG,Railcraft,RandomThings,RelocationFMP,Roguelike"
+    "SGCraft,Schematica,SpecialMobs,SpiceOfLife,StevesAddons,StevesCarts,StevesFactoryManager,StorageDrawers,StorageDrawersBop"
+    "StorageDrawersErebus,StorageDrawersForestry,StorageDrawersMisc,StorageDrawersNatura,SuperTic,TConstruct,TGregworks,TML,TMechworks"
+    "TaintedMagic,Thaumcraft,ThaumcraftMobAspects,ThaumcraftResearchTweaks,ThaumicExploration,ThaumicHorizons,ThaumicMachina"
+    "ThaumicTinkerer,ThaumicTinkerer-preloader,TiCTooltips,ToxicEverglades,Translocator,TwilightForest,VillageNames,WR-CBE|Addons"
+    "WR-CBE|Core,WR-CBE|Logic,Waila,WailaHarvestability,WarpTheory,WitcheryExtras,WitchingGadgets,YAMCore,Ztones,adventurebackpack,ae2fc"
+    "ae2wct,akashictome,alchgrate,amazingtrophies,angelica,angermod,appliedenergistics2,appliedenergistics2-core,archaicfix,asielib"
+    "aspectrecipeindex,avaritiaddons,backhand,bartworks,bartworkscrossmod,bartworkscrossmodtgregworkscontainer,battlegear2,bdlib"
+    "beebetteratbees,betterbuilderswands,bettercrashes,betterloadingscreen,betterp2p,betterquesting,blocklimiter,blockrenderer6343"
+    "bogosorter,botanichorizons,bq_standard,bugtorch,catwalks,cb4bq,chisel,chiseltones,chromatictooltips,chromatictooltipscompat"
+    "chunkapi,chunkapicore,compactkineticgenerators,computronics,controlling,cookingforblockheads,coretweaks,cosmeticarmorreworked"
+    "craftingtweaks,craftpresence,creativecore,cropsnh,custommainmenu,darkerer,defaultkeys,defaultserverlist,defaultworldgenerator"
+    "detravscannermod,dreamcraft,duradisplay,embeddium,endercore,endlessids,endlessids_biome,endlessids_blockitem,endlessids_datawatcher"
+    "endlessids_enchantment,endlessids_potion,enhancedlootbags,eternalsingularity,etfuturum,extremesoundmuffler,falsepatternlib,fether"
+    "findit,forgelin,freecam-gtnh,gadomancy,galacticgreg,gendustry,ggfab,gravisuiteneo,gregtech,gregtech_nh,gtneioreplugin,gtnhcredits"
+    "gtnhextlib,gtnhintergalactic,gtnhlanth,gtnhlib,gtnhmixins,gtnhtcwands,guidenh,harvestcraft,hodgepodge,holoinventory,hydroenergy,ifu"
+    "ironchestminecarts,irontank,irontankminecarts,jarjar,journeymap,kekztech,kubatech,littletiles,lootgames,lwjgl3ify,malisiscore"
+    "malisisdoors,matter-manipulator,mcp,mcpatcherforge,miscutils,mixinbooterlegacy,mixinextras,mixingasm,mobsinfo,modernmarkings"
+    "modtweaker2,modularui,modularui2,naturescompass,navigator,neenergistics,neicustomdiagram,neiintegration,netherportalfix"
+    "nohotbarneeded,notfine,nutrition,oauth,openglasses,openmodularturrets,openprinter,opensecurity,overloadedarmorbar,personalspace"
+    "postea,questbook,randomboubles,rwg2,salisarcana,serverutilities,sharewhereiam,simpleskinbackport,sleepingbag,sparkNH,spongemixins"
+    "structurecompat,structurelib,supersolarpanel,tasknh,tc4tweak,tcnodetracker,tectech,thaumicbases,thaumicboots,thaumicenergistics"
+    "thaumicinsurgence,tinkersdefense,torohealthmod,txloader,unilib,unimixins,unimixins-compat,unimixins-mixin,universalsingularities"
+    "vendingmachine,visualprospecting,wailaplugins,wanionlib,wawla,witchery"
+]
+
+priv fn in_pack(id: str) -> bool {
+    for line in PACK_MODS { if line.split(",").contains(id) { return true } }
+    false
+}

@@ -97,7 +97,8 @@ fn microsoft(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.
     }
     let said = state.notes.lookup(SIGN_IN) ?? if state.signing_in { "Starting…" } else if state.accounts.is_empty() { "For playing online, with the account that owns Minecraft." } else { "For playing online. If your sign-in has expired, sign in with the same account again." }
     shown = shown.child(paragraph(said, muted))
-    if state.signing_in { shown } else { shown.child(bloodui.div().child(button("account.microsoft", "Sign in", t))) }
+    if state.signing_in { shown } else { shown.child(bloodui.div().child(bloodui.div().id(bloodui.ElementId.new("account.microsoft")).items_center().gap(10.0).px(14.0).h(.Px(40.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded)
+        .bg(hex_color(t.background)).border(1.0).border_color(hex_color(t.border)).child(microsoft_logo()).child(label("Sign in with Microsoft", 14.0, .Semibold, hex_color(t.foreground))))) }
 }
 
 fn toggle(state: LauncherState, key: str, name: str, t: industrialis.core.ThemeTokens) -> bloodui.Div { checkbox("set.$key", name, state.is_on(key), state.can_edit(key), t) }
@@ -145,8 +146,7 @@ fn settings(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) 
     }
     page = page.child(group_panel(state, info.group, wide, t))
     page = page.child(panel("Memory", t).child(toggle(state, "override_memory", "Use other limits than 4096 to 6144 MB", t))
-        .child(bloodui.div().gap(12.0).child(setting(state, "min_ram_mb", "Minimum (MB)", "4096", 150.0, t)).child(setting(state, "max_ram_mb", "Maximum (MB)", "6144", 150.0, t))
-            .child(setting(state, "perm_gen_mb", "PermGen (MB)", "128", 150.0, t))))
+        .child(bloodui.div().gap(12.0).child(setting(state, "min_ram_mb", "Minimum (MB)", "4096", 150.0, t)).child(setting(state, "max_ram_mb", "Maximum (MB)", "6144", 150.0, t))))
     let java = panel("Java", t).child(toggle(state, "override_java_location", "Use another Java than the launcher's", t)).child(bloodui.div().items_end().gap(8.0).child(setting(state, "java_path", "Path to java", "", wide - 110.0, t)).child(browse(state, "java_path", t)))
         .child(toggle(state, "override_java_args", "Add Java arguments", t)).child(setting(state, "jvm_args", "Arguments", "-XX:+UseG1GC", wide, t))
     page = page.child(java)

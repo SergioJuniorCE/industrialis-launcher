@@ -63,6 +63,7 @@ fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeToken
         if state.settings.window_material != .Opaque { looks = looks.child(button("window.clearer", "Clearer", t)).child(button("window.solider", "More solid", t)).child(sentence("${state.settings.window_tint_opacity}%", muted)) }
         window = window.child(looks).child(sentence("Frosted glass and Mica need Windows 11 22H2 or later.", muted))
     }
+    page = page.child(panel("Setup", t).child(sentence("Goes through the first questions again and makes another instance. The ones you have stay as they are.", muted)).child(bloodui.div().child(button("setup.open", if state.setup.done || state.setup.play.is_empty() { "Run setup again" } else { "Continue the setup" }, t))))
     page = page.child(themes)
     if state.hex_on() { page = page.child(hex_controls(state, t)) }
     page.child(launcher_update(state, t)).child(google_drive(state, width, t)).child(java).child(window).child(keys.child(bloodui.div().child(button("slot.reset", "Back to the usual keys", t))))

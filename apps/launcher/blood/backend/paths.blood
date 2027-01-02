@@ -31,6 +31,7 @@ pub fn LauncherPaths.settings_path(p: LauncherPaths, id: str) -> str { std.path.
 pub fn LauncherPaths.groups_path(p: LauncherPaths) -> str { std.path.join(p.instances_dir(), "instgroups.json") }
 pub fn LauncherPaths.workspace_path(p: LauncherPaths) -> str { std.path.join(p.base, "launcher-workspace.json") }
 pub fn LauncherPaths.launcher_settings_path(p: LauncherPaths) -> str { std.path.join(p.base, "launcher-settings.json") }
+pub fn LauncherPaths.setup_path(p: LauncherPaths) -> str { std.path.join(p.base, "setup.json") }
 pub fn LauncherPaths.instance_sync_path(p: LauncherPaths) -> str { std.path.join(p.base, "instance-sync.json") }
 pub fn LauncherPaths.config_profiles_path(p: LauncherPaths) -> str { std.path.join(p.base, "config-profiles.json") }
 /// Pictures instances can use.

@@ -1,13 +1,13 @@
 namespace industrialis.app
 
 @derive(Copy, Eq)
-pub enum Tab { Home, Instances, Install, Prism, Accounts, Preferences, Settings, Mods, FindMods, Packs, Files, Profiles, Backups, Log, Tasks, FindThemes, EditTheme, Changelog }
+pub enum Tab { Setup, Home, Instances, Install, Prism, Accounts, Preferences, Settings, Mods, FindMods, Packs, Files, Profiles, Backups, Log, Tasks, FindThemes, EditTheme, Changelog }
 
 @derive(Copy, Eq)
 pub enum GameStatus { Starting, Running, Stopping, Updating }
 
 @derive(Eq)
-pub enum Action { Play { id: str }, Stop { id: str }, ListVersions, Install { version: str, name: str, group: str, profile: str, tweaks: Vec<industrialis.backend.ConfigEdit> }, ListReleases { channel: industrialis.core.UpdateChannel }, UndoProfile, Change { id: str, version: str, reinstall: bool, beside: bool, dropped: Vec<str> }, Compare { id: str, version: str }, AddAccount { name: str }, DefaultAccount { id: str }, RemoveAccount { id: str }, SignIn, OpenPage { url: str }, CheckUpdate { channel: industrialis.core.UpdateChannel }, UseChannel { channel: industrialis.core.UpdateChannel }, GetUpdate { update: industrialis.backend.LauncherUpdate }, RunInstaller { path: str, dir: str },
+pub enum Action { SetUp { version: str }, FinishSetup { setup: industrialis.backend.Setup, version: str, memory_mb: u64 }, AskServer { address: str }, ReadWorld { path: str }, FindOptions { dir: str }, Play { id: str }, Stop { id: str }, ListVersions, Install { version: str, name: str, group: str, profile: str, tweaks: Vec<industrialis.backend.ConfigEdit> }, ListReleases { channel: industrialis.core.UpdateChannel }, UndoProfile, Change { id: str, version: str, reinstall: bool, beside: bool, dropped: Vec<str> }, Compare { id: str, version: str }, AddAccount { name: str }, DefaultAccount { id: str }, RemoveAccount { id: str }, SignIn, OpenPage { url: str }, CheckUpdate { channel: industrialis.core.UpdateChannel }, UseChannel { channel: industrialis.core.UpdateChannel }, GetUpdate { update: industrialis.backend.LauncherUpdate }, RunInstaller { path: str, dir: str },
     Cloud { step: CloudStep }, DisconnectDrive, SaveCloudLimit { limit: u64 },
     ListMods { id: str }, SetMod { id: str, identity: str, enabled: bool }, AddMod { id: str, paths: Vec<str> }, RemoveMod { id: str, filename: str }, OpenMods { id: str }, SearchMods { id: str, query: str }, GetMod { id: str, project: str }, GetAddon { id: str, name: str },
     ListPacks { id: str }, AddPack { id: str, paths: Vec<str> }, RemovePack { id: str, name: str }, OpenPacks { id: str }, ListFiles { id: str, dir: str }, FindFiles { id: str, dir: str, wanted: str }, OpenGameFolder { id: str, dir: str }, OpenGameFile { id: str, path: str }, SaveFile { id: str, path: str }, UseFile { id: str, path: str, step: FileStep },
@@ -16,6 +16,10 @@ pub enum Action { Play { id: str }, Stop { id: str }, ListVersions, Install { ve
     CheckVersions, CopyInstance { id: str, name: str }, DeleteInstance { id: str }, Group { change: industrialis.backend.GroupChange }, Look { change: industrialis.backend.WorkspaceChange },
     ListPrism { dir: str }, ImportPrism { dir: str, folder: str }, UseTheme { id: str }, UseJava { path: str }, FindJava, UseSlots { slots: Vec<Option<str>> },
     SearchThemes { query: str }, GetThemes { extension: industrialis.backend.ThemeExtension }, SaveThemes { themes: Vec<std.json.Value> }, SaveTheme { id: str, name: str, colors: industrialis.core.ThemeTokens }, DeleteTheme { id: str }, SaveWindow { window: industrialis.core.LauncherWindowSettings }, SaveHex { hex: industrialis.core.HexSettings }, SaveMaterial { material: industrialis.core.WindowMaterial, opacity: u64 }, OpenLauncherFolder }
+
+/// What comes after the answers of the setup are applied.
+@derive(Copy, Eq)
+pub enum SetupEnd { No, Library, Play }
 
 /// What the menu of a file does with it outside the launcher.
 @derive(Copy, Eq)
@@ -55,7 +59,7 @@ pub const SIGN_IN: str = "?sign-in"
 /// And for Google Drive.
 pub const CLOUD: str = "?cloud"
 
-pub enum News { Releases { channel: industrialis.core.UpdateChannel, found: Vec<industrialis.backend.ReleaseNote> }, Drive { account: industrialis.backend.DriveAccount }, Cloud { id: str, found: Vec<industrialis.backend.CloudBackup> }, Line { text: str }, Started, Code { code: industrialis.backend.SignInCode }, Update { channel: industrialis.core.UpdateChannel, found: industrialis.backend.UpdateCheck }, Installer { path: str }, Quit, Versions { found: Vec<industrialis.backend.PackVersion> }, Javas { found: Vec<industrialis.backend.JavaInfo> }, Mods { id: str, query: str, found: industrialis.backend.ModCatalog }, Modernity { id: str, found: industrialis.backend.Modernity }, Themes { query: str, found: Vec<industrialis.backend.ThemeExtension> }, GotThemes { themes: Vec<std.json.Value> }, Compared { preview: industrialis.backend.UpdatePreview }, Ended { problem: Option<str> } }
+pub enum News { Server { address: str, found: industrialis.backend.ServerInfo }, World { found: industrialis.backend.WorldInfo }, Releases { channel: industrialis.core.UpdateChannel, found: Vec<industrialis.backend.ReleaseNote> }, Drive { account: industrialis.backend.DriveAccount }, Cloud { id: str, found: Vec<industrialis.backend.CloudBackup> }, Line { text: str }, Started, Code { code: industrialis.backend.SignInCode }, Update { channel: industrialis.core.UpdateChannel, found: industrialis.backend.UpdateCheck }, Installer { path: str }, Quit, Versions { found: Vec<industrialis.backend.PackVersion> }, Javas { found: Vec<industrialis.backend.JavaInfo> }, Mods { id: str, query: str, found: industrialis.backend.ModCatalog }, Modernity { id: str, found: industrialis.backend.Modernity }, Themes { query: str, found: Vec<industrialis.backend.ThemeExtension> }, GotThemes { themes: Vec<std.json.Value> }, Compared { preview: industrialis.backend.UpdatePreview }, Ended { problem: Option<str> } }
 
 /// Something installed, changed, copied or deleted since the launcher was started.
 pub struct Task {
@@ -113,6 +117,17 @@ pub struct LauncherState {
     pub signing_in: bool = false
     /// The instance that starts once there's an account to play it with, or empty.
     pub play_next: str = ""
+    /// What a new player answered so far.
+    pub setup: industrialis.backend.Setup = industrialis.backend.Setup {}
+    /// Waits for the download when it's still going.
+    pub setup_ending: SetupEnd = .No
+    pub setup_note: str = ""
+    /// All versions are listed to choose from.
+    pub setup_versions: bool = false
+    /// The answer of the server the setup is for.
+    pub server: Option<industrialis.backend.ServerInfo> = .None
+    /// How much memory the computer has, or 0.
+    pub computer_mb: u64 = 0
     /// While Microsoft waits for the player to type it in.
     pub sign_in_code: Option<industrialis.backend.SignInCode> = .None
     /// Whether it is on the clipboard.
@@ -267,9 +282,6 @@ fn LauncherState.open_log(mut state: LauncherState, id: str) {
     state.go(.Log)
 }
 
-/// The home screen leads through setting up: without an instance, and until a sign-in begun there is over.
-fn LauncherState.is_new(state: LauncherState) -> bool { state.library.instances.is_empty() || (state.accounts.is_empty() && state.signing_in) }
-
 /// The newest finished version, or empty before the list is here.
 fn LauncherState.newest(state: LauncherState) -> str {
     for entry in state.versions { if entry.stable { return entry.version.clone() } }
@@ -386,13 +398,6 @@ pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
             state.open_log(state.editing.clone())
         }
         "install.open" => state.open_versions("")
-        "install.newest" => {
-            if state.install_busy { return false }
-            let version = state.newest()
-            if version.is_empty() { state.open_versions(""); return true }
-            state.target = ""
-            state.begin_install(.Install { version, name: "", group: "", profile: "", tweaks: [] })
-        }
         "home.update" => {
             if state.selected >= count || !state.can_update(state.library.instances[state.selected]) { return false }
             state.open_versions(state.library.instances[state.selected].id.clone())
@@ -637,7 +642,8 @@ priv fn LauncherState.task_title(state: LauncherState, action: Action) -> Option
     let name = state.target.clone()
     for info in state.library.instances { if info.id == state.target { name = info.display_name() } }
     match action {
-        .Install { version, .. } => .Some("Installing GT New Horizons $version")
+        .Install { version, .. } | .SetUp { version } => .Some("Installing GT New Horizons $version")
+        .FinishSetup { .. } => .Some("Setting up $name")
         .Change { version, reinstall, beside, .. } => .Some(if beside { "Installing $version beside $name" } else if reinstall { "Reinstalling $name" } else { "Changing $name to $version" })
         .Compare { version, .. } => .Some("Comparing $name with $version")
         .ImportPrism { folder, .. } => .Some("Importing $folder from Prism")
@@ -692,6 +698,7 @@ pub fn LauncherState.hear(mut state: LauncherState, event: TaskEvent) {
             if event.id == INSTALL { state.log_task(text) }
             if event.id == INSTALL && state.games.lookup(state.target) == .Some(.Updating) { state.notes.insert(state.target.clone(), text.clone()) }
         }
+        .Server { .. } | .World { .. } => state.hear_setup(event.news)
         .Javas { found } => { state.javas = found.clone(); state.java_note = if found.is_empty() { "No Java was found." } else { "" } }
         // An answer to an earlier question comes too late.
         .Mods { id, query, found } => { if id == state.editing && query == state.catalog_query { state.catalog = found.clone() } }
@@ -738,6 +745,7 @@ pub fn LauncherState.hear(mut state: LauncherState, event: TaskEvent) {
                 }
             }
             if event.id == THEMES_SEARCH { state.extension_busy = false }
+            if event.id == INSTALL && state.doing == "Setting up" && state.tab == .Setup { state.doing = ""; state.setup_ended(problem) }
             if event.id == LAUNCHER_UPDATE { state.update_busy = state.installer_next; state.installer_next = false }
             if event.id == SIGN_IN { state.signing_in = false; state.sign_in_code = .None; if problem is .None { state.account_note = "" } }
             if event.id == CLOUD {

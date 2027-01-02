@@ -1,0 +1,131 @@
+namespace industrialis.backend
+
+const MANIFEST_284: str = "$MANIFESTS/2.8.4.json"
+
+priv fn releases() -> http.ClientStubConfig {
+    web(Map.new()).with_route(http.StubRoute.text(.Get, .Url { url: VERSIONS_URL }, 200u16, r#"{"2.9.3":{"title":"Stable release"},"2.9.0-beta-1":{"title":"Beta release"},"2.8.4":{"title":"Stable release"}}"#))
+        .with_route(http.StubRoute.text(.Get, .Url { url: "$MANIFESTS/2.9.3.json" }, 200u16, r#"{"mods":{"gt5-unofficial":{"version_tag":"5.09.54.279"}}}"#))
+        .with_route(http.StubRoute.text(.Get, .Url { url: MANIFEST_284 }, 200u16, r#"{"github_mods":{"GT5-Unofficial":{"version":"5.09.51.482"}}}"#))
+}
+
+test "a pack version is told by its GregTech" {
+    provide { http.Client.Stub(releases()) } {
+        assert pack_with_gregtech("5.09.54.279") == "2.9.3" && pack_with_gregtech("5.09.51.482") == "2.8.4" && pack_with_gregtech("5.09.54.280").is_empty()
+    }
+}
+
+test "a server's answer is read once all of it is there" {
+    let expected: Vec<u8> = [12, 0, 5, 6, 97, 46, 116, 101, 115, 116, 0x63, 0xDD, 1, 1, 0]
+    assert status_request("a.test", 25565u16).view_of().to_vec() == expected
+    let text = "{\"players\":{\"online\":3},\"description\":\"${"x".repeat(200)}\"}"
+    let body = std.bytes.Bytes.new()
+    push_short(mut body, 0)
+    push_short(mut body, text.len())
+    body.push_str(text)
+    let raw = std.bytes.Bytes.new()
+    push_short(mut raw, body.len())
+    raw.push_bytes(body.view_of())
+    for end in 0..raw.len() { assert status_in(raw.view_of()[0..end]) is .None }
+    let .Some(doc) = status_in(raw.view_of()) else { assert false; return }
+    let .Some(players) = doc.get_view("players") else { assert false; return }
+    assert number_at(players, "online") == .Some(3u64)
+}
+
+/// A world with a mod list, a list of numbers before it and a name.
+priv fn level(name: str, gregtech: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(10)
+    push_nbt(mut out, "")
+    out.push_byte(10); push_nbt(mut out, "FML")
+    out.push_byte(11); push_nbt(mut out, "Ids"); out.push_u32_be(2); out.push_u32_be(7); out.push_u32_be(8)
+    out.push_byte(9); push_nbt(mut out, "ModList"); out.push_byte(10); out.push_u32_be(2)
+    for (id, version) in [("mcp", "9.05"), ("gregtech", gregtech.clone())] {
+        out.push_byte(8); push_nbt(mut out, "ModVersion"); push_nbt(mut out, version)
+        out.push_byte(8); push_nbt(mut out, "ModId"); push_nbt(mut out, id)
+        out.push_byte(0)
+    }
+    out.push_byte(0)
+    out.push_byte(10); push_nbt(mut out, "Data"); out.push_byte(8); push_nbt(mut out, "LevelName"); push_nbt(mut out, name); out.push_byte(0)
+    out.push_byte(0)
+    std.compress.gzip.compress(out.view_of())
+}
+
+priv fn write_raw(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder_above(path))?
+    std.sys.Fs.write(path, bytes)?
+}
+
+test "a world is read and copied from a folder or a backup, and the original stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(releases()) } {
+        let data = level("My base", "5.09.51.482")
+        write_raw("/w/saves/Base/level.dat", data)?
+        put("/w/saves/Base/region/r.0.0.mca", "blocks")?
+        let found = read_world("/w/saves/Base")?
+        assert found == WorldInfo { path: "/w/saves/Base", name: "My base", version: "2.8.4" }
+        assert (try read_world("/w/saves")) is .Err(wrong) && wrong.message.contains("no world")
+
+        let backup = zip.Archive.new()
+        // The worlds of other mods have such a file too, further down.
+        backup.put("saves/Old one/data/x/level.dat", data.view_of(), .Deflated)?
+        backup.put("saves/Old one/level.dat", data.view_of(), .Deflated)?
+        backup.put("saves/Old one/region/r.0.0.mca", std.bytes.of_str("old").view_of(), .Deflated)?
+        write_raw("/w/backup.ZIP", backup.to_bytes())?
+        assert read_world("/w/backup.ZIP")?.version == "2.8.4"
+        write_raw("/w/other.zip", zipped([("a.txt", "a")])?)?
+        assert (try read_world("/w/other.zip")) is .Err(_)
+        // Zipped without its folder.
+        let bare = zip.Archive.new()
+        bare.put("level.dat", data.view_of(), .Deflated)?
+        write_raw("/w/Flat.zip", bare.to_bytes())?
+
+        put("/p/instances/a/mmc-pack.json", "{}")?
+        let saves = "/p/instances/a/.minecraft/saves"
+        assert copy_world(profile(), "a", "/w/saves/Base")? == "Base" && copy_world(profile(), "a", "/w/saves/Base")? == "Base-2"
+        assert copy_world(profile(), "a", "/w/backup.ZIP")? == "Old one" && copy_world(profile(), "a", "/w/Flat.zip")? == "Flat"
+        assert text_of("$saves/Base-2/region/r.0.0.mca") == "blocks" && text_of("$saves/Old one/region/r.0.0.mca") == "old" && is_file("$saves/Flat/level.dat")
+        assert is_file("/w/saves/Base/level.dat") && kind_of("/p/instances/a/.world-import") is .None
+    }
+}
+
+test "the answers are kept, and applied to the installed game" {
+    provide { std.sys.Host, Kernel } {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, std.tasks.PoolTasks, LaunchLog.Silent, http.Client.Stub(releases()) } {
+            let paths = profile()
+            assert load_setup(paths)? is .None
+            let setup = Setup { step: "ready", play: "both", server: "a.test", place: "b.test:1", world: "/w/Base", version: "2.9.3", options: "/o/options.txt", id: "a", memory_mb: 8192, tweaks: [ConfigEdit { file: "config/a.cfg", key: "k", value: "2" }] }
+            save_setup(paths, setup)?
+            assert load_setup(paths)? == .Some(setup.clone())
+
+            put("/p/instances/a/mmc-pack.json", "{}")?
+            put("/p/instances/a/instance.json", r#"{"name":"GTNH 2.9.3","pack_version":"2.9.3"}"#)?
+            put("/p/instances/a/.minecraft/config/a.cfg", "I:k=1\n")?
+            put("/o/options.txt", "key_key.attack:-100\n")?
+            write_raw("/w/Base/level.dat", level("Base", "1"))?
+            finish_setup(paths, setup, "2.9.3", 8192)?
+            let game = "/p/instances/a/.minecraft"
+            let made = load_instance(paths, "a")?.settings
+            // Both ways to play start at the main menu, and tweaks are only for new worlds.
+            assert made.override_memory && made.max_ram_mb == 8192 && made.min_ram_mb == 4096 && !made.join_server_on_launch
+            assert text_of("$game/config/a.cfg") == "I:k=1\n" && text_of("$game/options.txt").contains("attack") && text_of("$game/servers.dat").contains("a.test") && is_file("$game/saves/Base/level.dat")
+
+            setup.play = "server"
+            finish_setup(paths, setup, "2.9.3", 6144)?
+            made = load_instance(paths, "a")?.settings
+            assert !made.override_memory && made.join_server_on_launch && made.join_server_address == "b.test:1" && kind_of("$game/saves/Base-2") is .None
+            setup.play = "single"
+            setup.world = ""
+            finish_setup(paths, setup, "2.9.3", 6144)?
+            assert text_of("$game/config/a.cfg") == "I:k=2\n" && !load_instance(paths, "a")?.settings.join_server_on_launch
+            setup.id = "gone"
+            assert (try finish_setup(paths, setup, "2.9.3", 6144)) is .Err(_)
+
+            put("/new/.minecraft/options.txt", "version:3465\n")?
+            assert find_options("/o")? == "/o/options.txt" && (try find_options("/new")) is .Err(newer) && newer.message.contains("newer Minecraft") && (try find_options("/w")) is .Err(_)
+        }
+    }
+}
+
+test "the game gets memory that suits the computer" {
+    assert suggested_memory_mb(0) == 6144 && suggested_memory_mb(8192) == 4096 && suggested_memory_mb(16384) == 6144 && suggested_memory_mb(32768) == 8192
+    provide { std.sys.Host, Kernel } { assert computer_memory_mb() > 1024 }
+}

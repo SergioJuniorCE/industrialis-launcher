@@ -1,0 +1,164 @@
+/// Brings a player's own world into an instance. The world is copied; nothing here writes to where it came from.
+namespace industrialis.backend
+
+@derive(Eq)
+pub struct WorldInfo {
+    /// What the player picked: the world's folder, or a ZIP with it inside.
+    pub path: str
+    pub name: str
+    /// The pack version it was last played with, or empty when that can't be told.
+    pub version: str = ""
+}
+
+pub fn read_world(raw: str) -> WorldInfo needs { http.Client, std.sys.Fs } fails { BackendError } {
+    let path = if std.os.windows() { raw.replace("\\", "/") } else { raw.clone() }
+    let level = if is_zip(path) { zipped_level(path)?.1 } else {
+        let file = std.path.join(path, "level.dat")
+        if !is_file(file) { fail BackendError { message: "There is no world in that folder. Choose the folder with level.dat in it. Worlds are in the game's saves folder." } }
+        read_bytes(file)?
+    }
+    let plain = std.compress.gzip.decompress(level.view_of(), 64 * MB) catch { _ => fail BackendError { message: "The world's level.dat can't be read." } }
+    let (name, mods) = level_facts(plain.view_of())
+    let version = ""
+    for (id, built) in mods { if id == "gregtech" { version = pack_with_gregtech(built) } }
+    WorldInfo { path: path.clone(), name: if name.is_empty() { world_folder(path)? } else { name }, version }
+}
+
+/// Puts the world among the instance's own and returns the name of its folder.
+pub fn copy_world(paths: LauncherPaths, id: str, path: str) -> str needs { std.sys.Fs, std.sys.Clock, LaunchLog, std.tasks.Tasks } fails { BackendError } {
+    let work = std.path.join(paths.instance_dir(id), ".world-import")
+    clear_dir(work)?
+    defer { let _ = try clear_dir(work) }
+    std.sys.Fs.make_dir_all(work) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $work." } }
+    let made = std.path.join(work, "world")
+    if is_zip(path) {
+        let unpacked = std.path.join(work, "zip")
+        unpack(path, unpacked)?
+        let inside = zipped_level(path)?.0
+        move_path(if inside.is_empty() { unpacked } else { std.path.join(unpacked, inside) }, made)?
+    } else {
+        let files: Vec<(str, str)> = []
+        plan_copy(path, made, mut files)?
+        copy_all(files, true, "Copying the world…")?
+    }
+    let saves = std.path.join(paths.instance_dir(id), ".minecraft/saves")
+    std.sys.Fs.make_dir_all(saves) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $saves." } }
+    let wanted = world_folder(path)?
+    let name = wanted.clone()
+    let n: u64 = 2
+    while kind_of(std.path.join(saves, name)) is .Some(_) { name = "$wanted-$n"; n += 1 }
+    move_path(made, std.path.join(saves, name))?
+    name
+}
+
+priv fn is_zip(path: str) -> bool { path.lower().ends_with(".zip") }
+
+/// The name of the folder the world is in, or of the ZIP when it has none.
+priv fn world_folder(path: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    let parts = [part.clone() for part in (if is_zip(path) { zipped_level(path)?.0 } else { path.clone() }).split("/") if !part.is_empty()]
+    if parts.is_empty() { parts = path[0..path.len() - 4].clone().split("/") }
+    parts[parts.len() - 1].clone()
+}
+
+/// The folder of the world in a ZIP, and its `level.dat`. In a backup that's some folders down.
+priv fn zipped_level(archive: str) -> (str, Vec<u8>) needs { std.sys.Fs } fails { BackendError } {
+    let opened: Option<std.os.Fd> = try { std.sys.Fs.open(archive, .Read)? }
+    let .Some(file) = move opened else { fail BackendError { message: "Could not read $archive." } }
+    defer std.sys.Fs.close_quiet(move file)
+    let size = std.sys.Fs.size(file) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not read $archive." } }
+    let (table_at, table) = read_table(file, size) catch { _ => fail BackendError { message: "That ZIP can't be read. Unpack it and choose the world's folder." } }
+    let entries = table_entries(table, table_at) catch { _ => fail BackendError { message: "That ZIP can't be read. Unpack it and choose the world's folder." } }
+    let best: Option<(u64, str)> = .None
+    for i in 0..entries.len() {
+        let at = entries[i].from
+        let length = std.bytes.load_u16_le(table.view_of(), at + 28).to_u64()
+        let name = std.text.from_utf8_lossy(table.view_of()[at + 46..at + 46 + length]).replace("\\", "/")
+        if name != "level.dat" && !name.ends_with("/level.dat") { continue }
+        if best is .Some(known) { if known.1.split("/").len() <= name.split("/").len() { continue } }
+        best = .Some((i, name))
+    }
+    let .Some((i, name)) = best else { fail BackendError { message: "There is no world in that ZIP." } }
+    let end = if i + 1 < entries.len() { entries[i + 1].offset } else { table_at }
+    let part = Part { from: entries[i].offset, to: end, first: i, last: i + 1 }
+    let small = small_archive(read_range(file, part.from, part.to)?, table, entries, part)
+    let options = zip.Options { max_entries: 1, max_entry_bytes: 64 * MB }
+    let read: Option<Vec<u8>> = try { zip.Archive.from_bytes_with(small.view_of(), options)?.bytes_at(0, options)? }
+    let .Some(level) = read else { fail BackendError { message: "The world's level.dat can't be read." } }
+    (if name.len() > 10 { name[0..name.len() - 10].clone() } else { "" }, level)
+}
+
+/// The world's name, and the mods it was last played with, each with its version.
+priv fn level_facts(raw: [u8]) -> (str, Vec<(str, str)>) {
+    let facts = LevelFacts {}
+    let from = std.bytes.Reader.new(raw)
+    // A damaged end leaves what came before.
+    let _ = facts.read(mut from, 10, "", 0)
+    (facts.name.clone(), facts.mods.clone())
+}
+
+priv struct LevelFacts { name: str = "", mods: Vec<(str, str)> = [], id: str = "", version: str = "" }
+
+/// Goes through one value of Minecraft's own format (NBT), named `name` and of the type `kind`.
+priv fn LevelFacts.read(mut facts: LevelFacts, mut from: std.bytes.Reader, kind: u8, name: str, depth: u64) -> Option<()> {
+    if depth > 128 { return .None }
+    match kind {
+        1 => from.skip(1)
+        2 => from.skip(2)
+        3 | 5 => from.skip(4)
+        4 | 6 => from.skip(8)
+        7 | 11 => {
+            let .Some(count) = from.u32_be() else { return .None }
+            from.skip(count.to_u64() * if kind == 7 { 1 } else { 4 })
+        }
+        8 => {
+            let .Some(text) = nbt_text(mut from) else { return .None }
+            match name { "LevelName" => { facts.name = text }, "ModId" => { facts.id = text }, "ModVersion" => { facts.version = text }, _ => {} }
+            .Some(())
+        }
+        9 => {
+            let .Some(inner) = from.u8() else { return .None }
+            let .Some(count) = from.u32_be() else { return .None }
+            // An empty list says it holds nothing.
+            if inner == 0 { return .Some(()) }
+            for _ in 0..count.to_u64() { if facts.read(mut from, inner, "", depth + 1) is .None { return .None } }
+            .Some(())
+        }
+        10 => {
+            facts.id = ""
+            facts.version = ""
+            loop {
+                let .Some(inner) = from.u8() else { return .None }
+                if inner == 0 { break }
+                let .Some(key) = nbt_text(mut from) else { return .None }
+                if facts.read(mut from, inner, key, depth + 1) is .None { return .None }
+            }
+            if !facts.id.is_empty() { facts.mods.push((facts.id.clone(), facts.version.clone())); facts.id = "" }
+            .Some(())
+        }
+        _ => .None
+    }
+}
+
+priv fn nbt_text(mut from: std.bytes.Reader) -> Option<str> {
+    let .Some(length) = from.u16_be() else { return .None }
+    let .Some(text) = from.take(length.to_u64()) else { return .None }
+    .Some(std.text.from_utf8_lossy(text))
+}
+
+/// The game's own list of servers, with one in it.
+priv fn server_list(address: str) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(10)
+    push_nbt(mut out, "")
+    out.push_byte(9)
+    push_nbt(mut out, "servers")
+    out.push_byte(10)
+    out.push_u32_be(1)
+    for (key, value) in [("name", address.clone()), ("ip", address.clone())] { out.push_byte(8); push_nbt(mut out, key); push_nbt(mut out, value) }
+    // The end of the server, and of everything.
+    out.push_byte(0)
+    out.push_byte(0)
+    out.into_vec()
+}
+
+priv fn push_nbt(mut out: std.bytes.Bytes, text: str) { out.push_u16_be(text.len().to_u16()); out.push_str(text) }

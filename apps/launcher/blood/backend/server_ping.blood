@@ -1,0 +1,139 @@
+/// Asks a Minecraft server what it runs, the way the game's own server list does.
+namespace industrialis.backend
+
+const MANIFESTS: str = "https://raw.githubusercontent.com/GTNewHorizons/DreamAssemblerXXL/master/releases/manifests"
+const STATUS_LIMIT: u64 = 2 * MB
+
+@derive(Eq)
+pub struct ServerInfo {
+    /// Where it was found, when the address only leads there.
+    pub place: str = ""
+    pub players: u64 = 0
+    pub room: u64 = 0
+    /// The pack version, or empty when it couldn't be told.
+    pub version: str = ""
+    /// The ids of its mods that aren't in the pack. Which of them players need too, it doesn't say.
+    pub extra: Vec<str> = []
+}
+
+pub fn ask_server(address: str) -> ServerInfo needs { http.Client, SafeWeb, std.sys.Net, std.sys.Dns, std.sys.Clock } fails { BackendError } {
+    let (host, typed) = server_place(address)?
+    let (name, port) = (host.clone(), typed ?? 25565u16)
+    let literal: Option<std.sys.IpAddr> = try { std.sys.IpAddr.parse(host)? }
+    let info = ServerInfo {}
+    if typed is .None && literal is .None && host.contains(".") {
+        if service_record(host) is .Some(found) { name = found.0.clone(); port = found.1; info.place = "$name:$port" }
+    }
+    let .Some(doc) = ask_status(name, port) else { fail BackendError { message: "No answer from $address. Check the address, and that the server is on." } }
+    if doc.get_view("players") is .Some(players) { info.players = number_at(players, "online") ?? 0; info.room = number_at(players, "max") ?? 0 }
+    let mods: Vec<(str, str)> = []
+    if doc.get_view("modinfo") is .Some(list) { for entry in items_of(list, "modList") { mods.push((text_at(entry, ["modid"]) ?? "", text_at(entry, ["version"]) ?? "")) } }
+    for (id, version) in mods { if id == "gregtech" { info.version = pack_with_gregtech(version) } }
+    if info.version.starts_with("2.9.") { info.extra = [id.clone() for (id, _) in mods if !id.is_empty() && !in_pack(id)] }
+    info
+}
+
+/// A name can lead to a server somewhere else, and the game follows that too. Nothing in Blood asks for these records, so
+/// Cloudflare's resolver does.
+priv fn service_record(host: str) -> Option<(str, u16)> needs { SafeWeb } {
+    let asked = try SafeWeb.ask([("url", "https://cloudflare-dns.com/dns-query?type=SRV&name=_minecraft._tcp.$host"), ("header", "accept: application/dns-json"), ("retry", "0"), ("connect-timeout", "5")])
+    let .Ok(answer) = asked else { return .None }
+    for entry in items_of(answer.body, "Answer") {
+        // Priority, weight, port and host.
+        let parts = (text_at(entry, ["data"]) ?? "").split(" ")
+        if parts.len() != 4 { continue }
+        let port = std.text.parse_u64(parts[2]) ?? 0
+        let name = if parts[3].ends_with(".") { parts[3][0..parts[3].len() - 1].clone() } else { parts[3].clone() }
+        if port > 0 && port < 65536 && !name.is_empty() { return .Some((name, port.to_u16())) }
+    }
+    .None
+}
+
+priv fn ask_status(host: str, port: u16) -> Option<std.json.Value> needs { std.sys.Net, std.sys.Dns, std.sys.Clock } {
+    let found: Option<Vec<str>> = if host.contains(":") { .Some([host.clone()]) } else { try { std.sys.Dns.resolve(host)? } }
+    for ip in found ?? [] {
+        let parsed: Option<std.sys.IpAddr> = try { std.sys.IpAddr.parse(ip)? }
+        let .Some(known) = parsed else { continue }
+        let to: std.sys.SocketAddr = match known { .V4(v4) => .V4 { ip: v4, port }, .V6(v6) => .V6 { ip: v6, port, scope_id: 0u32 } }
+        let opened: Option<std.os.Fd> = try { std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 5, nsec: 0 }))? }
+        let .Some(line) = move opened else { continue }
+        defer std.sys.Net.close_quiet(move line)
+        let sent: Option<()> = try { std.sys.Net.send(line, status_request(host, port).view_of())?; std.sys.Net.set_nonblocking(line, true)? }
+        if sent is .None { continue }
+        let raw = std.bytes.Bytes.new()
+        let until = now_ms() + 8000
+        while now_ms() < until && raw.len() < STATUS_LIMIT {
+            let got: Option<u64> = try { std.sys.Net.recv_upto(line, mut raw, 65536)? }
+            if status_in(raw.view_of()) is .Some(doc) { return .Some(doc) }
+            if got == .Some(0u64) { break }
+            if got is .None { std.sys.Clock.sleep(std.time.Duration { ns: 20000000 }) }
+        }
+    }
+    .None
+}
+
+/// Lengths are written seven bits at a time.
+priv fn push_short(mut out: std.bytes.Bytes, n: u64) {
+    let left = n
+    while left > 127 { out.push_byte((left % 128 + 128).to_u8()); left = left / 128 }
+    out.push_byte(left.to_u8())
+}
+
+priv fn read_short(mut from: std.bytes.Reader) -> Option<u64> {
+    let (n, unit): (u64, u64) = (0, 1)
+    for _ in 0..5 {
+        let .Some(b) = from.u8() else { return .None }
+        n += (b % 128).to_u64() * unit
+        if b < 128 { return .Some(n) }
+        unit = unit * 128
+    }
+    .None
+}
+
+/// Says hello as 1.7.10 (5), then asks for the status.
+priv fn status_request(host: str, port: u16) -> std.bytes.Bytes {
+    let hello = std.bytes.Bytes.new()
+    push_short(mut hello, 0)
+    push_short(mut hello, 5)
+    push_short(mut hello, host.len())
+    hello.push_str(host)
+    hello.push_u16_be(port)
+    push_short(mut hello, 1)
+    let out = std.bytes.Bytes.new()
+    push_short(mut out, hello.len())
+    out.push_bytes(hello.view_of())
+    push_short(mut out, 1)
+    push_short(mut out, 0)
+    out
+}
+
+/// The status, once all of it is there.
+priv fn status_in(raw: [u8]) -> Option<std.json.Value> {
+    let from = std.bytes.Reader.new(raw)
+    let _ = read_short(mut from)
+    if read_short(mut from) != .Some(0u64) { return .None }
+    let .Some(length) = read_short(mut from) else { return .None }
+    let .Some(text) = from.take(length) else { return .None }
+    let doc: Option<std.json.Value> = try { std.json.Value.parse(std.text.from_utf8_lossy(text))? }
+    doc
+}
+
+/// Every release of the pack has a GregTech version of its own, so that tells which one it is. Empty when none has it.
+/// shortcut: finds 2.8.4 and everything from 2.9.0 on, since older releases have no such list
+priv fn pack_with_gregtech(wanted: str) -> str needs { http.Client } {
+    let listed = try pack_versions()
+    let .Ok(versions) = listed else { return "" }
+    let stable = [entry.version.clone() for entry in versions if entry.stable]
+    let names = stable.slice(0, std.num.min(stable.len(), 16))
+    let asked = [http.ClientRequest.get("$MANIFESTS/$name.json").with_max_response_bytes(2 * MB) for name in names]
+    let answers = http.Client.execute_all(asked.view_of(), 8)
+    for i in 0..names.len() {
+        if answers[i] is .Ok(answer) {
+            let doc: Option<std.json.Value> = try { std.json.Value.parse(std.text.from_utf8_lossy(answer.body.view_of()))? }
+            let .Some(manifest) = doc else { continue }
+            let built = text_at(manifest, ["mods", "gt5-unofficial", "version_tag"]) ?? text_at(manifest, ["github_mods", "GT5-Unofficial", "version"]) ?? ""
+            if !built.is_empty() && built == wanted { return names[i].clone() }
+        }
+    }
+    ""
+}

@@ -1,0 +1,230 @@
+/// The screens of the setup. Each has one question, with the way on at the bottom.
+namespace industrialis.app
+
+const SETUP_FOOTER: f32 = 76.0
+
+fn setup(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let wide = std.num.min(width - 56.0, 760.0)
+    let step = state.setup_step()
+    let (title, about) = match step {
+        .Play => ("How do you want to play?", "You can change everything later.")
+        .Server => ("Your server", "Type its address. The launcher asks it which version of GTNH it runs.")
+        .World => ("Your world", "Start a new one, or bring one you already have.")
+        .Version => ("Version", if state.setup.on_server() { "A server only lets you in with its own version." } else { "The newest finished one is best for a new world." })
+        .Account => ("Who is playing?", "Sign in with the account that owns Minecraft, or pick a name to play offline.")
+        .Memory => ("Memory", "How much of the computer's memory the game may use. GTNH wants 4 to 6 GB. More isn't always faster.")
+        .Look => ("Look", "How the launcher looks. It changes as you click.")
+        .Keys => ("Keybinds and options", "Take them from a GTNH you already play, or start with the game's own.")
+        .Tweaks => ("Tweaks", "Small changes to the pack for your new world. Without any, it plays as its makers meant it.")
+        .Tips => ("Before you start", "A few things that save new players an evening.")
+        .Ready => ("Ready", "This is what you chose.")
+    }
+    let page = bloodui.div().flex_col().gap(12.0).px((width - wide) / 2.0).py(28.0)
+        .child(bloodui.div().items_center().justify_between().child(label(title, 30.0, .Bold, hex_color(t.foreground))).child(quiet_button("setup.skip", "Skip setup", t)))
+        .child(paragraph(about, hex_color(t.muted_foreground)))
+    for issue in state.library.issues { page = page.child(message(issue, hex_color(t.destructive), t)) }
+    match step {
+        .Play => page.child(answer("setup.play.single", "Single-player", "Your own world on this computer.", state.setup.play == "single", t))
+            .child(answer("setup.play.server", "Multiplayer", "On a server, with others.", state.setup.play == "server", t))
+            .child(answer("setup.play.both", "Both", "One game for your own world and a server.", state.setup.play == "both", t))
+            .child(bloodui.div().child(quiet_button("setup.prism", "I already play GTNH in Prism Launcher", t)))
+        .Server => server_step(state, page, wide, t)
+        .World => world_step(state, page, wide, t)
+        .Version => version_step(state, page, wide, t)
+        .Account => account_step(state, page, t)
+        .Memory => memory_step(state, page, wide, t)
+        .Look => look_step(state, page, wide, t)
+        .Keys => keys_step(state, page, t)
+        .Tweaks => page.child(tweak_panel(state.setup.tweaks, t))
+        .Tips => tips_step(state, page, t)
+        .Ready => ready_step(state, page, t)
+    }
+}
+
+/// A whole row to click.
+fn answer(id: str, name: str, about: str, chosen: bool, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let row = row_box(t).h(.Px(64.0)).id(bloodui.ElementId.new(id.clone())).cursor(.Pointer).hover(faded).child(two_lines(name, about, t))
+    if chosen { row.bg(tinted(hex_color(t.primary), hex_color(t.card))).border_color(hex_color(t.primary)).child(glyph("check", 16.0, hex_color(t.primary))) } else { row }
+}
+
+priv fn server_step(state: LauncherState, move page: bloodui.Div, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    page = page.child(bloodui.div().items_center().gap(8.0).child(text_field(state, SETUP_SERVER, "play.example.com", wide - 90.0, t)).child(button("setup.check", "Check", t)))
+    let typed = state.field_text(SETUP_SERVER).trim()
+    if typed.is_empty() { page = page.child(sentence("Don't know it yet? Go on without one, and add it in the game later.", muted)) }
+    if typed == state.setup.server {
+        if state.notes.lookup(SERVER_CHECK) is .Some(note) {
+            let asking = note == ASKING
+            page = page.child(message(note, hex_color(if asking { t.primary } else { t.destructive }), t))
+            if !asking { page = page.child(sentence("You can go on anyway, and choose its version yourself.", muted)) }
+        }
+        if state.server is .Some(found) {
+            let players = if found.room > 0 { ", ${found.players} of ${found.room} players" } else { "" }
+            let box = panel("It's online$players", t).child(sentence(if found.version.is_empty() { "It doesn't say which version of GTNH it runs. Ask its owner, and choose that version in a moment." } else { "It runs GTNH ${found.version}, so that's the version you get." }, hex_color(t.foreground)))
+            if !found.extra.is_empty() {
+                box = box.child(paragraph("These mods aren't in the pack: ${std.text.join(found.extra, ", ")}", muted))
+                    .child(paragraph("Many of those only run on the server. If it doesn't let you in, ask its owner which ones you need, and add them under Mods.", muted))
+            }
+            page = page.child(box)
+        }
+    }
+    if typed.is_empty() { return page }
+    if state.setup.in_world() { page.child(sentence("It will be in the game's Multiplayer list.", muted)) } else { page.child(checkbox("setup.join", "Join this server every time I press Play", state.setup.join, true, t)) }
+}
+
+priv fn world_step(state: LauncherState, move page: bloodui.Div, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let brought = !state.setup.world.is_empty()
+    page = page.child(answer("setup.world.new", "A new world", "You make it in the game, which opens at its main menu.", !brought, t))
+    let old = panel("A world I already have", t).child(sentence("It's copied. The original stays as it is.", muted))
+        .child(bloodui.div().gap(8.0).child(button("pick.$SETUP_WORLD", "Choose its folder", t)).child(button("pick.$SETUP_ZIP", "Choose a ZIP", t)))
+    if brought {
+        old = old.border_color(hex_color(t.primary)).child(label(state.setup.world_name, 14.0, .Semibold, hex_color(t.foreground))).child(sentence(clipped(state.setup.world, (wide / 7.0).to_u64()), muted))
+            .child(sentence(if state.setup.world_version.is_empty() { "It doesn't say which version of GTNH it was played with. Use the same one or a newer one." } else { "Last played with GTNH ${state.setup.world_version}." }, muted))
+    }
+    if state.notes.lookup(WORLD_CHECK) is .Some(note) { old = old.child(paragraph(note, hex_color(t.foreground))) }
+    page = page.child(old)
+    if brought { return page }
+    page.child(panel("How to make it", t)
+        .child(written("1", "In the game's menu, click Singleplayer, then Create New World.", t))
+        .child(written("2", "Give it a name. Keep Survival.", t))
+        .child(written("3", "Under More World Options, leave the world type as it is. The pack has chosen the terrain its ores are made for.", t))
+        .child(written("4", "Click Create New World. The first time takes a few minutes.", t)))
+}
+
+/// A line of a list, with its number.
+priv fn written(mark: str, text: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().gap(10.0).flex_shrink_0().child(bloodui.div().w(.Px(14.0)).flex_shrink_0().child(label(mark, 13.0, .Semibold, hex_color(t.primary)))).child(paragraph(text, hex_color(t.foreground)))
+}
+
+priv fn version_step(state: LauncherState, move page: bloodui.Div, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let wanted = state.setup_version()
+    if wanted.is_empty() { return page.child(message("The list of versions isn't here yet. Check your internet connection.", hex_color(t.border), t)) }
+    let why = if !state.setup.version.is_empty() { "You chose this one." } else if state.setup.on_server() && !state.setup.server_version.is_empty() { "The one ${state.setup.server} runs." } else { "The newest finished one." }
+    page = page.child(row_box(t).h(.Px(64.0)).border_color(hex_color(t.primary)).child(two_lines("GT New Horizons $wanted", why, t)).child(button("setup.versions", if state.setup_versions { "Close" } else { "Other version" }, t)))
+    if state.setup.on_server() && !state.setup.server.is_empty() && !state.setup.server_version.is_empty() && wanted != state.setup.server_version {
+        page = page.child(message("${state.setup.server} runs ${state.setup.server_version}. With $wanted it won't let you in.", hex_color(t.destructive), t))
+    } else if state.setup.on_server() && state.setup.server_version.is_empty() { page = page.child(message("Make sure this is the version the server runs.", hex_color(t.primary), t)) }
+    if state.world_is_newer() {
+        page = page.child(message("${state.setup.world_name} was last played with ${state.setup.world_version}, which is newer. Opening it with $wanted can break it. Your original stays safe.", hex_color(t.destructive), t))
+            .child(bloodui.div().child(button("setup.version.${state.setup.world_version}", "Use ${state.setup.world_version}", t)))
+    }
+    if state.setup_versions { page = options(page, [("setup.version.${entry.version}", entry.version.clone(), entry.version == wanted) for entry in state.versions if entry.stable], wide, t) }
+    page.child(sentence(if state.setup_installed() || state.install_busy { "${state.setup.installing} is ${if state.setup_installed() { "installed" } else { "downloading" }}.${if wanted != state.setup.installing { " It's changed to $wanted at the end." } else { "" }}" } else { "The download starts when you go on. You can keep answering meanwhile." }, muted))
+}
+
+priv fn account_step(state: LauncherState, move page: bloodui.Div, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    for account in state.accounts { page = page.child(done_step("${account.username}${if account.offline { ", offline" } else { "" }}", t)) }
+    page = page.child(microsoft(state, t))
+    if !state.signing_in {
+        page = page.child(panel(if state.accounts.is_empty() { "Or play offline" } else { "Add an offline name" }, t).child(sentence(if state.setup.on_server() { "Most servers only let in players who signed in with Microsoft." } else { "Up to 16 letters, numbers and underscores." }, hex_color(t.muted_foreground)))
+            .child(bloodui.div().items_center().gap(8.0).child(text_field(state, ACCOUNT_NAME, "Steve", 320.0, t)).child(button("account.add", "Use this name", t))))
+    }
+    if state.account_note.is_empty() { page } else { page.child(message(state.account_note, hex_color(t.destructive), t)) }
+}
+
+priv fn memory_step(state: LauncherState, move page: bloodui.Div, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let suits = industrialis.backend.suggested_memory_mb(state.computer_mb)
+    let rows = [("setup.memory.$mb", "${mb / 1024} GB${if mb == suits { ", suggested" } else { "" }}", mb == state.setup_memory()) for mb in memory_choices(state.computer_mb)]
+    page = options(page, rows, wide, t)
+    if state.computer_mb == 0 { page } else { page.child(sentence("This computer has ${(state.computer_mb + 512) / 1024} GB. The system and your browser need some of it too.", hex_color(t.muted_foreground))) }
+}
+
+priv fn look_step(state: LauncherState, move page: bloodui.Div, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let presets = state.settings.presets()
+    page = options(page, [("setup.dark", "Dark", !state.settings.light), ("setup.light", "Light", state.settings.light)], wide, t)
+    for i in 0..presets.len() { page = page.child(answer("theme.use.$i", presets[i].name, presets[i].description, presets[i].id == state.settings.theme_preset, t)) }
+    page
+}
+
+priv fn keys_step(state: LauncherState, move page: bloodui.Div, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let chosen = state.setup.options.clone()
+    page = page.child(answer("setup.options.none", "Start fresh", "The pack's own keys. You can change them in the game.", chosen.is_empty(), t))
+    let listed = false
+    for i in 0..state.prism.len() {
+        let item = state.prism[i]
+        if !item.gtnh || item.options.is_empty() { continue }
+        if item.options == chosen { listed = true }
+        page = page.child(answer("setup.options.$i", item.name, "In Prism Launcher", item.options == chosen, t))
+    }
+    if !chosen.is_empty() && !listed { page = page.child(row_box(t).border_color(hex_color(t.primary)).child(two_lines("From a folder", clipped(chosen, 100), t)).child(glyph("check", 16.0, hex_color(t.primary)))) }
+    if !state.setup_note.is_empty() { page = page.child(message(state.setup_note, hex_color(t.destructive), t)) }
+    page.child(bloodui.div().child(button("pick.$SETUP_OPTIONS", "Choose a .minecraft folder", t)))
+}
+
+priv fn tips_step(state: LauncherState, move page: bloodui.Div, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let box = panel("In the game", t)
+        .child(written("•", "The quest book is your guide. It explains each step, and its first chapters teach the basics.", t))
+        .child(written("•", "Point at an item and press R for how it's made, or U for what it's used in.", t))
+        .child(written("•", "Eat different foods. The same one again and again stops filling you up.", t))
+    page = page.child(box)
+    let launcher = panel("In the launcher", t).child(written("•", "The first start takes several minutes, and the window can look stuck. That's normal.", t))
+    if state.setup.in_world() { launcher = launcher.child(written("•", "Backups on the home screen shows the copies the game makes of your world.", t)) }
+    page.child(launcher.child(written("•", "If the game closes by itself, Log on the home screen says why.", t)))
+}
+
+priv fn ready_step(state: LauncherState, move page: bloodui.Div, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let setup = state.setup
+    let rows: Vec<(str, str)> = [("Version", "GT New Horizons ${state.setup_version()}")]
+    if setup.on_server() { rows.push(("Server", if setup.server.is_empty() { "None yet" } else if !setup.in_world() && setup.join { "${setup.server}, joined when you press Play" } else { "${setup.server}, in the Multiplayer list" })) }
+    if setup.in_world() { rows.push(("World", if setup.world.is_empty() { "A new one, made in the game" } else { "${setup.world_name}, copied" })) }
+    rows.push(("Player", if state.accounts.is_empty() { "Nobody yet. Play asks for one." } else { state.player_name() }))
+    rows.push(("Memory", "${state.setup_memory() / 1024} GB"))
+    if !setup.options.is_empty() { rows.push(("Keybinds", "From a GTNH you already play")) }
+    if setup.new_world() && !setup.tweaks.is_empty() { rows.push(("Tweaks", if setup.tweaks.len() == 1 { "1 change" } else { "${setup.tweaks.len()} changes" })) }
+    let box = panel("Your game", t)
+    for (name, value) in rows { box = box.child(bloodui.div().gap(12.0).child(bloodui.div().w(.Px(90.0)).flex_shrink_0().child(sentence(name, hex_color(t.muted_foreground)))).child(sentence(value, hex_color(t.foreground)))) }
+    page = page.child(box)
+    if state.world_is_newer() { page = page.child(message("${setup.world_name} was last played with ${setup.world_version}, which is newer than ${state.setup_version()}. Only the copy is at risk.", hex_color(t.destructive), t)) }
+    let note = state.notes.lookup(INSTALL)
+    if state.install_busy {
+        page = page.child(message(note ?? "Starting…", hex_color(t.primary), t))
+        if state.setup_ending != .No && !state.games.contains(setup.id) { page = page.child(bloodui.div().items_center().gap(12.0).child(sentence(if state.setup_ending == .Play { "The game starts by itself when this is done." } else { "The launcher opens when this is done." }, hex_color(t.foreground))).child(button("setup.later", "Wait, not yet", t))) }
+        return page
+    }
+    if note is .Some(problem) { page = page.child(message(problem, hex_color(t.destructive), t)) } else if state.setup_installed() { page = page.child(done_step("The game is installed", t)) }
+    if state.setup_installed() { page } else { page.child(bloodui.div().child(button("setup.retry", "Download the game", t))) }
+}
+
+/// The name of the account that plays.
+priv fn LauncherState.player_name(state: LauncherState) -> str {
+    let default = state.settings.account_id()
+    for account in state.accounts { if default == .Some(account.id.clone()) { return account.username.clone() } }
+    state.accounts[0].username.clone()
+}
+
+/// Back, how far it is, what's being downloaded, and the way on.
+fn setup_footer(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let wide = std.num.min(width - 56.0, 760.0)
+    let (at, count) = (state.setup_at(), state.setup_steps().len())
+    let last = at + 1 == count
+    let dots = bloodui.div().items_center().justify_center().gap(7.0)
+    for i in 0..count { dots = dots.child(bloodui.div().size(.Px(if i == at { 18.0 } else { 7.0 }), .Px(7.0)).rounded(3.5).bg(hex_color(if i <= at { t.primary } else { t.border }))) }
+    let middle = bloodui.div().flex_1().flex_col().items_center().gap(7.0).child(dots)
+    if state.install_busy && !last { middle = middle.child(label(clipped(state.notes.lookup(INSTALL) ?? "Starting the download…", 60), 12.0, .Normal, hex_color(t.muted_foreground))) }
+    let waiting = state.setup_ending != .No
+    let ways = footer_side().justify_end().gap(8.0)
+    if last && !waiting { ways = ways.child(button("setup.finish", "Open the launcher", t)).child(strong_button("setup.play", "Play", t)) }
+    // The first step goes on by choosing.
+    if !last && (at > 0 || !state.setup.play.is_empty()) { ways = ways.child(strong_button("setup.next", "Next", t)) }
+    let back = footer_side()
+    if at > 0 && !waiting { back = back.child(button("setup.back", "Back", t)) }
+    bloodui.div().items_center().justify_center().w(.Px(width)).h(.Px(SETUP_FOOTER)).flex_shrink_0().bg(state.glass(t.card))
+        .child(bloodui.div().items_center().w(.Px(wide)).child(back).child(middle).child(ways))
+}
+
+fn footer_side() -> bloodui.Div { bloodui.div().w(.Px(230.0)).flex_shrink_0() }
+
+fn strong_button(id: str, name: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().id(bloodui.ElementId.new(id.clone())).items_center().justify_center().px(22.0).h(.Px(34.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded)
+        .bg(hex_color(t.primary)).child(label(name, 13.0, .Bold, hex_color(t.primary_foreground)))
+}
+
+/// Microsoft's four squares.
+fn microsoft_logo() -> bloodui.Div {
+    bloodui.div().flex_col().gap(1.0).flex_shrink_0()
+        .child(bloodui.div().gap(1.0).child(logo_square(0xF25022)).child(logo_square(0x7FBA00))).child(bloodui.div().gap(1.0).child(logo_square(0x00A4EF)).child(logo_square(0xFFB900)))
+}
+
+fn logo_square(color: u32) -> bloodui.Div { bloodui.div().size(.Px(7.0), .Px(7.0)).bg(bloodui.rgb(color)) }

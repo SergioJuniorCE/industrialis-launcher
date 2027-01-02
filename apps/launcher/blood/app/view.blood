@@ -98,7 +98,7 @@ fn toolbar(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Di
     let muted = hex_color(t.muted_foreground)
     let bar = bloodui.div().items_center().gap(6.0).pl(16.0).h(.Px(TOOLBAR_HEIGHT)).w_full().flex_shrink_0().bg(state.glass(t.card))
         .child(label("Industrialis", 15.0, .Bold, hex_color(t.foreground))).child(label("/", 14.0, .Normal, muted))
-        .child(label(match state.tab { .Home => "Home", .Instances => "Instances", .Accounts => "Accounts", .Tasks => "Activity", .FindThemes => "Themes", .EditTheme => "Theme", .Preferences => "Launcher settings", .Changelog => "What changed", .Prism => "Import", .Settings => "Settings", .Mods => "Mods", .FindMods => "Find mods", .Packs => "Resource packs", .Files => "Files", .Profiles => "Config profiles", .Backups => "Backups", .Log => "Log", .Install => if state.target.is_empty() { "New instance" } else { "Change version" } }, 14.0, .Normal, muted))
+        .child(label(match state.tab { .Setup => "Setup", .Home => "Home", .Instances => "Instances", .Accounts => "Accounts", .Tasks => "Activity", .FindThemes => "Themes", .EditTheme => "Theme", .Preferences => "Launcher settings", .Changelog => "What changed", .Prism => "Import", .Settings => "Settings", .Mods => "Mods", .FindMods => "Find mods", .Packs => "Resource packs", .Files => "Files", .Profiles => "Config profiles", .Backups => "Backups", .Log => "Log", .Install => if state.target.is_empty() { "New instance" } else { "Change version" } }, 14.0, .Normal, muted))
         .child(bloodui.div().flex_1()).child(label(state.said, 13.0, .Normal, hex_color(t.foreground)))
     if state.framed { bar.child(window_buttons(t)) } else { bar }
 }
@@ -132,32 +132,16 @@ fn play_button(status: Option<GameStatus>, doing: str, accent: bloodui.Rgba) -> 
         .child(label(name, 15.0, .Bold, ink))
 }
 
-/// Both steps can be done in any order, or at the same time. What is done already stays done the next time.
-fn welcome(state: LauncherState, move layout: bloodui.Div, accent: bloodui.Rgba) -> bloodui.Div {
+/// Without an instance there is nothing to play yet.
+fn welcome(state: LauncherState, move layout: bloodui.Div) -> bloodui.Div {
     let t = state.tokens()
-    let muted = hex_color(t.muted_foreground)
     let page = layout.child(label("GT New Horizons", 48.0, .Bold, bloodui.rgb(0xFFFAF5)))
-        .child(label("Sign in and install the game, in any order. Then you can play.", 16.0, .Normal, bloodui.rgb(0xFFFAF5)))
     for issue in state.library.issues { page = page.child(message(issue, hex_color(t.destructive), t)) }
-    if state.accounts.is_empty() {
-        page = page.child(microsoft(state, t))
-        if !state.signing_in {
-            page = page.child(panel("Or play offline", t).child(sentence("Without signing in, you can only join servers that allow it.", muted))
-                .child(bloodui.div().items_center().gap(8.0).child(text_field(state, ACCOUNT_NAME, "Steve", 320.0, t)).child(button("account.add", "Use this name", t))))
-        }
-        if !state.account_note.is_empty() { page = page.child(message(state.account_note, hex_color(t.destructive), t)) }
-    } else { page = page.child(done_step("Playing as ${state.accounts[0].username}", t)) }
-    if !state.library.instances.is_empty() { return page.child(done_step("${state.library.instances[state.selected].display_name()} is installed", t)) }
-    let newest = state.newest()
     let note = state.notes.lookup(INSTALL)
-    if state.install_busy { return page.child(panel("Installing GT New Horizons", t).child(paragraph(note ?? "Starting…", muted))) }
-    let game = panel("Install the game", t).child(sentence("Java comes with it if this computer has none that fits.", muted))
-    if note is .Some(problem) { game = game.child(paragraph(problem, hex_color(t.destructive))) }
-    let ink = bloodui.rgb(0x100F18)
-    page.child(game.child(bloodui.div().items_center().gap(8.0)
-        .child(bloodui.div().id(bloodui.ElementId.new("install.newest")).items_center().gap(8.0).px(16.0).h(.Px(34.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded).bg(accent)
-            .child(glyph("download", 16.0, ink)).child(label(if newest.is_empty() { "Choose a version" } else { "Install $newest" }, 13.0, .Bold, ink)))
-        .child(button("install.open", "Other versions", t)).child(button("prism.open", "Import from Prism", t))))
+    if state.install_busy { return page.child(panel("Installing", t).child(paragraph(note ?? "Starting…", hex_color(t.muted_foreground)))) }
+    if note is .Some(problem) { page = page.child(message(problem, hex_color(t.destructive), t)) }
+    page.child(label("No game is installed yet.", 16.0, .Normal, bloodui.rgb(0xFFFAF5)))
+        .child(bloodui.div().items_center().gap(8.0).child(strong_button("setup.open", "Set up the game", t)).child(button("install.open", "Choose a version", t)).child(button("prism.open", "Import from Prism", t)))
 }
 
 fn done_step(text: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
@@ -175,7 +159,7 @@ fn home(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
         .child(picture(state.background_of(shown_id), width, height))
         .child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).bg(bloodui.rgba(0x09071366)))
     let layout = bloodui.div().relative().size_full().flex_col().px(pad).py(if compact { 22.0 } else { 36.0 }).gap(16.0)
-    if state.is_new() { return base.child(welcome(state, layout.justify_center(), accent)) }
+    if state.library.instances.is_empty() { return base.child(welcome(state, layout.justify_center())) }
     let info = state.library.instances[state.selected]
     let source = if info.imported_frozen() { "Prism" } else { "GT New Horizons" }
     let stats = bloodui.div().gap(24.0).pt(12.0)
@@ -332,10 +316,10 @@ fn install(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -
 
 pub fn LauncherState.view(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
     let t = state.tokens()
-    let page_width = std.num.max(width - if state.alone { 0.0 } else { SIDEBAR_WIDTH }, 1.0)
+    let page_width = std.num.max(width - if state.alone || state.tab == .Setup { 0.0 } else { SIDEBAR_WIDTH }, 1.0)
     let (above, below) = state.band_heights()
-    let page_height = std.num.max(height - TOOLBAR_HEIGHT - above - below, 1.0)
-    let page = match state.tab { .Home => home(state, page_width, page_height), .Instances => instances(state, page_width, page_height, t), .Install => install(state, page_width, t), .Changelog => changelog(state, t), .Accounts => accounts(state, t), .Tasks => activity(state, t), .FindThemes => find_themes(state, page_width, t), .EditTheme => edit_theme(state, page_width, t), .Preferences => preferences(state, page_width, t), .Prism => prism(state, page_width, t), .Settings => settings(state, page_width, t), .Mods => mods(state, page_width, t), .FindMods => find_mods(state, page_width, t), .Packs => packs(state, page_width, t), .Profiles => config_profiles(state, page_width, t), .Files => if state.file is .Some(file) { editor(state, file, page_width, page_height, t) } else { files(state, page_width, t) }, .Backups => backups(state, t), .Log => game_log(state, page_width, page_height, t) }
+    let page_height = std.num.max(height - TOOLBAR_HEIGHT - above - below - state.footer(), 1.0)
+    let page = match state.tab { .Setup => setup(state, page_width, t), .Home => home(state, page_width, page_height), .Instances => instances(state, page_width, page_height, t), .Install => install(state, page_width, t), .Changelog => changelog(state, t), .Accounts => accounts(state, t), .Tasks => activity(state, t), .FindThemes => find_themes(state, page_width, t), .EditTheme => edit_theme(state, page_width, t), .Preferences => preferences(state, page_width, t), .Prism => prism(state, page_width, t), .Settings => settings(state, page_width, t), .Mods => mods(state, page_width, t), .FindMods => find_mods(state, page_width, t), .Packs => packs(state, page_width, t), .Profiles => config_profiles(state, page_width, t), .Files => if state.file is .Some(file) { editor(state, file, page_width, page_height, t) } else { files(state, page_width, t) }, .Backups => backups(state, t), .Log => game_log(state, page_width, page_height, t) }
     // BloodUI only cuts off what doesn't fit, so scrolling is moving the page. Its end is marked so [[settle_scroll]] can find it.
     let shown = if state.tab == .Home || state.tab == .Log || (state.tab == .Files && state.file.is_some()) { page } else {
         bloodui.div().relative().w(.Px(page_width)).h(.Px(page_height)).overflow_hidden()
@@ -346,15 +330,19 @@ pub fn LauncherState.view(state: LauncherState, width: f32, height: f32) -> bloo
     let column = bloodui.div().flex_col().w(.Px(page_width)).h_full().child(toolbar(state, t))
     if above > 0.0 { column = column.child(hex_band(state, true, page_width)) }
     column = column.child(room.child(shown))
+    if state.tab == .Setup { column = column.child(setup_footer(state, page_width, t)) }
     if below > 0.0 { column = column.child(hex_band(state, false, page_width)) }
     let all = bloodui.div().relative().size_full()
-    all = if state.alone { all.child(column) } else { all.child(sidebar(state, t)).child(column) }
+    all = if state.alone || state.tab == .Setup { all.child(column) } else { all.child(sidebar(state, t)).child(column) }
     if state.drag is .Some(drag) { all = all.child(dragged_over(drag, t)) }
     if state.menu is .Some(menu) { all.child(menu_over(menu, width, height, t)) } else { all }
 }
 
 /// Everything under a page's end, so that it's also found when the end is above what's shown.
 const END_HEIGHT: f32 = 1000000.0
+
+/// What the setup has under its page.
+fn LauncherState.footer(state: LauncherState) -> f32 { if state.tab == .Setup { SETUP_FOOTER } else { 0.0 } }
 
 /// Where to scroll back to when there is room left under the page's end, or `.None` when it's fine as it is.
 pub fn LauncherState.settle_scroll(state: LauncherState, hitboxes: Vec<bloodui.Hitbox>, height: f32) -> Option<f32> {
@@ -365,7 +353,7 @@ pub fn LauncherState.settle_scroll(state: LauncherState, hitboxes: Vec<bloodui.H
             let end = hitbox.bounds.origin().y.value
             // The page is short, or a search has just made it so, and all of it is out of sight.
             if end <= state.page_top() + LOG_HEAD { return .Some(0.0) }
-            let room = height - state.band_heights().1 - PAGE_PADDING - end
+            let room = height - state.band_heights().1 - state.footer() - PAGE_PADDING - end
             return if room > 0.5 { .Some(std.num.max(0.0, state.scroll - room)) } else { .None }
         }
     }

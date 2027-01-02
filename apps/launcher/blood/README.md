@@ -22,7 +22,10 @@ Windows is tried the most. On Linux the tests and the packaged launcher pass in 
 
 - On Windows it also takes files dropped on the window, and makes a sound when an instance is copied.
 - On macOS the Google Drive sign-in is kept in the keychain, and on Linux in the one `secret-tool` reaches. A Linux without it keeps the sign-in in the profile, readable like the Microsoft one.
-- A player without instances gets a home screen that leads through signing in and installing. Play without an account leads to Accounts, and the game starts once there is one.
+- A player without instances is led through a setup: how to play, the server, the world, the version, signing in, and a few extras. It goes on where it was after closing the launcher. "Run setup again" in Settings makes another instance with it.
+- The setup asks a server for its mods to find its GTNH version. It recognizes 2.8.4 and 2.9; with others the player picks. When an address has no port, its `SRV` record is looked up at Cloudflare, which sees the server's name.
+- Play without an account leads to Accounts, and the game starts once there is one.
+- There's no PermGen setting, because Java 17 and newer don't start with one.
 - When no Java 17 or newer is found, installing or playing downloads Eclipse Temurin 21 into the `java` folder of the profile. A Java chosen in the settings is always used as it is.
 - Choosing files on Linux needs `zenity` or `kdialog`.
 - Signing in with Microsoft and Google goes through the system's `curl`, because Blood's TLS hasn't been audited.

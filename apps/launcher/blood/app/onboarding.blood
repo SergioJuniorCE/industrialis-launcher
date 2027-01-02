@@ -1,0 +1,207 @@
+/// Leads a new player from an empty launcher to a running game. The answers are [[industrialis.backend.Setup]].
+namespace industrialis.app
+
+@derive(Copy, Eq)
+pub enum SetupStep { Play, Server, World, Version, Account, Memory, Look, Keys, Tweaks, Tips, Ready }
+
+/// As it's saved.
+fn SetupStep.name(step: SetupStep) -> str {
+    match step { .Play => "play", .Server => "server", .World => "world", .Version => "version", .Account => "account", .Memory => "memory", .Look => "look", .Keys => "keys", .Tweaks => "tweaks", .Tips => "tips", .Ready => "ready" }
+}
+
+/// Where the server that's being typed in reports, and the world that was picked. No folder can have these names.
+pub const SERVER_CHECK: str = "?server"
+pub const WORLD_CHECK: str = "?world"
+pub const SETUP_SERVER: str = "setup_server"
+/// Only there for their Browse buttons.
+pub const SETUP_WORLD: str = "setup_world"
+pub const SETUP_ZIP: str = "setup_zip"
+pub const SETUP_OPTIONS: str = "setup_options"
+
+/// The screens this player goes through.
+fn LauncherState.setup_steps(state: LauncherState) -> Vec<SetupStep> {
+    let steps: Vec<SetupStep> = [.Play]
+    if state.setup.on_server() { steps.push(.Server) }
+    if state.setup.in_world() { steps.push(.World) }
+    for step in [SetupStep.Version, .Account, .Memory, .Look, .Keys] { steps.push(step) }
+    if state.setup.new_world() { steps.push(.Tweaks) }
+    steps.push(.Tips)
+    steps.push(.Ready)
+    steps
+}
+
+/// Its place among [[LauncherState.setup_steps]]. An answer may have taken the step away.
+fn LauncherState.setup_at(state: LauncherState) -> u64 {
+    let steps = state.setup_steps()
+    for i in 0..steps.len() { if steps[i].name() == state.setup.step { return i } }
+    0
+}
+
+fn LauncherState.setup_step(state: LauncherState) -> SetupStep { state.setup_steps()[state.setup_at()] }
+
+/// Shows the setup where it was left, and gets on with a download that was cut off.
+pub fn LauncherState.open_setup(mut state: LauncherState) {
+    state.go(.Setup)
+    if state.setup.done { state.setup = industrialis.backend.Setup {} }
+    state.setup_note = ""
+    state.texts.insert(SETUP_SERVER.clone(), state.setup.server.clone())
+    if !state.setup.installing.is_empty() && !state.setup_installed() { state.setup_install() } else { state.enter_setup() }
+}
+
+/// Fetches what the screen shows.
+priv fn LauncherState.enter_setup(mut state: LauncherState) {
+    if state.action.is_some() { return }
+    if state.setup_step() == .Keys { state.action = .Some(.ListPrism { dir: "" }) }
+    if state.setup_step() == .Version && state.versions.is_empty() { state.action = .Some(.CheckVersions) }
+}
+
+/// The version the game is going to be: the player's choice, else the server's, else the newest. Empty before the list is here.
+fn LauncherState.setup_version(state: LauncherState) -> str {
+    if !state.setup.version.is_empty() { return state.setup.version.clone() }
+    if state.setup.on_server() && !state.setup.server_version.is_empty() { return state.setup.server_version.clone() }
+    let newest = state.newest()
+    if newest.is_empty() { state.setup.installing.clone() } else { newest }
+}
+
+/// The world was last played with a newer pack than it's about to get, which can break it.
+fn LauncherState.world_is_newer(state: LauncherState) -> bool {
+    if !state.setup.in_world() || state.setup.world.is_empty() || state.setup.world_version.is_empty() { return false }
+    let wanted = state.setup_version()
+    for entry in state.versions {
+        if entry.version == wanted { return false }
+        if entry.version == state.setup.world_version { return true }
+    }
+    false
+}
+
+fn LauncherState.setup_memory(state: LauncherState) -> u64 { if state.setup.memory_mb > 0 { state.setup.memory_mb } else { industrialis.backend.suggested_memory_mb(state.computer_mb) } }
+
+fn LauncherState.setup_installed(state: LauncherState) -> bool {
+    for info in state.library.instances { if info.id == state.setup.id { return true } }
+    false
+}
+
+priv fn LauncherState.setup_install(mut state: LauncherState) {
+    if state.install_busy || state.setup_installed() { return }
+    let version = state.setup_version()
+    if version.is_empty() { return }
+    state.target = ""
+    // Named after another version.
+    if state.setup.installing != version { state.setup.id = "" }
+    state.setup.installing = version.clone()
+    state.begin_install(.SetUp { version })
+}
+
+/// Starts what ends the setup, once the game is here. Until then the click on Play is remembered.
+pub fn LauncherState.end_setup(mut state: LauncherState) {
+    if state.tab != .Setup || state.setup_ending == .No || state.install_busy || state.action.is_some() { return }
+    if !state.setup_installed() { state.setup_ending = .No; return }
+    state.occupy(state.setup.id.clone(), "Setting up", .FinishSetup { setup: state.setup.clone(), version: state.setup_version(), memory_mb: state.setup_memory() })
+}
+
+/// Everything is in place, or `problem` is why it isn't.
+fn LauncherState.setup_ended(mut state: LauncherState, problem: Option<str>) {
+    let play = state.setup_ending == .Play
+    state.setup_ending = .No
+    if problem.is_some() { return }
+    state.setup.done = true
+    for i in 0..state.library.instances.len() { if state.library.instances[i].id == state.setup.id { state.selected = i } }
+    state.go(.Home)
+    if play { let _ = state.click("home.play") }
+}
+
+/// Takes in what the server or the world that was picked turned out to be.
+fn LauncherState.hear_setup(mut state: LauncherState, news: News) {
+    match news {
+        .Server { address, found } => {
+            // Something else was typed meanwhile.
+            if address != state.setup.server { return }
+            if found.version != state.setup.server_version { state.setup.version = "" }
+            state.setup.place = found.place.clone()
+            state.setup.server_version = found.version.clone()
+            state.server = .Some(found.clone())
+        }
+        .World { found } => {
+            state.setup.world = found.path.clone()
+            state.setup.world_name = found.name.clone()
+            state.setup.world_version = found.version.clone()
+        }
+        _ => {}
+    }
+}
+
+/// Whether there is an address that wasn't asked yet, which is then asked.
+priv fn LauncherState.check_server(mut state: LauncherState) -> bool {
+    let address = state.field_text(SETUP_SERVER).trim()
+    if address == state.setup.server && (state.server.is_some() || state.notes.contains(SERVER_CHECK)) { return false }
+    state.setup.server = address.clone()
+    state.setup.place = ""
+    state.setup.server_version = ""
+    state.server = .None
+    let _ = state.notes.remove(SERVER_CHECK)
+    if address.is_empty() { return false }
+    state.notes.insert(SERVER_CHECK.clone(), ASKING.clone())
+    state.action = .Some(.AskServer { address })
+    true
+}
+
+const ASKING: str = "Asking the server…"
+
+priv fn LauncherState.move_setup(mut state: LauncherState, back: bool) -> bool {
+    let steps = state.setup_steps()
+    let at = state.setup_at()
+    if (back && at == 0) || (!back && at + 1 == steps.len()) { return false }
+    if !back && steps[at] == .Play && state.setup.play.is_empty() { return false }
+    // The answer is shown before it goes on. A second click doesn't wait for it.
+    if !back && steps[at] == .Server && state.check_server() { return true }
+    if !back && steps[at] == .Version {
+        if state.setup_version().is_empty() { return false }
+        state.setup_install()
+    }
+    state.setup.step = steps[if back { at - 1 } else { at + 1 }].name()
+    state.setup_note = ""
+    state.setup_versions = false
+    state.account_note = ""
+    state.scroll = 0.0
+    state.enter_setup()
+    true
+}
+
+fn LauncherState.click_setup(mut state: LauncherState, name: str) -> bool {
+    if name == "open" { state.open_setup(); return true }
+    if state.tab != .Setup { return false }
+    // The answers are being applied.
+    if state.setup_ending != .No && !(name == "later" && !state.games.contains(state.setup.id)) { return false }
+    for play in ["single", "server", "both"] { if name == "play.$play" { state.setup.play = play.clone(); state.setup.step = "play"; return state.move_setup(false) } }
+    for entry in state.versions { if name == "version.${entry.version}" { state.setup.version = entry.version.clone(); state.setup_versions = false; return true } }
+    for mb in memory_choices(state.computer_mb) { if name == "memory.$mb" { state.setup.memory_mb = mb; return true } }
+    for i in 0..state.prism.len() { if name == "options.$i" && !state.prism[i].options.is_empty() { state.setup.options = state.prism[i].options.clone(); state.setup_note = ""; return true } }
+    match name {
+        "next" => return state.move_setup(false)
+        "back" => return state.move_setup(true)
+        "check" => { let _ = state.notes.remove(SERVER_CHECK); state.server = .None; return state.check_server() }
+        "join" => state.setup.join = !state.setup.join
+        "world.new" => { state.setup.world = ""; state.setup.world_name = ""; state.setup.world_version = ""; let _ = state.notes.remove(WORLD_CHECK) }
+        "dark" | "light" => state.save_theme = .Some(name == "light")
+        "versions" => state.setup_versions = !state.setup_versions
+        "options.none" => { state.setup.options = ""; state.setup_note = "" }
+        "retry" => state.setup_install()
+        "play" | "finish" => {
+            state.setup_ending = if name == "play" { .Play } else { .Library }
+            if !state.setup_installed() && !state.install_busy { state.setup_install() } else { state.end_setup() }
+        }
+        "later" => state.setup_ending = .No
+        // What's being downloaded becomes an instance all the same.
+        "skip" => { state.setup.done = true; state.go(.Home) }
+        "prism" => { state.setup.done = true; return state.click("prism.open") }
+        _ => return false
+    }
+    true
+}
+
+/// What the player can give the game on a computer with that much memory.
+fn memory_choices(total_mb: u64) -> Vec<u64> {
+    let all: Vec<u64> = [4096, 6144, 8192, 10240, 12288]
+    // A computer with 16 GB says it has a little less.
+    [mb for mb in all if mb == 4096 || total_mb == 0 || mb + 4096 <= total_mb]
+}

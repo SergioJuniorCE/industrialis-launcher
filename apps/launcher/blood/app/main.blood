@@ -109,13 +109,17 @@ enum Job {
     GetUpdate { update: industrialis.backend.LauncherUpdate }
     RunInstaller { path: str, dir: str }
     Cloud { step: CloudStep }
-    Install { version: str, name: str, group: str, profile: str, tweaks: Vec<industrialis.backend.ConfigEdit> }
+    /// An empty `id` leaves it to the version.
+    Install { id: str, version: str, name: str, group: str, profile: str, tweaks: Vec<industrialis.backend.ConfigEdit> }
     ListReleases { channel: industrialis.core.UpdateChannel }
     FetchSkins
     Change { id: str, version: str, reinstall: bool, beside: bool, dropped: Vec<str> }
     Compare { id: str, version: str }
     Copy { id: str, name: str }
     Delete { id: str }
+    FinishSetup { setup: industrialis.backend.Setup, version: str, memory_mb: u64 }
+    AskServer { address: str }
+    ReadWorld { path: str }
     Import { dir: str, folder: str }
     FindJava
     CheckVersions
@@ -128,13 +132,13 @@ enum Job {
     GetModernity { id: str, name: str }
 }
 
-fn job_for(action: Action) -> Job { match action { .Play { id } => .Play { id: id.clone() }, .Install { version, name, group, profile, tweaks } => .Install { version: version.clone(), name: name.clone(), group: group.clone(), profile: profile.clone(), tweaks: tweaks.clone() }, .ListReleases { channel } => .ListReleases { channel }, .Change { id, version, reinstall, beside, dropped } => .Change { id: id.clone(), version: version.clone(), reinstall, beside, dropped: dropped.clone() }, .Compare { id, version } => .Compare { id: id.clone(), version: version.clone() }, .CopyInstance { id, name } => .Copy { id: id.clone(), name: name.clone() }, .DeleteInstance { id } => .Delete { id: id.clone() }, .ImportPrism { dir, folder } => .Import { dir: dir.clone(), folder: folder.clone() }, .FindJava => .FindJava, .SignIn => .SignIn, .CheckUpdate { channel } => .CheckUpdate { channel }, .GetUpdate { update } => .GetUpdate { update: update.clone() }, .RunInstaller { path, dir } => .RunInstaller { path: path.clone(), dir: dir.clone() }, .CheckVersions => .CheckVersions, .Cloud { step } => .Cloud { step: step.clone() }, .SearchMods { id, query } => .SearchMods { id: id.clone(), query: query.clone() }, .SearchThemes { query } => .SearchThemes { query: query.clone() }, .GetThemes { extension } => .GetThemes { extension: extension.clone() }, .FindModernity { id } => .FindModernity { id: id.clone() }, .GetAddon { id, name } => .GetAddon { id: id.clone(), name: name.clone() }, .GetModernity { id, name } => .GetModernity { id: id.clone(), name: name.clone() }, .GetMod { id, project } => .GetMod { id: id.clone(), project: project.clone() }, _ => .ListVersions } }
+fn job_for(action: Action) -> Job { match action { .Play { id } => .Play { id: id.clone() }, .FinishSetup { setup, version, memory_mb } => .FinishSetup { setup: setup.clone(), version: version.clone(), memory_mb }, .AskServer { address } => .AskServer { address: address.clone() }, .ReadWorld { path } => .ReadWorld { path: path.clone() }, .Install { version, name, group, profile, tweaks } => .Install { id: "", version: version.clone(), name: name.clone(), group: group.clone(), profile: profile.clone(), tweaks: tweaks.clone() }, .ListReleases { channel } => .ListReleases { channel }, .Change { id, version, reinstall, beside, dropped } => .Change { id: id.clone(), version: version.clone(), reinstall, beside, dropped: dropped.clone() }, .Compare { id, version } => .Compare { id: id.clone(), version: version.clone() }, .CopyInstance { id, name } => .Copy { id: id.clone(), name: name.clone() }, .DeleteInstance { id } => .Delete { id: id.clone() }, .ImportPrism { dir, folder } => .Import { dir: dir.clone(), folder: folder.clone() }, .FindJava => .FindJava, .SignIn => .SignIn, .CheckUpdate { channel } => .CheckUpdate { channel }, .GetUpdate { update } => .GetUpdate { update: update.clone() }, .RunInstaller { path, dir } => .RunInstaller { path: path.clone(), dir: dir.clone() }, .CheckVersions => .CheckVersions, .Cloud { step } => .Cloud { step: step.clone() }, .SearchMods { id, query } => .SearchMods { id: id.clone(), query: query.clone() }, .SearchThemes { query } => .SearchThemes { query: query.clone() }, .GetThemes { extension } => .GetThemes { extension: extension.clone() }, .FindModernity { id } => .FindModernity { id: id.clone() }, .GetAddon { id, name } => .GetAddon { id: id.clone(), name: name.clone() }, .GetModernity { id, name } => .GetModernity { id: id.clone(), name: name.clone() }, .GetMod { id, project } => .GetMod { id: id.clone(), project: project.clone() }, _ => .ListVersions } }
 
-fn Job.id(job: Job) -> str { match job { .Play { id } => id.clone(), .Follow { game } => game.id.clone(), .FindJava => JAVA_SEARCH.clone(), .SignIn => SIGN_IN.clone(), .Cloud { .. } => CLOUD.clone(), .CheckUpdate { .. } | .GetUpdate { .. } | .RunInstaller { .. } => LAUNCHER_UPDATE.clone(), .CheckVersions => VERSIONS_CHECK.clone(), .ListReleases { .. } => RELEASES.clone(), .FetchSkins => SKINS.clone(), .SearchMods { .. } => MODS_SEARCH.clone(), .SearchThemes { .. } | .GetThemes { .. } => THEMES_SEARCH.clone(), .FindModernity { .. } => PACKS_SEARCH.clone(), _ => INSTALL } }
+fn Job.id(job: Job) -> str { match job { .Play { id } => id.clone(), .Follow { game } => game.id.clone(), .FindJava => JAVA_SEARCH.clone(), .SignIn => SIGN_IN.clone(), .Cloud { .. } => CLOUD.clone(), .CheckUpdate { .. } | .GetUpdate { .. } | .RunInstaller { .. } => LAUNCHER_UPDATE.clone(), .CheckVersions => VERSIONS_CHECK.clone(), .ListReleases { .. } => RELEASES.clone(), .FetchSkins => SKINS.clone(), .AskServer { .. } => SERVER_CHECK.clone(), .ReadWorld { .. } => WORLD_CHECK.clone(), .SearchMods { .. } => MODS_SEARCH.clone(), .SearchThemes { .. } | .GetThemes { .. } => THEMES_SEARCH.clone(), .FindModernity { .. } => PACKS_SEARCH.clone(), _ => INSTALL } }
 
 /// Does one job after another, staying with each until it ends or the launcher closes.
 priv fn work(paths: industrialis.backend.LauncherPaths, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>)
-    needs { industrialis.backend.GameHost, std.sys.Env, std.sys.Net } {
+    needs { industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Dns } {
     while (try jobs.recv()) is .Ok(job) {
         if events.is_closed() { return }
         let id = job.id()
@@ -190,8 +194,11 @@ priv fn work(paths: industrialis.backend.LauncherPaths, jobs: std.sync.Channel<J
                         if !links.is_empty() { fail industrialis.backend.BackendError { message: "Imported, except for these links to other folders: ${std.text.join(links, ", ")}" } }
                     }
                     .Delete { id: wanted } => industrialis.backend.delete_instance(paths, wanted)?
-                    .Install { version, name, group, profile, tweaks } => {
-                        let made = industrialis.backend.install_pack(paths, industrialis.backend.new_instance_id(paths, version), version, "java17+", name, group)?
+                    .FinishSetup { setup, version, memory_mb } => industrialis.backend.finish_setup(paths, setup, version, memory_mb)?
+                    .AskServer { address } => report(events, id, .Server { address: address.clone(), found: industrialis.backend.ask_server(address)? })
+                    .ReadWorld { path } => report(events, id, .World { found: industrialis.backend.read_world(path)? })
+                    .Install { id: wanted, version, name, group, profile, tweaks } => {
+                        let made = industrialis.backend.install_pack(paths, if wanted.is_empty() { industrialis.backend.new_instance_id(paths, version) } else { wanted.clone() }, version, "java17+", name, group)?
                         if (try industrialis.backend.sync_new_instance(paths, made)) is .Err(e) { fail industrialis.backend.BackendError { message: "Installed, but it doesn't sync with the others: ${e.message}" } }
                         // Playing tries again, so this doesn't undo the install.
                         if (try industrialis.backend.ready_java(paths, industrialis.core.InstanceSettings {}, industrialis.backend.load_launcher_settings(paths)?)) is .Err(e) { fail industrialis.backend.BackendError { message: "Installed, but without a Java to play it with: ${e.message}" } }
@@ -230,12 +237,12 @@ priv fn use_cloud(paths: industrialis.backend.LauncherPaths, events: std.sync.Ch
 
 /// shortcut: a seventh job waits while six games run; add workers if anyone plays that many at once
 priv fn workers(paths: industrialis.backend.LauncherPaths, jobs: std.sync.Channel<Job>, events: std.sync.Channel<TaskEvent>)
-    needs { industrialis.backend.GameHost, std.sys.Env, std.sys.Net } {
+    needs { industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Dns } {
     let _ = all { work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events), work(paths, jobs, events) }
 }
 
 /// Runs until the window closes.
-priv fn run(paths: industrialis.backend.LauncherPaths, move state: LauncherState, title: str) needs { Desktop, industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Stdio, std.os.Libc, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.NativeWindowError, bloodui.LayoutError, bloodui.ElementError } {
+priv fn run(paths: industrialis.backend.LauncherPaths, move state: LauncherState, title: str) needs { Desktop, industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Stdio, std.os.Libc, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.NativeWindowError, bloodui.LayoutError, bloodui.ElementError } {
     let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(state.settings.window.window_width.to_f32()), bloodui.px(state.settings.window.window_height.to_f32())))
     let native = bloodui.NativeApp.new()
     defer bloodui.NativeApp.close(move native)
@@ -251,7 +258,7 @@ priv fn run(paths: industrialis.backend.LauncherPaths, move state: LauncherState
 }
 
 /// Starts the workers. Apart from `run` because the compiler refuses tasks in the function that owns the window.
-priv fn serve(paths: industrialis.backend.LauncherPaths, mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, title: str) needs { Desktop, industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Stdio, std.os.Libc, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.NativeWindowError, bloodui.LayoutError, bloodui.ElementError } {
+priv fn serve(paths: industrialis.backend.LauncherPaths, mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloodui.Entity<LauncherState>, title: str) needs { Desktop, industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Stdio, std.os.Libc, ui.WindowHost } fails { bloodui.AppError, bloodui.WindowError, bloodui.NativeWindowError, bloodui.LayoutError, bloodui.ElementError } {
     // The launcher itself follows them.
     let alone = native.app.read(entity) { state => state.alone }?
     let earlier: Vec<industrialis.backend.RunningGame> = if alone { [] } else { match (try industrialis.backend.load_running_games(paths)) {
@@ -283,6 +290,7 @@ priv fn attend(paths: industrialis.backend.LauncherPaths, mut native: bloodui.Na
     let window = take_window(title, maximized)
     dress_window(window, look.0, look.1)
     native.app.update_entity(entity) { state, _ => state.framed = window != 0 }?
+    let kept = native.app.read(entity) { state => state.setup.clone() }?
     while native.window(id).is_some() {
         // At the start and every hour.
         if std.perf.now_ns() >= check_at {
@@ -302,6 +310,7 @@ priv fn attend(paths: industrialis.backend.LauncherPaths, mut native: bloodui.Na
         take_input(mut native, id, entity, window, input)?
         if native.window(id).is_none() { break }
         save_pending(paths, mut native.app, entity)?
+        keep_setup(paths, mut native.app, entity, mut kept)?
         // While someone types or drags there is always input, so this waits for a pause or for the screen to be left.
         if has_edits(native.app, entity, idle)? {
             save_edits(paths, mut native.app, entity)?
@@ -319,6 +328,15 @@ priv fn attend(paths: industrialis.backend.LauncherPaths, mut native: bloodui.Na
         if follow_log(paths, mut native.app, entity)? { stale = true }
     }
     save_edits(paths, mut native.app, entity)?
+    keep_setup(paths, mut native.app, entity, mut kept)?
+}
+
+/// Saves the answers of a new player that changed.
+priv fn keep_setup(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, entity: bloodui.Entity<LauncherState>, mut kept: industrialis.backend.Setup) needs { std.sys.Fs } fails { bloodui.AppError } {
+    let now = app.read(entity) { state => state.setup.clone() }?
+    if now == kept { return }
+    kept = now.clone()
+    if (try industrialis.backend.save_setup(paths, now)) is .Err(e) { app.update_entity(entity) { state, _ => state.said = e.message.clone() }? }
 }
 
 /// Does what the screen wants of the window and the desktop. Whether there is something new to show.
@@ -491,6 +509,17 @@ priv fn act(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App, ent
         .SaveHex { hex } => change_preferences(mut app, entity, try industrialis.backend.save_hex(paths, hex))?
         .UseSlots { slots } => change_preferences(mut app, entity, try industrialis.backend.save_shortcuts(paths, slots))?
         .UseJava { path } => change_preferences(mut app, entity, try industrialis.backend.save_default_java(paths, path))?
+        .SetUp { version } => {
+            // Known beforehand, so that the instance is recognized when the launcher is closed halfway.
+            let now = app.read(entity) { state => state.setup.id.clone() }?
+            let wanted = if now.is_empty() { industrialis.backend.new_instance_id(paths, version) } else { now }
+            app.update_entity(entity) { state, _ => state.setup.id = wanted.clone() }?
+            let _ = jobs.try_send(.Install { id: wanted, version: version.clone(), name: "", group: "", profile: "", tweaks: [] })
+        }
+        .FindOptions { dir } => {
+            let found = try industrialis.backend.find_options(dir)
+            app.update_entity(entity) { state, _ => match found { .Ok(path) => { state.setup.options = path.clone(); state.setup_note = "" }, .Err(e) => { state.setup_note = e.message.clone() } } }?
+        }
         .ListPrism { dir } => {
             let read = try industrialis.backend.list_prism(dir)
             app.update_entity(entity) { state, _ =>
@@ -814,6 +843,7 @@ priv fn refresh(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App,
     app.update_entity(entity) { state, cx =>
         state.show_library(library)
         for event in news { if event.id == SIGN_IN && event.news is .Ended { problem } && problem is .None { state.carry_on() } }
+        state.end_setup()
         cx.notify()?
     }?
 }
@@ -937,7 +967,7 @@ priv fn reveal(mut native: bloodui.NativeApp, id: bloodui.WindowId, entity: bloo
         let at = if i == 0 || i == 19 { was } else { (i - 1).to_f32() * step }
         native.app.update_entity(entity) { state, _ => state.scroll = at }?
         let frame = paint(mut native, id, entity, extent)?
-        let (above, below) = native.app.read(entity) { state => (state.page_top(), state.band_heights().1) }?
+        let (above, below) = native.app.read(entity) { state => (state.page_top(), state.band_heights().1 + state.footer()) }?
         seen = in_sight(frame.hitboxes, "field.$name", above, extent.height.value - below)
     }
 }
@@ -987,7 +1017,7 @@ priv fn text_width(window: bloodui.NativeWindow, text: str, at: u64) -> f32 need
 }
 
 /// Shows one file of an instance and nothing else, beside the launcher.
-priv fn edit_alone(paths: industrialis.backend.LauncherPaths, id: str, path: str) -> u8 needs { Desktop, industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Stdio, std.os.Libc, ui.WindowHost } {
+priv fn edit_alone(paths: industrialis.backend.LauncherPaths, id: str, path: str) -> u8 needs { Desktop, industrialis.backend.GameHost, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Stdio, std.os.Libc, ui.WindowHost } {
     let title = "$path - $id - Industrialis"
     if show_open_launcher(title) { return 0 }
     let read = try { (load_state(paths)?, industrialis.backend.read_game_file(paths, id, path)?) }
@@ -1027,6 +1057,15 @@ pub fn main() -> u8 {
                 .Ok(state) => {
                     let shown = state.clone()
                     shown.still = shows_no_animations()
+                    shown.computer_mb = industrialis.backend.computer_memory_mb()
+                    match (try industrialis.backend.load_setup(paths)) {
+                        .Ok(begun) => {
+                            let fresh = begun is .None && shown.library.instances.is_empty()
+                            shown.setup = begun.clone() ?? industrialis.backend.Setup {}
+                            if fresh || (begun.is_some() && !shown.setup.done) { shown.open_setup() }
+                        }
+                        .Err(e) => shown.library.issues.push(e.message.clone())
+                    }
                     let program: Option<str> = try { std.os.self_path()? }
                     shown.installed = industrialis.backend.installed_dir(program ?? "")
                     if recovered is .Err(e) { shown.library.issues.push(e.message.clone()) }

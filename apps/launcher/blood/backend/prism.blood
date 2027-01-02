@@ -10,6 +10,8 @@ pub struct PrismInstance {
     pub minecraft: str
     pub loader: str
     pub gtnh: bool
+    /// Its game's `options.txt`, or empty.
+    pub options: str = ""
 }
 
 pub struct PrismLibrary {
@@ -37,6 +39,7 @@ pub fn list_prism(dir: str) -> PrismLibrary needs { std.sys.Fs, std.sys.Env } fa
         let own = (read_ini(std.path.join(path, "instance.cfg")).lookup("name") ?? "").trim()
         let item = PrismInstance { folder: entry.name.clone(), name: if own.is_empty() { entry.name.clone() } else { own }, group: prism_group(groups.clone() ?? .Null, entry.name), minecraft: "", loader: "", gtnh: false }
         item.read_pack(path)
+        item.options = options_in(path)
         library.instances.push(item)
     }
     library.instances.sort_by_key(|item| (!item.gtnh, item.name.lower()))
