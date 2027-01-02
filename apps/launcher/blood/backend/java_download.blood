@@ -1,0 +1,62 @@
+/// Gets a Java for players who have none that runs the pack.
+namespace industrialis.backend
+
+/// Eclipse Temurin 21, the newest Java that every pack since 2.5 runs on.
+/// shortcut: an installed copy is never updated, and 2.4.0 wants Java 20 or older; read `maxJavaVersion` of the pack once
+/// that matters
+const JAVA_BUILDS: str = "https://api.adoptium.net/v3/assets/latest/21/hotspot?image_type=jre&vendor=eclipse"
+const JAVA_NAME: str = "temurin-21"
+
+/// The same as [[resolve_java]], after downloading a Java when there is none for the instance.
+pub fn ready_java(paths: LauncherPaths, settings: industrialis.core.InstanceSettings, launcher: industrialis.core.LauncherSettings) -> str
+    needs { http.Client, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.tasks.Tasks, SafeWeb, LaunchLog } fails { BackendError } {
+    if find_java(paths, settings, launcher)? is .None && settings.pack_java_type != "java8" {
+        std.sys.Fs.make_dir_all(paths.java_dir()) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create ${paths.java_dir()}." } }
+        let lock = lock_file(std.path.join(paths.base, ".java.lock"))?
+        defer std.sys.Fs.close_quiet(move lock)
+        // Another game may have brought it while this one waited.
+        if modern_java(paths) is .None { download_java(paths)? }
+    }
+    resolve_java(paths, settings, launcher)?
+}
+
+priv fn download_java(paths: LauncherPaths) needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, SafeWeb, LaunchLog } fails { BackendError } {
+    LaunchLog.line("Looking up Java 21…")
+    let (url, sha256) = java_build()?
+    // Not inside `java_dir`, where half a Java could be found and used.
+    let work = std.path.join(paths.base, "java-download")
+    clear_dir(work)?
+    defer { let _ = try clear_dir(work) }
+    let unpacked = std.path.join(work, "java")
+    std.sys.Fs.make_dir_all(unpacked) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $unpacked." } }
+    let archive = std.path.join(work, "archive")
+    download_large(url, archive, "Java, ")?
+    // The checksum came through the system's curl, so this also covers Blood's own TLS.
+    if std.enc.hex_str(std.crypto.sha256(read_bytes(archive)?.view_of())) != sha256 { fail BackendError { message: "Java was damaged on the way. Try again." } }
+    if std.os.windows() { unpack(archive, unpacked)? } else {
+        LaunchLog.line("Unpacking Java…")
+        // `tar` also keeps which files are programs.
+        let done = try run_quietly("tar", ["-xzf", archive.clone(), "-C", unpacked.clone()], "", 300)
+        let worked = if done is .Ok(out) { out.status is .Code { code } && code == 0 } else { false }
+        if !worked { fail BackendError { message: "Could not unpack Java. The disk may be full." } }
+    }
+    let target = std.path.join(paths.java_dir(), JAVA_NAME)
+    clear_dir(target)?
+    move_path(unpacked, target)?
+    LaunchLog.line("Java is ready")
+}
+
+/// Where the newest build for this system is, and its SHA-256.
+priv fn java_build() -> (str, str) needs { SafeWeb } fails { BackendError } {
+    // The only processors the launcher is built for.
+    let system = if std.os.windows() { "os=windows&architecture=x64" } else if std.os.macos() { "os=mac&architecture=aarch64" } else { "os=linux&architecture=x64" }
+    let answer = SafeWeb.ask([("url", "$JAVA_BUILDS&$system")])?
+    if answer.body is .List { items } {
+        if answer.status == 200 && items.len() > 0 {
+            let url = text_at(items[0], ["binary", "package", "link"]) ?? ""
+            let sha256 = (text_at(items[0], ["binary", "package", "checksum"]) ?? "").lower()
+            if url.starts_with("https://") && sha256.len() == 64 { return (url, sha256) }
+        }
+    }
+    fail BackendError { message: "Java couldn't be downloaded (HTTP ${answer.status}). Try again later, or install Java 21 yourself." }
+}

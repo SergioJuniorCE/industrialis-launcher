@@ -113,7 +113,7 @@ priv fn add_java_homes(dir: str, depth: u64, mut found: Vec<str>) needs { std.sy
 }
 
 /// Every Java in the usual places, once each.
-priv fn java_candidates() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+priv fn java_candidates(paths: LauncherPaths) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     let found = path_javas()
     if std.os.windows() {
         for vendor in ["Java", "Eclipse Adoptium", "Microsoft", "Amazon Corretto", "BellSoft", "Zulu", "Semeru"] {
@@ -130,6 +130,7 @@ priv fn java_candidates() -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
     } else {
         for root in ["/usr/lib/jvm", "/Library/Java/JavaVirtualMachines"] { add_java_homes(root, 4, mut found) }
     }
+    add_java_homes(paths.java_dir(), 4, mut found)
     let seen: Vec<str> = []
     let unique: Vec<str> = []
     for java in found { if !seen.contains(java.lower()) { seen.push(java.lower()); unique.push(java.clone()) } }
@@ -147,9 +148,9 @@ pub fn inspect_java(java: str) -> Option<JavaInfo> needs { std.sys.Process } {
 }
 
 /// Installed Javas, newest first.
-pub fn detect_java() -> Vec<JavaInfo> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+pub fn detect_java(paths: LauncherPaths) -> Vec<JavaInfo> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let found: Vec<JavaInfo> = []
-    for java in java_candidates() { if inspect_java(java) is .Some(info) { found.push(info) } }
+    for java in java_candidates(paths) { if inspect_java(java) is .Some(info) { found.push(info) } }
     found.sort_by(|a, b| {
         if a.major_version != b.major_version { return b.major_version.cmp(a.major_version) }
         let by_version = industrialis.core.compare_natural(b.version, a.version)
@@ -158,20 +159,45 @@ pub fn detect_java() -> Vec<JavaInfo> needs { std.sys.Fs, std.sys.Env, std.sys.P
     found
 }
 
-/// The instance's own Java, then the launcher's default, then whatever the system has.
-pub fn resolve_java(settings: industrialis.core.InstanceSettings, launcher: industrialis.core.LauncherSettings) -> str needs { std.sys.Fs, std.sys.Env } fails { BackendError } {
+/// What a Java says about itself, without starting it. Empty for one that doesn't, such as a version manager's script.
+priv fn release_of(java: str) -> str needs { std.sys.Fs } {
+    let read: Option<str> = try {
+        // `/usr/bin/java` is a link. Windows answers with a path only it understands, and has no such links.
+        let real = if std.os.windows() { java.clone() } else { std.sys.Fs.resolve(java)? }
+        std.sys.Fs.read_text(std.path.join(folder_above(folder_above(real)), "release"))?
+    }
+    read ?? ""
+}
+
+/// The first Java that runs the packs for Java 17 and later. 32-bit ones can't have the memory a pack needs.
+priv fn modern_java(paths: LauncherPaths) -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    for java in java_candidates(paths) {
+        let release = release_of(java)
+        let major = java_major_version(property_value(release, "JAVA_VERSION") ?? "") ?? 0
+        if major >= 17 && normalize_architecture((property_value(release, "OS_ARCH") ?? "").replace("\"", "")) != "x86" { return .Some(java.clone()) }
+    }
+    .None
+}
+
+/// The instance's own Java, then the launcher's default, then one on this computer that runs the pack.
+priv fn find_java(paths: LauncherPaths, settings: industrialis.core.InstanceSettings, launcher: industrialis.core.LauncherSettings) -> Option<str> needs { std.sys.Fs, std.sys.Env } fails { BackendError } {
     let own = (settings.java_path.clone() ?? "").trim()
     if settings.override_java_location && !own.is_empty() {
         if !is_file(own) { fail BackendError { message: "configured Java not found: $own" } }
-        return own
+        return .Some(own)
     }
     let shared = (launcher.default_java_path.clone() ?? "").trim()
     if !shared.is_empty() {
         if !is_file(shared) { fail BackendError { message: "default Java not found: $shared" } }
-        return shared
+        return .Some(shared)
     }
-    let .Some(java) = default_java() else {
-        fail BackendError { message: "no Java configured or found — choose a default Java in launcher settings, set JAVA_HOME, or pick a Java in instance settings" }
+    if settings.pack_java_type == "java8" { default_java() } else { modern_java(paths) }
+}
+
+/// The Java an instance is played with.
+pub fn resolve_java(paths: LauncherPaths, settings: industrialis.core.InstanceSettings, launcher: industrialis.core.LauncherSettings) -> str needs { std.sys.Fs, std.sys.Env } fails { BackendError } {
+    let .Some(java) = find_java(paths, settings, launcher)? else {
+        fail BackendError { message: "No ${if settings.pack_java_type == "java8" { "Java" } else { "Java 17 or newer" }} was found. Choose one in the launcher's settings or in the instance's." }
     }
     java
 }

@@ -729,3 +729,33 @@ test "a tweak sets all its settings in a profile, and a second click takes them 
     state.profiles = profiles
     assert state.click("profile.tweak.1.0") && state.action == .Some(.SaveProfiles { profiles: [industrialis.backend.ConfigProfile { name: "P", edits: [own] }] })
 }
+
+test "a new player signs in and installs from the home screen, and a game waiting for an account starts" {
+    let state = sample(0)
+    state.accounts = []
+    // Before the list of versions is here, the screen with all of them shows what is wrong.
+    assert state.click("install.newest") && state.tab == .Install && state.action == .Some(.ListVersions)
+    state.hear(TaskEvent { id: INSTALL, news: .Versions { found: [version("2.9.0-beta-1", false), version("2.8.4", true)] } })
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    let _ = state.click("nav.home")
+    assert state.click("install.newest") && state.action == .Some(.Install { version: "2.8.4", name: "", group: "", profile: "", tweaks: [] })
+    assert !state.click("install.newest") && state.click("account.microsoft")
+    // The code stays in sight when the install is done first.
+    state.show_library(sample(2).library)
+    assert state.is_new()
+    state.hear(TaskEvent { id: SIGN_IN, news: .Ended { problem: .Some("no") } })
+    assert !state.is_new()
+
+    state.action = .None
+    state.selected = 1
+    assert state.click("home.play") && state.tab == .Accounts && state.action is .None
+    state.carry_on()
+    assert state.tab == .Accounts
+    state.accounts = sample(1).accounts
+    let gone = state.clone()
+    state.carry_on()
+    assert state.tab == .Home && state.action == .Some(.Play { id: "pack-1" }) && state.play_next.is_empty()
+    let _ = gone.click("nav.tasks")
+    gone.carry_on()
+    assert gone.action is .None
+}

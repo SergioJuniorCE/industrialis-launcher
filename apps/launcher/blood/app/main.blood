@@ -168,7 +168,7 @@ priv fn work(paths: industrialis.backend.LauncherPaths, jobs: std.sync.Channel<J
                     .Change { id: wanted, version, reinstall, beside, dropped } => industrialis.backend.change_pack(paths, wanted, version, "", reinstall, beside, dropped)?
                     .Compare { id: wanted, version } => report(events, id, .Compared { preview: industrialis.backend.preview_update(paths, wanted, version, "")? })
                     .Copy { id: wanted, name } => { let _ = industrialis.backend.copy_instance(paths, wanted, name)? }
-                    .FindJava => report(events, id, .Javas { found: industrialis.backend.detect_java() })
+                    .FindJava => report(events, id, .Javas { found: industrialis.backend.detect_java(paths) })
                     .SearchMods { id: wanted, query } => report(events, id, .Mods { id: wanted.clone(), query: query.clone(), found: industrialis.backend.search_mods(paths, wanted, query)? })
                     .SearchThemes { query } => report(events, id, .Themes { query: query.clone(), found: industrialis.backend.search_themes(query)? })
                     .GetThemes { extension } => report(events, id, .GotThemes { themes: industrialis.backend.fetch_themes(extension)? })
@@ -193,6 +193,8 @@ priv fn work(paths: industrialis.backend.LauncherPaths, jobs: std.sync.Channel<J
                     .Install { version, name, group, profile, tweaks } => {
                         let made = industrialis.backend.install_pack(paths, industrialis.backend.new_instance_id(paths, version), version, "java17+", name, group)?
                         if (try industrialis.backend.sync_new_instance(paths, made)) is .Err(e) { fail industrialis.backend.BackendError { message: "Installed, but it doesn't sync with the others: ${e.message}" } }
+                        // Playing tries again, so this doesn't undo the install.
+                        if (try industrialis.backend.ready_java(paths, industrialis.core.InstanceSettings {}, industrialis.backend.load_launcher_settings(paths)?)) is .Err(e) { fail industrialis.backend.BackendError { message: "Installed, but without a Java to play it with: ${e.message}" } }
                         if !tweaks.is_empty() {
                             match (try industrialis.backend.apply_settings(paths, made, profile, tweaks)) { .Ok(done) => industrialis.backend.LaunchLog.line(done.0), .Err(e) => fail industrialis.backend.BackendError { message: "Installed, but without the changes to its config files: ${e.message}" } }
                         }
@@ -690,6 +692,8 @@ priv fn change_accounts(paths: industrialis.backend.LauncherPaths, mut app: bloo
         if read is .Ok(now) { state.accounts = now.accounts.clone(); state.settings = now.settings.clone() }
         state.account_note = if done is .Err(e) { e.message.clone() } else if read is .Err(e) { e.message.clone() } else { "" }
         if action is .AddAccount { .. } && done is .Ok(_) { let _ = state.texts.remove(ACCOUNT_NAME) }
+        if action is .RemoveAccount { .. } { return }
+        if done is .Ok(_) { state.carry_on() }
     }?
 }
 
@@ -809,6 +813,7 @@ priv fn refresh(paths: industrialis.backend.LauncherPaths, mut app: bloodui.App,
     let .Ok(library) = read else { return }
     app.update_entity(entity) { state, cx =>
         state.show_library(library)
+        for event in news { if event.id == SIGN_IN && event.news is .Ended { problem } && problem is .None { state.carry_on() } }
         cx.notify()?
     }?
 }

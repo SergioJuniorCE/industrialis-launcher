@@ -50,9 +50,9 @@ priv fn launch_logged(paths: LauncherPaths, id: str) needs { LaunchHost } fails 
     apply_disabled_mods(instance, settings.disabled_mods)?
 
     let launcher = load_launcher_settings(paths)?
-    let java = resolve_java(settings, launcher)?
     // Before the downloads, so a missing account is known at once.
     let account = choose_account(settings, launcher, load_accounts(paths)?)?
+    let java = ready_java(paths, settings, launcher)?
     let token = game_token(paths, account)?
     let config = build_launch_config(instance)?
     let args = launch_args(config, settings, account, token)?

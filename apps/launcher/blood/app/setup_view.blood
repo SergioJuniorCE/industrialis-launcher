@@ -34,7 +34,7 @@ fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeToken
         themes = themes.child(if preset.id == chosen { row.bg(tinted(hex_color(t.primary), hex_color(t.card))).border_color(hex_color(t.primary)) } else { row })
     }
     themes = themes.child(bloodui.div().items_center().gap(8.0).child(button("theme.new", "Make your own", t)).child(button("theme.browse", "Get more from Open VSX", t)))
-    let java = panel("Default Java", t).child(sentence("For instances that don't choose their own. When empty, the system's Java is used: JAVA_HOME, then PATH.", muted))
+    let java = panel("Default Java", t).child(sentence("For instances that don't choose their own. When empty, the first Java 17 or newer on this computer is used. If there is none, the launcher downloads one.", muted))
         .child(bloodui.div().items_center().gap(8.0).child(text_field(state, LAUNCHER_JAVA, "Found by itself", std.num.clamp(width - 410.0, 160.0, 620.0), t)).child(browse(state, LAUNCHER_JAVA, t)).child(button("java.save", "Save", t))
             .child(button("java.find", "Look for Java", t)))
     if !state.java_note.is_empty() { java = java.child(paragraph(state.java_note, muted)) }

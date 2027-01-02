@@ -95,7 +95,7 @@ fn microsoft(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.
                 .child(button("account.code", "Copy code", t)).child(button("account.page", "Open the page", t)))
             .child(sentence(wanted.page, muted)).child(sentence(state.code_note, muted))
     }
-    let said = state.notes.lookup(SIGN_IN) ?? if state.signing_in { "Starting…" } else { "For playing online. If your sign-in has expired, sign in with the same account again." }
+    let said = state.notes.lookup(SIGN_IN) ?? if state.signing_in { "Starting…" } else if state.accounts.is_empty() { "For playing online, with the account that owns Minecraft." } else { "For playing online. If your sign-in has expired, sign in with the same account again." }
     shown = shown.child(paragraph(said, muted))
     if state.signing_in { shown } else { shown.child(bloodui.div().child(button("account.microsoft", "Sign in", t))) }
 }

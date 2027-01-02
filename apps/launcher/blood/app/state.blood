@@ -111,6 +111,8 @@ pub struct LauncherState {
     /// What to say on the Accounts screen: why the player was sent there, or what went wrong.
     pub account_note: str = ""
     pub signing_in: bool = false
+    /// The instance that starts once there's an account to play it with, or empty.
+    pub play_next: str = ""
     /// While Microsoft waits for the player to type it in.
     pub sign_in_code: Option<industrialis.backend.SignInCode> = .None
     /// Whether it is on the clipboard.
@@ -248,7 +250,7 @@ pub struct LauncherState {
 }
 
 /// Every screen starts at its top.
-fn LauncherState.go(mut state: LauncherState, tab: Tab) { state.tab = tab; state.scroll = 0.0; state.slot_waiting = .None }
+fn LauncherState.go(mut state: LauncherState, tab: Tab) { state.tab = tab; state.scroll = 0.0; state.slot_waiting = .None; state.play_next = "" }
 
 priv fn LauncherState.open_for_selected(mut state: LauncherState, tab: Tab) -> bool {
     if state.selected >= state.library.instances.len() { return false }
@@ -263,6 +265,29 @@ fn LauncherState.open_log(mut state: LauncherState, id: str) {
     state.log_note = ""
     state.at_end = true
     state.go(.Log)
+}
+
+/// The home screen leads through setting up: without an instance, and until a sign-in begun there is over.
+fn LauncherState.is_new(state: LauncherState) -> bool { state.library.instances.is_empty() || (state.accounts.is_empty() && state.signing_in) }
+
+/// The newest finished version, or empty before the list is here.
+fn LauncherState.newest(state: LauncherState) -> str {
+    for entry in state.versions { if entry.stable { return entry.version.clone() } }
+    ""
+}
+
+/// There is an account now, so the game that was waiting for one starts. Not once the player has gone elsewhere.
+pub fn LauncherState.carry_on(mut state: LauncherState) {
+    let wanted = state.play_next.clone()
+    if wanted.is_empty() || state.action.is_some() { return }
+    for i in 0..state.library.instances.len() {
+        let info = state.library.instances[i]
+        if info.id != wanted || (try industrialis.backend.choose_account(info.settings, state.settings, state.accounts)) is .Err(_) { continue }
+        state.selected = i
+        state.go(.Home)
+        let _ = state.click("home.play")
+        return
+    }
 }
 
 /// Whether the click changed anything.
@@ -361,6 +386,13 @@ pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
             state.open_log(state.editing.clone())
         }
         "install.open" => state.open_versions("")
+        "install.newest" => {
+            if state.install_busy { return false }
+            let version = state.newest()
+            if version.is_empty() { state.open_versions(""); return true }
+            state.target = ""
+            state.begin_install(.Install { version, name: "", group: "", profile: "", tweaks: [] })
+        }
         "home.update" => {
             if state.selected >= count || !state.can_update(state.library.instances[state.selected]) { return false }
             state.open_versions(state.library.instances[state.selected].id.clone())
@@ -379,8 +411,9 @@ pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
                 .None => {
                     let info = state.library.instances[state.selected]
                     if (try industrialis.backend.choose_account(info.settings, state.settings, state.accounts)) is .Err(e) {
-                        state.account_note = "Can't start ${info.display_name()}: ${e.message}"
+                        state.account_note = if state.accounts.is_empty() { "Sign in, or add an offline account. ${info.display_name()} starts right after." } else { "Can't start ${info.display_name()}: ${e.message}" }
                         state.go(.Accounts)
+                        state.play_next = game
                         return true
                     }
                     state.games.insert(game.clone(), .Starting)
@@ -743,7 +776,7 @@ priv fn mod_counts(preview: industrialis.backend.UpdatePreview) -> str {
 priv fn LauncherState.show_failure(mut state: LauncherState, id: str, why: str) {
     state.window_step = .Some(.Restore)
     if !state.focus.is_empty() { return }
-    if why == industrialis.backend.SIGN_IN_EXPIRED { state.go(.Accounts); state.account_note = why.clone(); return }
+    if why == industrialis.backend.SIGN_IN_EXPIRED { state.go(.Accounts); state.account_note = why.clone(); state.play_next = id.clone(); return }
     for info in state.library.instances {
         if info.id != id || (info.settings.override_console && !info.settings.show_console_on_error) { continue }
         state.open_log(id)
