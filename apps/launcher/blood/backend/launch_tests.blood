@@ -158,3 +158,61 @@ test "the account comes from the instance, the default, or being the only one" {
         assert (try choose_account(settings, launcher, accounts)) is .Err(_)
     }
 }
+
+/// Answers with the newest Java, and its checksum.
+layer JavaWeb(sha256: str): SafeWeb {
+    fn ask(options: Vec<(str, str)>) -> WebAnswer fails { BackendError } {
+        let _ = options
+        let body = std.json.Value.parse("[{\"binary\":{\"package\":{\"link\":\"$PACK_URL\",\"checksum\":\"$sha256\"}}}]") catch { _ => fail BackendError { message: "json" } }
+        WebAnswer { status: 200, body }
+    }
+    fn download(url: str, path: str, limit: u64) fails { BackendError } { let _ = url; let _ = path; let _ = limit; fail BackendError { message: "not asked" } }
+}
+
+test "a pack gets the first Java that runs it, unless the player chose one" {
+    let paths = LauncherPaths { base: "/p" }
+    let settings = industrialis.core.InstanceSettings {}
+    let launcher = industrialis.core.LauncherSettings {}
+    provide { std.sys.MemFs, std.sys.Env.Empty } {
+        for (name, version, arch) in [("old", "1.8.0_402", "amd64"), ("small", "17.0.9", "x86")] {
+            put("/p/java/$name/bin/${java_exe()}", "")?
+            put("/p/java/$name/release", "JAVA_VERSION=\"$version\"\nOS_ARCH=\"$arch\"\n")?
+        }
+        // A version manager's script says nothing.
+        put("/p/java/shim/bin/${java_exe()}", "")?
+        assert (try resolve_java(paths, settings, launcher)) is .Err(_)
+        // As on macOS.
+        let home = "/p/java/$JAVA_NAME/jdk-21-jre/Contents/Home"
+        put("$home/bin/${java_exe()}", "")?
+        put("$home/release", "JAVA_VERSION=\"21.0.13\"\nOS_ARCH=\"aarch64\"\n")?
+        assert resolve_java(paths, settings, launcher)? == "$home/bin/${java_exe()}"
+        // What the player chose is used as it is.
+        launcher.default_java_path = .Some("/p/java/old/bin/${java_exe()}")
+        assert resolve_java(paths, settings, launcher)? == "/p/java/old/bin/${java_exe()}"
+    }
+}
+
+// On the real disk, since Windows and `tar` have their own ideas about paths.
+test "a missing Java is downloaded, checked and found again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, LaunchLog.Silent } { provide { std.sys.Env.Empty } {
+        let base = std.path.join(std.sys.temp_dir().replace("\\", "/"), "industrialis-java-test-${std.sys.Process.pid()}")
+        defer { let _ = try clear_dir(base) }
+        let paths = LauncherPaths { base: std.path.join(base, "profile") }
+        std.sys.Fs.make_dir_all(paths.java_dir())?
+        let program = "bin/${java_exe()}"
+        let release = "JAVA_VERSION=\"21.0.13\"\nOS_ARCH=\"x86_64\"\n"
+        let java = if std.os.windows() { zipped([("jre/$program", "MZ"), ("jre/release", release.clone())])? } else {
+            put("$base/made/jre/$program", "java")?
+            put("$base/made/jre/release", release)?
+            let _ = run_quietly("tar", ["-czf", "$base/java.tar.gz", "-C", "$base/made", "jre"], "", 60)?
+            read_bytes("$base/java.tar.gz")?
+        }
+        // A system Java may be found first on Linux and macOS, so only the download itself is tried.
+        provide { http.Client.Stub(pack_server(java, java.len())?), ByRange } {
+            provide { JavaWeb("0".repeat(64)) } { assert (try download_java(paths)) is .Err(_) && kind_of("${paths.java_dir()}/$JAVA_NAME") is .None }
+            provide { JavaWeb(std.enc.hex_str(std.crypto.sha256(java.view_of()))) } { for _ in 0..2 { download_java(paths)? } }
+        }
+        let made = "${paths.java_dir()}/$JAVA_NAME/jre/$program"
+        assert java_candidates(paths).contains(made) && release_of(made) == release && kind_of("${paths.base}/java-download") is .None
+    } }
+}

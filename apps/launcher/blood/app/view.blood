@@ -132,6 +132,39 @@ fn play_button(status: Option<GameStatus>, doing: str, accent: bloodui.Rgba) -> 
         .child(label(name, 15.0, .Bold, ink))
 }
 
+/// Both steps can be done in any order, or at the same time. What is done already stays done the next time.
+fn welcome(state: LauncherState, move layout: bloodui.Div, accent: bloodui.Rgba) -> bloodui.Div {
+    let t = state.tokens()
+    let muted = hex_color(t.muted_foreground)
+    let page = layout.child(label("GT New Horizons", 48.0, .Bold, bloodui.rgb(0xFFFAF5)))
+        .child(label("Sign in and install the game, in any order. Then you can play.", 16.0, .Normal, bloodui.rgb(0xFFFAF5)))
+    for issue in state.library.issues { page = page.child(message(issue, hex_color(t.destructive), t)) }
+    if state.accounts.is_empty() {
+        page = page.child(microsoft(state, t))
+        if !state.signing_in {
+            page = page.child(panel("Or play offline", t).child(sentence("Without signing in, you can only join servers that allow it.", muted))
+                .child(bloodui.div().items_center().gap(8.0).child(text_field(state, ACCOUNT_NAME, "Steve", 320.0, t)).child(button("account.add", "Use this name", t))))
+        }
+        if !state.account_note.is_empty() { page = page.child(message(state.account_note, hex_color(t.destructive), t)) }
+    } else { page = page.child(done_step("Playing as ${state.accounts[0].username}", t)) }
+    if !state.library.instances.is_empty() { return page.child(done_step("${state.library.instances[state.selected].display_name()} is installed", t)) }
+    let newest = state.newest()
+    let note = state.notes.lookup(INSTALL)
+    if state.install_busy { return page.child(panel("Installing GT New Horizons", t).child(paragraph(note ?? "Starting…", muted))) }
+    let game = panel("Install the game", t).child(sentence("Java comes with it if this computer has none that fits.", muted))
+    if note is .Some(problem) { game = game.child(paragraph(problem, hex_color(t.destructive))) }
+    let ink = bloodui.rgb(0x100F18)
+    page.child(game.child(bloodui.div().items_center().gap(8.0)
+        .child(bloodui.div().id(bloodui.ElementId.new("install.newest")).items_center().gap(8.0).px(16.0).h(.Px(34.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded).bg(accent)
+            .child(glyph("download", 16.0, ink)).child(label(if newest.is_empty() { "Choose a version" } else { "Install $newest" }, 13.0, .Bold, ink)))
+        .child(button("install.open", "Other versions", t)).child(button("prism.open", "Import from Prism", t))))
+}
+
+fn done_step(text: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    bloodui.div().items_center().gap(10.0).px(16.0).h(.Px(48.0)).flex_shrink_0().rounded(8.0).bg(hex_color(t.card)).border(1.0).border_color(hex_color(t.border))
+        .child(glyph("check", 16.0, hex_color(t.primary))).child(label(text, 14.0, .Semibold, hex_color(t.foreground)))
+}
+
 fn home(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
     let compact = width < 1000.0 || height + TOOLBAR_HEIGHT < 700.0
     let pad: f32 = if compact { 28.0 } else { 52.0 }
@@ -142,11 +175,7 @@ fn home(state: LauncherState, width: f32, height: f32) -> bloodui.Div {
         .child(picture(state.background_of(shown_id), width, height))
         .child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(0.0)).size(.Px(width), .Px(height)).bg(bloodui.rgba(0x09071366)))
     let layout = bloodui.div().relative().size_full().flex_col().px(pad).py(if compact { 22.0 } else { 36.0 }).gap(16.0)
-    if state.selected >= total {
-        return base.child(layout.justify_center().child(label("Industrialis", 14.0, .Bold, accent))
-            .child(label("GT New Horizons", 48.0, .Bold, bloodui.rgb(0xFFFAF5)))
-            .child(label("No instances in this profile yet.", 16.0, .Normal, bloodui.rgb(0xFFFAF5))))
-    }
+    if state.is_new() { return base.child(welcome(state, layout.justify_center(), accent)) }
     let info = state.library.instances[state.selected]
     let source = if info.imported_frozen() { "Prism" } else { "GT New Horizons" }
     let stats = bloodui.div().gap(24.0).pt(12.0)

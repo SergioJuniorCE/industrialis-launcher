@@ -49,7 +49,10 @@ priv fn write_document(path: str, doc: std.json.Value) needs { std.sys.Fs } fail
 
 /// Hold this from reading a document to writing it back: several games can finish at once. Closing it lets go.
 priv fn lock_profile(paths: LauncherPaths) -> std.os.Fd from {} needs { std.sys.Fs } fails { BackendError } {
-    let path = std.path.join(paths.base, ".industrialis.lock")
+    lock_file(std.path.join(paths.base, ".industrialis.lock"))?
+}
+
+priv fn lock_file(path: str) -> std.os.Fd from {} needs { std.sys.Fs } fails { BackendError } {
     let opened: Option<std.os.Fd> = try { std.sys.Fs.open(path, .ReadWriteCreateNoFollow)? }
     let .Some(lock) = move opened else { fail BackendError { message: "Could not open $path." } }
     let locked: Option<()> = try { std.sys.Fs.lock(lock, .Exclusive)? }

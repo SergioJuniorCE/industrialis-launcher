@@ -22,6 +22,8 @@ Windows is tried the most. On Linux the tests and the packaged launcher pass in 
 
 - On Windows it also takes files dropped on the window, and makes a sound when an instance is copied.
 - On macOS the Google Drive sign-in is kept in the keychain, and on Linux in the one `secret-tool` reaches. A Linux without it keeps the sign-in in the profile, readable like the Microsoft one.
+- A player without instances gets a home screen that leads through signing in and installing. Play without an account leads to Accounts, and the game starts once there is one.
+- When no Java 17 or newer is found, installing or playing downloads Eclipse Temurin 21 into the `java` folder of the profile. A Java chosen in the settings is always used as it is.
 - Choosing files on Linux needs `zenity` or `kdialog`.
 - Signing in with Microsoft and Google goes through the system's `curl`, because Blood's TLS hasn't been audited.
 - The sign-in token is left out of `launch.arg`.

@@ -75,9 +75,9 @@ priv fn texts(values: Vec<str>) -> std.json.Value {
 }
 priv fn list(move items: Vec<std.json.Value>) -> std.json.Value { .List { items: items.items } }
 
-priv fn java_list() -> std.json.Value needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+priv fn java_list(paths: industrialis.backend.LauncherPaths) -> std.json.Value needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let items: Vec<std.json.Value> = []
-    for java in industrialis.backend.detect_java() { items.push(java_entry(java)) }
+    for java in industrialis.backend.detect_java(paths) { items.push(java_entry(java)) }
     list(move items)
 }
 
@@ -180,7 +180,7 @@ priv fn account_entry(account: industrialis.backend.Account) -> std.json.Value {
 
 /// The same Java the game would get when no `path` is given.
 priv fn java_test(paths: industrialis.backend.LauncherPaths, path: str) -> std.json.Value needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { industrialis.backend.BackendError } {
-    let java = if path.is_empty() { industrialis.backend.resolve_java(industrialis.core.InstanceSettings {}, industrialis.backend.load_launcher_settings(paths)?)? } else { path.clone() }
+    let java = if path.is_empty() { industrialis.backend.resolve_java(paths, industrialis.core.InstanceSettings {}, industrialis.backend.load_launcher_settings(paths)?)? } else { path.clone() }
     let .Some(found) = industrialis.backend.inspect_java(java) else { fail industrialis.backend.BackendError { message: "$java doesn't work as a Java." } }
     java_entry(found)
 }
@@ -250,7 +250,7 @@ priv fn dry_run(paths: industrialis.backend.LauncherPaths, id: str) -> std.json.
     let launcher = industrialis.backend.load_launcher_settings(paths)?
     for info in library.instances {
         if info.id != id { continue }
-        let java = industrialis.backend.resolve_java(info.settings, launcher)?
+        let java = industrialis.backend.resolve_java(paths, info.settings, launcher)?
         let config = industrialis.backend.build_launch_config(paths.instance_dir(id))?
         let o = std.json.object()
         o.push("java", text(java))
@@ -279,7 +279,7 @@ pub fn main() -> u8 {
         let paths = if request.data_dir is .Some(dir) { industrialis.backend.LauncherPaths { base: full_path(dir) } } else { industrialis.backend.LauncherPaths.system() }
         let healthy = true
         let answer = try {
-            if request.command == "detect-java" { java_list() } else if request.command == "list-instances" {
+            if request.command == "detect-java" { java_list(paths) } else if request.command == "list-instances" {
                 let library = industrialis.backend.load_library(paths)?
                 for issue in library.issues { std.sys.Stdio.eprintln(issue) }
                 instance_list(library)

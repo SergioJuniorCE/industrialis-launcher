@@ -37,6 +37,8 @@ pub fn LauncherPaths.config_profiles_path(p: LauncherPaths) -> str { std.path.jo
 pub fn LauncherPaths.icons_dir(p: LauncherPaths) -> str { std.path.join(p.base, "icons") }
 pub fn LauncherPaths.skins_dir(p: LauncherPaths) -> str { std.path.join(p.base, "skins") }
 pub fn LauncherPaths.pack_cache_dir(p: LauncherPaths) -> str { std.path.join(p.base, "pack-cache") }
+/// The Javas the launcher downloaded.
+pub fn LauncherPaths.java_dir(p: LauncherPaths) -> str { std.path.join(p.base, "java") }
 pub fn LauncherPaths.running_games_path(p: LauncherPaths) -> str { std.path.join(p.base, "running-game-pids.json") }
 pub fn LauncherPaths.google_drive_path(p: LauncherPaths) -> str { std.path.join(p.base, "google-drive-state.json") }
 pub fn LauncherPaths.backup_state_path(p: LauncherPaths) -> str { std.path.join(p.base, "backup-state.json") }

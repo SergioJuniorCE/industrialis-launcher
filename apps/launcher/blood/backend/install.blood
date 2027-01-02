@@ -148,7 +148,7 @@ priv fn cached_pack(paths: LauncherPaths, work: str, version: str, java: str, ke
     // An update may have failed to get another pack just before.
     clear_dir(fresh)?
     std.sys.Fs.make_dir_all(unpacked) catch { std.sys.IoError { .. } => fail BackendError { message: "Could not create $unpacked." } }
-    download_pack(url, archive)?
+    download_large(url, archive, "")?
     unpack(archive, unpacked)?
     let _ = std.sys.Fs.remove(archive) catch { std.sys.IoError { .. } => {} }
     flatten_nested_pack(unpacked)?
@@ -189,23 +189,23 @@ priv fn retried<T>(ask: || -> Result<T, BackendError>) -> T needs { std.sys.Cloc
 /// The size of the pack, and where it is after any redirects.
 priv fn find_pack(url: str) -> (u64, str) needs { http.Client } fails { BackendError } {
     let request = piece_request(url, 0, 1)?
-    let first = http.execute_with_redirects(request, http.RedirectConfig {}) catch { e => fail BackendError { message: "The pack download failed: $e" } }
-    if first.status != 206 { fail BackendError { message: "The pack download failed: HTTP ${first.status}" } }
+    let first = http.execute_with_redirects(request, http.RedirectConfig {}) catch { e => fail BackendError { message: "The download failed: $e" } }
+    if first.status != 206 { fail BackendError { message: "The download failed: HTTP ${first.status}" } }
     let range = first.header("content-range") ?? ""
     let size = if range.starts_with("bytes 0-0/") { std.text.parse_u64(range["bytes 0-0/".len()..range.len()]) ?? 0 } else { 0 }
-    if size == 0 || size > PACK_LIMIT { fail BackendError { message: "The pack download has an unexpected size." } }
+    if size == 0 || size > PACK_LIMIT { fail BackendError { message: "The download has an unexpected size." } }
     (size, if first.url.is_empty() { url.clone() } else { first.url.clone() })
 }
 
-/// Fetches the pack in pieces: it's far too big to hold in memory, and a dropped connection only costs the current ones.
-priv fn download_pack(url: str, path: str) needs { http.Client, std.sys.Fs, std.sys.Clock, LaunchLog } fails { BackendError } {
+/// Fetches a pack, or `what`, in pieces: it's far too big to hold in memory, and a dropped connection only costs the current ones.
+priv fn download_large(url: str, path: str, what: str) needs { http.Client, std.sys.Fs, std.sys.Clock, LaunchLog } fails { BackendError } {
     let (size, source) = retried(|| try find_pack(url))?
     let opened: Option<std.os.Fd> = try { std.sys.Fs.open(path, .ReadWriteCreateTrunc)? }
     let .Some(file) = move opened else { fail BackendError { message: "Could not create $path." } }
     defer std.sys.Fs.close_quiet(move file)
     let done: u64 = 0
     let shown: u64 = 0
-    LaunchLog.line("Downloading ${size / MB} MB…")
+    LaunchLog.line("Downloading $what${size / MB} MB…")
     while done < size {
         let end = std.num.min(done + PIECE * PIECES_AT_ONCE, size)
         for piece in retried(|| try fetch_pieces(source, done, end, size))? {
@@ -213,7 +213,7 @@ priv fn download_pack(url: str, path: str) needs { http.Client, std.sys.Fs, std.
         }
         done = end
         let percent = done * 100 / size
-        if percent >= shown + 5 { shown = percent; LaunchLog.line("Downloading ${size / MB} MB… $percent%") }
+        if percent >= shown + 5 { shown = percent; LaunchLog.line("Downloading $what${size / MB} MB… $percent%") }
     }
 }
 
@@ -239,7 +239,7 @@ priv fn fetch_pieces(url: str, from: u64, to: u64, size: u64) -> Vec<Vec<u8>> ne
                 if !right { fail BackendError { message: "The pack server sent the wrong part (HTTP ${answer.status})." } }
                 pieces.push(answer.body.clone())
             }
-            .Err(e) => fail BackendError { message: "The pack download failed: $e" }
+            .Err(e) => fail BackendError { message: "The download failed: $e" }
         }
     }
     pieces
