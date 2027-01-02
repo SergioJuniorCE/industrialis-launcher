@@ -329,7 +329,7 @@ pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
         "nav.instances" => { state.go(.Instances); state.look_note = ""; state.group_step = .None; state.group_note = "" }
         "nav.accounts" => { state.go(.Accounts); state.account_note = "" }
         "nav.tasks" => state.go(.Tasks)
-        "nav.preferences" => {
+        "nav.preferences" | "nav.update" => {
             state.go(.Preferences)
             state.preferences_note = ""
             state.texts.insert(LAUNCHER_JAVA.clone(), state.settings.default_java_path.clone() ?? "")

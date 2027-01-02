@@ -112,6 +112,32 @@ Function .onInit
   ${If} $UpdatePID != ""
     SetSilent silent
     ${GetOptions} $R0 "/READYFILE=" $ReadyFile
+    ; Launchers up to 0.9.0 put the whole argument in quotes when the path has
+    ; a space, which GetOptions does not find.
+    ${If} $ReadyFile == ""
+      StrCpy $R3 0
+      ${Do}
+        StrCpy $R4 $R0 12 $R3
+        ${If} $R4 == ""
+          ${ExitDo}
+        ${EndIf}
+        IntOp $R3 $R3 + 1
+      ${LoopUntil} $R4 == '"/READYFILE='
+      ${If} $R4 != ""
+        IntOp $R3 $R3 + 11
+        StrCpy $ReadyFile $R0 "" $R3
+        StrCpy $R3 0
+        ${Do}
+          StrCpy $R4 $ReadyFile 1 $R3
+          ${If} $R4 == ""
+          ${OrIf} $R4 == '"'
+            ${ExitDo}
+          ${EndIf}
+          IntOp $R3 $R3 + 1
+        ${Loop}
+        StrCpy $ReadyFile $ReadyFile $R3
+      ${EndIf}
+    ${EndIf}
     ${If} $ReadyFile == ""
       MessageBox MB_ICONSTOP "The update readiness path is missing. The launcher was kept open." /SD IDOK
       SetErrorLevel 1

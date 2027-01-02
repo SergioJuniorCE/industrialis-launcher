@@ -1,7 +1,8 @@
 # Launcher updates and releases
 
 Launcher self-updates are separate from instance pack updates. Distribution
-builds check GitHub asynchronously at startup. Settings → Updates offers the
+builds check GitHub asynchronously at startup, and show **Update** in the sidebar
+when there is something newer. Settings → Updates offers the
 channel choice, a manual check, status, retry, and the release page; and **All
 releases** opens the changelog in the browser. Updates install only after the user
 confirms.
@@ -269,8 +270,9 @@ addresses, mandatory digests, installation markers, damaged downloads and cleanu
 `test-windows-migration.ps1` compiles an isolated installer with registry and
 shortcut writes left out, and checks moving from the retired folder with and
 without the old executable in use, replacing, rolling back, restarting and
-uninstalling. It uses fixture programs, not a real GitHub release. The handoff from
-a running Blood launcher to a published installer hasn't been tried.
+uninstalling. It uses fixture programs, not a real GitHub release. Before 0.10.0, a
+throwaway GitHub runner also updated the published 0.9.0 to this launcher, and
+this launcher to a published installer from its own window.
 
 Accepted follow-ups after the 0.4.0 production cutover: an actual published N → N+1
 launcher update, cross-platform artifact launch/install behavior,

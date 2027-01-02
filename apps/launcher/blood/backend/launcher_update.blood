@@ -241,8 +241,8 @@ pub fn start_installer(path: str, dir: str) needs { std.sys.Fs, std.sys.Process,
     if dir.is_empty() || dir.contains("\"") || dir.contains("\n") || dir.contains("\r") { fail BackendError { message: "This copy of the launcher can't update itself." } }
     let ready = "$path.ready"
     let cmd = std.sys.command(native_path(path))
-    // The folder has to come last and without quotes, even with spaces in it.
-    cmd.raw_win_args = .Some("/UPDATEPID=${std.sys.Process.pid()} \"/READYFILE=${native_path(ready)}\" /D=${native_path(dir)}")
+    // NSIS only finds an option whose name is outside the quotes. The folder has to come last and without any, even with spaces in it.
+    cmd.raw_win_args = .Some("/UPDATEPID=${std.sys.Process.pid()} /READYFILE=\"${native_path(ready)}\" /D=${native_path(dir)}")
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }) catch { _ => { discard_installer(path); fail BackendError { message: "Could not start the installer." } } }
     let ready_now = false
     for _ in 0..200 {

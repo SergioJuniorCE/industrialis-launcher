@@ -91,3 +91,7 @@ test "curl gets its options quoted and its answer is read" {
     if answer is .Some(found) { assert found.status == 403 && text_at(found.body, ["error"]) == .Some("no") }
     assert parse_answer("\n000") is .None && parse_answer("") is .None
 }
+
+test "curl gets a switch without a value" {
+    assert curl_config([("url", "https://a"), ("location", "true")]).ends_with("url = \"https://a\"\nlocation\n")
+}

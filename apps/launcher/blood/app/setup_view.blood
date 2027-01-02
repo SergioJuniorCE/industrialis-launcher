@@ -63,10 +63,12 @@ fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeToken
         if state.settings.window_material != .Opaque { looks = looks.child(button("window.clearer", "Clearer", t)).child(button("window.solider", "More solid", t)).child(sentence("${state.settings.window_tint_opacity}%", muted)) }
         window = window.child(looks).child(sentence("Frosted glass and Mica need Windows 11 22H2 or later.", muted))
     }
+    if state.update.is_some() { page = page.child(launcher_update(state, t)) }
     page = page.child(panel("Setup", t).child(sentence("Goes through the first questions again and makes another instance. The ones you have stay as they are.", muted)).child(bloodui.div().child(button("setup.open", if state.setup.done || state.setup.play.is_empty() { "Run setup again" } else { "Continue the setup" }, t))))
     page = page.child(themes)
     if state.hex_on() { page = page.child(hex_controls(state, t)) }
-    page.child(launcher_update(state, t)).child(google_drive(state, width, t)).child(java).child(window).child(keys.child(bloodui.div().child(button("slot.reset", "Back to the usual keys", t))))
+    if state.update.is_none() { page = page.child(launcher_update(state, t)) }
+    page.child(google_drive(state, width, t)).child(java).child(window).child(keys.child(bloodui.div().child(button("slot.reset", "Back to the usual keys", t))))
 }
 
 fn google_drive(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
@@ -90,7 +92,6 @@ fn launcher_update(state: LauncherState, t: industrialis.core.ThemeTokens) -> bl
     if state.update is .Some(update) {
         shown = shown.child(label("${update.label()} is available", 14.0, .Semibold, hex_color(t.primary)))
         if update.older { shown = shown.child(sentence("It is older than the one you have. Your instances and settings are kept.", muted)) }
-        if !update.notes.is_empty() { shown = shown.child(written_notes(update.notes, t)) }
         shown = shown.child(sentence(if state.installed.is_empty() || update.url.is_empty() { "This copy can't update itself. Get the new one from the release page." } else { "The launcher closes, installs it and opens again. Running games stay open." }, muted))
     }
     let said = state.notes.lookup(LAUNCHER_UPDATE) ?? state.update_note
@@ -101,7 +102,9 @@ fn launcher_update(state: LauncherState, t: industrialis.core.ThemeTokens) -> bl
         if !state.installed.is_empty() && !update.url.is_empty() { buttons = buttons.child(button("launcher.update", "Update and restart", t).border_color(hex_color(t.primary))) }
         buttons = buttons.child(button("launcher.page", "Open the release page", t))
     }
-    shown.child(buttons.child(button("launcher.check", "Check for updates", t)).child(button("launcher.changes", "What changed", t)).child(button("launcher.releases", "All releases", t)))
+    shown = shown.child(buttons.child(button("launcher.check", "Check for updates", t)).child(button("launcher.changes", "What changed", t)).child(button("launcher.releases", "All releases", t)))
+    if state.update is .Some(update) { if !update.notes.is_empty() { shown = shown.child(written_notes(update.notes, t)) } }
+    shown
 }
 
 /// A release's notes as lines, each with whether it's a heading. GitHub writes them in Markdown.
