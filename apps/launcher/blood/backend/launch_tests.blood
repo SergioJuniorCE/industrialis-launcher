@@ -102,6 +102,8 @@ test "a pack resolves its patches, natives and newest libraries" {
         assert args[0] == "-Xms4096M" && args[args.len() - 2] == "--name" && args[args.len() - 1] == "Steve"
         config.minecraft_arguments = .Some(r#"--accessToken ${auth_access_token} --userType ${user_type}"#)
         account.offline = false
+        // Java 17 and newer don't start with an option they don't know.
+        assert !std.text.join(launch_args(config, industrialis.core.InstanceSettings { override_memory: true }, account, "0")?, " ").contains("PermSize")
         let online = launch_args(config, industrialis.core.InstanceSettings {}, account, "t")?
         assert online.slice(online.len() - 4, online.len()) == ["--accessToken", "t", "--userType", "msa"]
     }

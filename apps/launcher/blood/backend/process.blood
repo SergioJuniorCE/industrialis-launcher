@@ -46,6 +46,7 @@ pub shareable extern service Kernel {
     @target(os: "windows") fn process_times(handle: u64, mut created: FileTime, mut ended: FileTime, mut kernel: FileTime, mut user: FileTime) -> i32 = "GetProcessTimes";
     @target(os: "windows") fn create_process(program: u64, @ptr mut command: [u16], process_rules: u64, thread_rules: u64, inherit: i32, flags: u32, environment: u64, folder: u64, startup: StartupInfo, mut made: ProcessInfo) -> i32 = "CreateProcessW";
     @target(os: "windows") fn close_handle(handle: u64) -> i32 = "CloseHandle";
+    @target(os: "windows") fn installed_memory(mut kilobytes: u64) -> i32 = "GetPhysicallyInstalledSystemMemory";
 }
 
 /// When the process started, and whether it's still running. Windows remembers one that ended while someone holds it open.

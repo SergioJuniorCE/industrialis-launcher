@@ -129,7 +129,7 @@ pub fn LauncherState.drop_dragged(mut state: LauncherState) -> bool {
 
 /// Mods and resource packs go to the instance whose screen is open, or else the selected one; a picture becomes its icon.
 pub fn LauncherState.drop_files(mut state: LauncherState, paths: Vec<str>) {
-    if paths.is_empty() { return }
+    if paths.is_empty() || state.tab == .Setup { return }
     let mods = [path.clone() for path in paths if path.lower().ends_with(".jar") || path.lower().ends_with(".litemod")]
     let packs = [path.clone() for path in paths if path.lower().ends_with(".zip")]
     let about = state.tab == .Settings || state.tab == .Mods || state.tab == .FindMods || state.tab == .Packs || state.tab == .Files || state.tab == .Backups || state.tab == .Log
@@ -156,6 +156,9 @@ pub fn picker_of(field: str) -> (str, Vec<str>, bool) {
         "icon_path" => ("Choose a picture", ["png", "jpg", "jpeg", "webp", "gif", "bmp", "ico"], false)
         "background_path" => ("Choose a picture", ["png", "jpg", "jpeg", "webp", "bmp"], false)
         "prism_dir" => ("Choose Prism's folder", [], false)
+        "setup_world" => ("Choose the world's folder", [], false)
+        "setup_zip" => ("Choose a zipped world", ["zip"], false)
+        "setup_options" => ("Choose a .minecraft folder", [], false)
         _ => if std.os.windows() { ("Choose java.exe or javaw.exe", ["exe"], false) } else { ("Choose the java program", ["*"], false) }
     }
 }
@@ -171,6 +174,8 @@ pub fn LauncherState.picked(mut state: LauncherState, field: str, paths: Vec<str
         "icon_path" => state.action = .Some(.SetIcon { id, path })
         "java_path" => state.change_setting("java_path", .Str { value: path })
         "launcher_java" => state.action = .Some(.UseJava { path })
+        "setup_world" | "setup_zip" => { state.notes.insert(WORLD_CHECK.clone(), "Reading the world…"); state.action = .Some(.ReadWorld { path }) }
+        "setup_options" => state.action = .Some(.FindOptions { dir: path })
         _ => {
             state.texts.insert(field.clone(), path)
             let _ = state.click(if field == PRISM_DIR { "prism.look" } else { "background.set" })

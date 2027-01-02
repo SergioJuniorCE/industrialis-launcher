@@ -1,0 +1,151 @@
+/// What a new player answered while setting up. It's saved after every step, and all of it is applied at the end, when the
+/// game is installed.
+namespace industrialis.backend
+
+@derive(Eq)
+pub struct Setup {
+    /// The screen it's at.
+    pub step: str = "play"
+    /// `single`, `server`, `both`, or empty.
+    pub play: str = ""
+    pub server: str = ""
+    /// Where the server really is, when its address only leads there.
+    pub place: str = ""
+    pub join: bool = true
+    pub server_version: str = ""
+    /// The world to bring, or empty for a new one.
+    pub world: str = ""
+    pub world_name: str = ""
+    pub world_version: str = ""
+    /// The pack version the player chose, or empty to go by the server or take the newest.
+    pub version: str = ""
+    /// 0 for the amount that suits the computer.
+    pub memory_mb: u64 = 0
+    /// The `options.txt` to start with, or empty.
+    pub options: str = ""
+    pub tweaks: Vec<ConfigEdit> = []
+    /// The version being installed, and the instance it becomes.
+    pub installing: str = ""
+    pub id: str = ""
+    pub done: bool = false
+}
+
+pub fn Setup.on_server(setup: Setup) -> bool { setup.play != "single" && !setup.play.is_empty() }
+pub fn Setup.in_world(setup: Setup) -> bool { setup.play != "server" && !setup.play.is_empty() }
+/// Changes to the pack's configs are only offered for a world that starts with them.
+pub fn Setup.new_world(setup: Setup) -> bool { setup.in_world() && setup.world.is_empty() }
+
+pub fn load_setup(paths: LauncherPaths) -> Option<Setup> needs { std.sys.Fs } fails { BackendError } {
+    let .Some(doc) = read_object(paths.setup_path())? else { return .None }
+    let s = Setup {}
+    s.step = text_at(doc, ["step"]) ?? "play"
+    s.play = text_at(doc, ["play"]) ?? ""
+    s.server = text_at(doc, ["server"]) ?? ""
+    s.place = text_at(doc, ["place"]) ?? ""
+    s.server_version = text_at(doc, ["server_version"]) ?? ""
+    s.world = text_at(doc, ["world"]) ?? ""
+    s.world_name = text_at(doc, ["world_name"]) ?? ""
+    s.world_version = text_at(doc, ["world_version"]) ?? ""
+    s.version = text_at(doc, ["version"]) ?? ""
+    s.options = text_at(doc, ["options"]) ?? ""
+    s.installing = text_at(doc, ["installing"]) ?? ""
+    s.id = text_at(doc, ["id"]) ?? ""
+    s.memory_mb = number_at(doc, "memory_mb") ?? 0
+    if doc.get_view("join") is .Some(on) { s.join = on.as_bool() ?? true }
+    if doc.get_view("done") is .Some(on) { s.done = on.as_bool() ?? false }
+    s.tweaks = [ConfigEdit { file: text_at(edit, ["file"]) ?? "", key: text_at(edit, ["key"]) ?? "", value: text_at(edit, ["value"]) ?? "" } for edit in items_of(doc, "tweaks")]
+    .Some(s)
+}
+
+pub fn save_setup(paths: LauncherPaths, s: Setup) needs { std.sys.Fs } fails { BackendError } {
+    let doc = std.json.object()
+    let texts: Vec<(str, str)> = [
+        ("step", s.step.clone()), ("play", s.play.clone()), ("server", s.server.clone()), ("place", s.place.clone()), ("server_version", s.server_version.clone()), ("world", s.world.clone()),
+        ("world_name", s.world_name.clone()), ("world_version", s.world_version.clone()), ("version", s.version.clone()), ("options", s.options.clone()), ("installing", s.installing.clone()), ("id", s.id.clone())
+    ]
+    for (key, value) in texts { doc.push(key, .Str { value: value.clone() }) }
+    doc.push("memory_mb", std.json.Value.from_u64(s.memory_mb))
+    doc.push("join", .Bool { value: s.join })
+    doc.push("done", .Bool { value: s.done })
+    let edits: Vec<std.json.Value> = []
+    for edit in s.tweaks {
+        let one = std.json.object()
+        for (key, value) in [("file", edit.file.clone()), ("key", edit.key.clone()), ("value", edit.value.clone())] { one.push(key, .Str { value: value.clone() }) }
+        edits.push(one.finish())
+    }
+    doc.push("tweaks", .List { items: edits.items })
+    write_document(paths.setup_path(), doc.finish())?
+}
+
+/// Gives the installed game everything that was answered. `version` is the one it should be on, and `memory_mb` what it
+/// may use. Doing it again after a failure is fine: the world, which can't be brought twice, comes last.
+pub fn finish_setup(paths: LauncherPaths, setup: Setup, version: str, memory_mb: u64)
+    needs { http.Client, std.sys.Fs, std.sys.Clock, std.sys.Process, std.tasks.Tasks, Kernel, LaunchLog } fails { BackendError } {
+    let id = setup.id.clone()
+    if !known_instance_ids(paths)?.contains(id) { fail BackendError { message: "The game isn't installed yet." } }
+    let was = load_instance(paths, id)?.settings
+    // The player went back and chose another one after the download had started.
+    if was.pack_version != version { change_pack(paths, id, version, "", false, false, [])? }
+    LaunchLog.line("Setting up the game…")
+    let game = std.path.join(paths.instance_dir(id), ".minecraft")
+    if !setup.options.is_empty() { write_if_changed(std.path.join(game, OPTIONS), read_options(setup.options)?)? }
+    let server = setup.on_server() && !setup.server.is_empty()
+    if server { write_if_changed(std.path.join(game, "servers.dat"), server_list(setup.server))? }
+    if setup.new_world() && !setup.tweaks.is_empty() { let _ = apply_settings(paths, id, "", setup.tweaks)? }
+    let others = !synced_peers(paths, id)?.is_empty()
+    update_instance_settings(paths, id) { mut settings =>
+        if settings.name == "GTNH ${was.pack_version}" { settings.name = "GTNH $version" }
+        // 6 GB is what every instance gets.
+        settings.override_memory = memory_mb != 6144
+        if settings.override_memory { settings.max_ram_mb = memory_mb; settings.min_ram_mb = std.num.min(4096, memory_mb) }
+        settings.join_server_on_launch = server && !setup.in_world() && setup.join
+        if settings.join_server_on_launch { settings.join_server_address = if setup.place.is_empty() { setup.server.clone() } else { setup.place.clone() } }
+        // The other instances' keybinds would replace the ones the player chose here.
+        if !setup.options.is_empty() && others { settings.sync_options = .Some(false) }
+    }?
+    if setup.in_world() && !setup.world.is_empty() { let _ = copy_world(paths, id, setup.world)? }
+}
+
+/// The `options.txt` of a game's folder, or of the folder above, or empty.
+pub fn options_in(dir: str) -> str needs { std.sys.Fs } {
+    for place in ["", ".minecraft", "minecraft"] {
+        let path = std.path.join(if place.is_empty() { dir.clone() } else { std.path.join(dir, place) }, OPTIONS)
+        if is_file(path) { return path }
+    }
+    ""
+}
+
+/// The file the player picked a folder for.
+pub fn find_options(raw: str) -> str needs { std.sys.Fs } fails { BackendError } {
+    let path = options_in(if std.os.windows() { raw.replace("\\", "/") } else { raw.clone() })
+    if path.is_empty() { fail BackendError { message: "There is no options.txt in that folder. Choose the .minecraft folder of a GTNH instance." } }
+    let _ = read_options(path)?
+    path
+}
+
+/// Newer versions of Minecraft write keys in another way, and start the file with their version.
+priv fn read_options(path: str) -> Vec<u8> needs { std.sys.Fs } fails { BackendError } {
+    let raw = read_bytes(path)?
+    if std.text.from_utf8_lossy(raw.view_of()).starts_with("version:") { fail BackendError { message: "Those options are from a newer Minecraft. Choose a GTNH instance." } }
+    raw
+}
+
+/// How much memory the computer has, or 0 when it doesn't say.
+pub fn computer_memory_mb() -> u64 needs { std.sys.Fs, std.sys.Process, Kernel } {
+    if std.os.target() is .Windows {
+        let kilobytes: u64 = 0
+        return if Kernel.installed_memory(mut kilobytes) == 0 { 0 } else { kilobytes / 1024 }
+    }
+    if std.os.linux() {
+        let read: Option<str> = try { std.sys.Fs.read_text("/proc/meminfo")? }
+        let words = std.text.split_whitespace(read ?? "")
+        return if words.len() > 1 && words[0] == "MemTotal:" { (std.text.parse_u64(words[1]) ?? 0) / 1024 } else { 0 }
+    }
+    let cmd = std.sys.command("sysctl")
+    for arg in ["-n", "hw.memsize"] { std.sys.arg(mut cmd, arg) }
+    let ran: Option<std.sys.Output> = try { std.sys.Process.run_status(cmd)? }
+    if ran is .Some(output) { (std.text.parse_u64(output.stdout.trim()) ?? 0) / MB } else { 0 }
+}
+
+/// What the game gets on a computer with that much memory. It wants 4 to 6 GB, and the system and a browser need the rest.
+pub fn suggested_memory_mb(total_mb: u64) -> u64 { if total_mb == 0 { 6144 } else if total_mb < 11000 { 4096 } else if total_mb < 20000 { 6144 } else { 8192 } }

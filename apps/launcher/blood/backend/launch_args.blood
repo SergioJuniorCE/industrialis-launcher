@@ -53,17 +53,25 @@ fn CommandVars.fill(v: CommandVars, command: str) -> str {
 
 /// Minecraft 1.7.10 wants the host and port apart, and Forge wants IPv6 in brackets.
 priv fn server_args(settings: industrialis.core.InstanceSettings) -> Vec<str> fails { BackendError } {
-    let address = settings.join_server_address.trim()
-    if !settings.join_server_on_launch || address.is_empty() { return [] }
+    if !settings.join_server_on_launch || settings.join_server_address.trim().is_empty() { return [] }
+    let (host, port) = server_place(settings.join_server_address)?
+    let args: Vec<str> = ["--server", if host.contains(":") { "[$host]" } else { host.clone() }]
+    if port is .Some(n) { args.push("--port"); args.push("$n") }
+    args
+}
+
+/// The host and port of an address as players write it.
+priv fn server_place(raw: str) -> (str, Option<u16>) fails { BackendError } {
+    let address = raw.trim()
     let host = address.clone()
     let port: Option<str> = .None
     let colons = address.split(":").len() - 1
     if address.starts_with("[") {
-        let close = address.find("]") catch { std.NotFound => fail BackendError { message: "Auto-join IPv6 address is missing its closing bracket" } }
+        let close = address.find("]") catch { std.NotFound => fail BackendError { message: "The server's IPv6 address is missing its closing bracket" } }
         host = address[1..close].clone()
         let rest = address[close + 1..address.len()].clone()
         if !rest.is_empty() {
-            if !rest.starts_with(":") { fail BackendError { message: "Auto-join IPv6 address must use [address]:port" } }
+            if !rest.starts_with(":") { fail BackendError { message: "The server's IPv6 address must use [address]:port" } }
             port = .Some(rest[1..rest.len()].clone())
         }
     } else if colons == 1 {
@@ -72,23 +80,21 @@ priv fn server_args(settings: industrialis.core.InstanceSettings) -> Vec<str> fa
         port = .Some(parts[1].clone())
     }
     if address.starts_with("[") || colons > 1 {
-        let parsed = std.sys.IpAddr.parse(host) catch { std.Malformed { .. } => fail BackendError { message: "Auto-join address contains an invalid IPv6 address" } }
-        if !(parsed is .V6(_)) { fail BackendError { message: "Auto-join address contains an invalid IPv6 address" } }
+        let parsed = std.sys.IpAddr.parse(host) catch { std.Malformed { .. } => fail BackendError { message: "The server's address contains an invalid IPv6 address" } }
+        if !(parsed is .V6(_)) { fail BackendError { message: "The server's address contains an invalid IPv6 address" } }
     }
-    if host.is_empty() { fail BackendError { message: "Auto-join address must contain a hostname or IP address" } }
+    if host.is_empty() { fail BackendError { message: "The server's address must contain a hostname or IP address" } }
     for i in 0..host.len() {
         let c = host.byte(i)
-        if c <= 32 || c == 127 || c == 47 || c == 92 || c == 91 || c == 93 || c == 63 || c == 35 { fail BackendError { message: "Auto-join address must contain a hostname or IP address" } }
+        if c <= 32 || c == 127 || c == 47 || c == 92 || c == 91 || c == 93 || c == 63 || c == 35 { fail BackendError { message: "The server's address must contain a hostname or IP address" } }
     }
-    let args: Vec<str> = ["--server", if host.contains(":") { "[$host]" } else { host.clone() }]
     if port is .Some(text) {
         let n: u64 = 0
         for i in 0..text.len() { let c = text.byte(i); n = if c < 48 || c > 57 || n > 65535 { 65536 } else { n * 10 + (c - 48).to_u64() } }
-        if n == 0 || n > 65535 { fail BackendError { message: "Auto-join server port must be a number from 1 to 65535" } }
-        args.push("--port")
-        args.push("$n")
+        if n == 0 || n > 65535 { fail BackendError { message: "The server's port must be a number from 1 to 65535" } }
+        return (host, .Some(n.to_u16()))
     }
-    args
+    (host, .None)
 }
 
 pub fn build_classpath(libraries: Vec<str>) -> str {
@@ -103,10 +109,6 @@ pub fn launch_args(config: LaunchConfig, settings: industrialis.core.InstanceSet
     let user_type = if account.offline { "legacy" } else { "msa" }
     let memory = settings.override_memory
     let args: Vec<str> = ["-Xms${if memory { settings.min_ram_mb } else { 4096 }}M", "-Xmx${if memory { settings.max_ram_mb } else { 6144 }}M"]
-    if memory && settings.perm_gen_mb > 0 {
-        args.push("-XX:PermSize=${settings.perm_gen_mb}M")
-        args.push("-XX:MaxPermSize=${settings.perm_gen_mb}M")
-    }
     if settings.override_java_args { for arg in split_command_args(settings.jvm_args) { args.push(arg.clone()) } }
     args.push("-cp")
     args.push(build_classpath(config.libraries))

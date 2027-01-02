@@ -37,7 +37,7 @@ pub const PRISM_DIR: str = "prism_dir"
 pub const DRIVE_CLIENT: str = "drive_client"
 pub const CLOUD_LIMIT: str = "cloud_limit"
 /// Fields that aren't settings. The others are named after the setting they change.
-const LOOSE_FIELDS: Vec<str> = [ACCOUNT_NAME, INSTALL_NAME, INSTALL_GROUP, MOD_PATH, MOD_SEARCH, FIND_MODS, PACK_PATH, ICON_PATH, FILE_SEARCH, PROFILE_NEW, EDIT_FILE, EDIT_KEY, EDIT_VALUE, COPY_NAME, GROUP_NEW, GROUP_NAME, ENV_NEW, LAUNCHER_JAVA, PRISM_DIR, FIND_THEMES, THEME_NAME, WINDOW_W, WINDOW_H, HEX_EYEBROW, HEX_TITLE, HEX_SUBTITLE, DRIVE_CLIENT, CLOUD_LIMIT, LIBRARY_SEARCH, BACKGROUND_PATH]
+const LOOSE_FIELDS: Vec<str> = [ACCOUNT_NAME, INSTALL_NAME, INSTALL_GROUP, MOD_PATH, MOD_SEARCH, FIND_MODS, PACK_PATH, ICON_PATH, FILE_SEARCH, PROFILE_NEW, EDIT_FILE, EDIT_KEY, EDIT_VALUE, COPY_NAME, GROUP_NEW, GROUP_NAME, ENV_NEW, LAUNCHER_JAVA, PRISM_DIR, FIND_THEMES, THEME_NAME, WINDOW_W, WINDOW_H, HEX_EYEBROW, HEX_TITLE, HEX_SUBTITLE, DRIVE_CLIENT, CLOUD_LIMIT, LIBRARY_SEARCH, BACKGROUND_PATH, SETUP_SERVER]
 
 /// A setting the player changed that isn't saved yet.
 pub struct Edit {
@@ -57,7 +57,6 @@ fn switch_of(key: str) -> str {
         "java_path" => "override_java_location"
         "min_ram_mb" => "override_memory"
         "max_ram_mb" => "override_memory"
-        "perm_gen_mb" => "override_memory"
         "jvm_args" => "override_java_args"
         "pre_launch_command" => "override_commands"
         "wrapper_command" => "override_commands"
@@ -107,7 +106,7 @@ pub fn LauncherState.is_on(state: LauncherState, key: str) -> bool { state.saved
 fn LauncherState.locked(state: LauncherState) -> bool { state.edited() is .None || state.games.lookup(state.editing).is_some() }
 
 pub fn LauncherState.can_edit(state: LauncherState, key: str) -> bool {
-    if key == ACCOUNT_NAME || key == LIBRARY_SEARCH || key == BACKGROUND_PATH || key == INSTALL_NAME || key == INSTALL_GROUP || key == MOD_SEARCH || key == FIND_MODS || key == FILE_SEARCH || key == PROFILE_NEW || key == EDIT_FILE || key == EDIT_KEY || key == EDIT_VALUE || key == GROUP_NEW || key == GROUP_NAME || key == LAUNCHER_JAVA || key == PRISM_DIR || key == FIND_THEMES || key == THEME_NAME || key == WINDOW_W || key == WINDOW_H || key == HEX_EYEBROW || key == HEX_TITLE || key == HEX_SUBTITLE || key == DRIVE_CLIENT || key == CLOUD_LIMIT || key.starts_with(COLOR) { return true }
+    if key == ACCOUNT_NAME || key == LIBRARY_SEARCH || key == BACKGROUND_PATH || key == INSTALL_NAME || key == INSTALL_GROUP || key == MOD_SEARCH || key == FIND_MODS || key == FILE_SEARCH || key == PROFILE_NEW || key == EDIT_FILE || key == EDIT_KEY || key == EDIT_VALUE || key == GROUP_NEW || key == GROUP_NAME || key == LAUNCHER_JAVA || key == PRISM_DIR || key == FIND_THEMES || key == THEME_NAME || key == WINDOW_W || key == WINDOW_H || key == HEX_EYEBROW || key == HEX_TITLE || key == HEX_SUBTITLE || key == DRIVE_CLIENT || key == CLOUD_LIMIT || key.starts_with(COLOR) || key.starts_with("setup_") { return true }
     if state.locked() { return false }
     let switch = switch_of(key)
     switch.is_empty() || state.is_on(switch)
@@ -158,7 +157,7 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
     if key.key_char is .Some(text) { return state.typed(state.field.commit(text, now_ns)) }
     let code: i32 = match key.key {
         "enter" => {
-            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (BACKGROUND_PATH, "background.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (LAUNCHER_JAVA, "java.save"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (WINDOW_W, "window.save"), (WINDOW_H, "window.save"), (DRIVE_CLIENT, "cloud.connect"), (CLOUD_LIMIT, "cloud.limit"), (HEX_EYEBROW, "hex.text"), (HEX_TITLE, "hex.text"), (HEX_SUBTITLE, "hex.text")]
+            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (BACKGROUND_PATH, "background.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (LAUNCHER_JAVA, "java.save"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (WINDOW_W, "window.save"), (WINDOW_H, "window.save"), (DRIVE_CLIENT, "cloud.connect"), (CLOUD_LIMIT, "cloud.limit"), (HEX_EYEBROW, "hex.text"), (HEX_TITLE, "hex.text"), (HEX_SUBTITLE, "hex.text"), (SETUP_SERVER, "setup.next")]
             for (field, button) in buttons { if state.focus == field {
                 // Clicking puts the field away, but the next match is one more Enter.
                 if field == FILE_SEARCH { let _ = state.click_files("find") } else { let _ = state.click(button) }
@@ -185,6 +184,7 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
 priv fn LauncherState.fields(state: LauncherState) -> Vec<str> {
     match state.tab {
         .Accounts => [ACCOUNT_NAME.clone()]
+        .Setup => match state.setup_step() { .Server => [SETUP_SERVER.clone()], .Account => if state.signing_in { [] } else { [ACCOUNT_NAME.clone()] }, _ => [] }
         .Preferences => {
             let names: Vec<str> = if state.hex_on() && state.settings.hex_field.labels { [HEX_EYEBROW.clone(), HEX_TITLE.clone(), HEX_SUBTITLE.clone()] } else { [] }
             if !state.drive.connected { names.push(DRIVE_CLIENT.clone()) }
@@ -207,7 +207,7 @@ priv fn LauncherState.fields(state: LauncherState) -> Vec<str> {
         .Packs => [PACK_PATH.clone()]
         .FindMods => [FIND_MODS.clone()]
         .Settings => {
-            let names: Vec<str> = ["name", "pack_version", ICON_PATH.clone(), BACKGROUND_PATH.clone(), GROUP_NEW.clone(), "min_ram_mb", "max_ram_mb", "perm_gen_mb", "java_path", "jvm_args", "window_width", "window_height", "join_server_address", ENV_NEW.clone(), "pre_launch_command", "wrapper_command", "post_exit_command", COPY_NAME.clone()]
+            let names: Vec<str> = ["name", "pack_version", ICON_PATH.clone(), BACKGROUND_PATH.clone(), GROUP_NEW.clone(), "min_ram_mb", "max_ram_mb", "java_path", "jvm_args", "window_width", "window_height", "join_server_address", ENV_NEW.clone(), "pre_launch_command", "wrapper_command", "post_exit_command", COPY_NAME.clone()]
             [name.clone() for name in names if name != "pack_version" || state.sets_version()]
         }
         _ => []
@@ -600,6 +600,7 @@ fn LauncherState.click_form(mut state: LauncherState, id: str) -> bool {
         state.action = .Some(.ClearLog { id: state.editing.clone() })
         return true
     }
+    if id.starts_with("setup.") { return state.click_setup(id[6..id.len()].clone()) }
     if id.starts_with("group.") { return state.click_group(id[6..id.len()].clone()) }
     if id.starts_with("instance.") { return state.click_instance(id[9..id.len()].clone()) }
     if id.starts_with("env.") { return state.click_variables(id[4..id.len()].clone()) }

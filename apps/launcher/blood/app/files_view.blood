@@ -333,7 +333,7 @@ fn files(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> 
 /// Changes to the profiles are saved at once. The list then shows what was really saved.
 fn LauncherState.click_profiles(mut state: LauncherState, name: str) -> bool {
     let profiles = state.profiles.clone()
-    if state.tab == .Install { return state.click_install_tweaks(name) }
+    if state.tab == .Install || state.tab == .Setup { return state.click_install_tweaks(name) }
     match name {
         "undo" => { if state.undo is .None || state.locked() { return false }; state.action = .Some(.UndoProfile); return true }
         "open" => { state.go(.Profiles); state.profiles = []; state.profile = ""; state.profiles_note = ""; state.removing = ""; state.action = .Some(.ListProfiles); return true }
@@ -389,10 +389,14 @@ fn LauncherState.click_profiles(mut state: LauncherState, name: str) -> bool {
 
 /// A new instance can start with a profile, and with more or other tweaks than that.
 priv fn LauncherState.click_install_tweaks(mut state: LauncherState, name: str) -> bool {
+    let all = tweaks()
+    if state.tab == .Setup {
+        for n in 0..all.len() { for c in 0..all[n].choices.len() { if name == "tweak.$n.$c" { state.setup.tweaks = all[n].put(state.setup.tweaks, all[n].choices[c].1); return true } } }
+        return false
+    }
     if state.install_busy || !state.target.is_empty() { return false }
     if name == "none" { state.install_profile = ""; state.install_tweaks = []; return true }
     for i in 0..state.profiles.len() { if name == "use.$i" { state.install_profile = state.profiles[i].name.clone(); state.install_tweaks = state.profiles[i].edits.clone(); return true } }
-    let all = tweaks()
     for n in 0..all.len() { for c in 0..all[n].choices.len() { if name == "tweak.$n.$c" { state.install_tweaks = all[n].put(state.install_tweaks, all[n].choices[c].1); state.install_profile = ""; return true } } }
     false
 }

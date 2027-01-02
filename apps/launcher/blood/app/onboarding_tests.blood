@@ -1,0 +1,93 @@
+namespace industrialis.app
+
+priv fn beginner() -> LauncherState {
+    let state = sample(0)
+    state.versions = [version("2.9.4-beta-1", false), version("2.9.3", true), version("2.8.4", true)]
+    state.computer_mb = 16000
+    state.open_setup()
+    state
+}
+
+priv fn take(mut state: LauncherState) -> Option<Action> { let wanted = state.action.clone(); state.action = .None; wanted }
+
+priv fn to_step(mut state: LauncherState, step: SetupStep) { for _ in 0..12 { if state.setup_step() != step { let _ = take(mut state); let _ = state.click("setup.next") } } }
+
+test "every way to play has its own steps, and going back keeps the answers" {
+    let state = beginner()
+    assert state.tab == .Setup && state.setup_steps().len() == 8 && !state.click("setup.next") && !state.click("setup.back")
+    assert state.click("setup.play.single") && state.setup_step() == .World && state.setup_steps().contains(.Tweaks) && !state.setup_steps().contains(.Server)
+    assert state.click("setup.back") && state.click("setup.play.both") && state.setup_step() == .Server && state.setup_steps().len() == 11
+    // Every screen can be drawn, in both sizes of window.
+    for _ in 0..11 { for (w, h) in [(1280.0f32, 800.0f32), (820.0, 560.0)] { let _ = state.view(w, h) }; let _ = state.click("setup.next") }
+    assert state.setup_step() == .Ready && state.setup.play == "both"
+    state.setup.world = "/w"
+    assert !state.setup_steps().contains(.Tweaks) && state.setup_step() == .Ready
+}
+
+test "the server decides the version until the player does" {
+    let state = beginner()
+    let _ = state.click("setup.play.server")
+    assert state.click("field.$SETUP_SERVER")
+    state.insert("a.test ")
+    keys(mut state, ["enter"])?
+    assert take(mut state) == .Some(.AskServer { address: "a.test" }) && state.setup_step() == .Server
+    let found = industrialis.backend.ServerInfo { place: "b.test:2", players: 3, room: 20, version: "2.8.4", extra: ["x"] }
+    // An answer for an address typed before.
+    state.hear(TaskEvent { id: SERVER_CHECK, news: .Server { address: "old.test", found: found.clone() } })
+    assert state.server is .None
+    state.hear(TaskEvent { id: SERVER_CHECK, news: .Server { address: "a.test", found } })
+    state.hear(TaskEvent { id: SERVER_CHECK, news: .Ended { problem: .None } })
+    assert state.setup_version() == "2.8.4" && state.setup.place == "b.test:2" && state.click("setup.next") && state.setup_step() == .Version
+    assert state.click("setup.version.2.9.3") && state.setup_version() == "2.9.3"
+    // One that doesn't answer isn't asked again by going on.
+    let _ = state.click("setup.back")
+    let _ = state.click("field.$SETUP_SERVER")
+    state.insert("off.test")
+    let _ = state.click("setup.next")
+    state.hear(TaskEvent { id: SERVER_CHECK, news: .Ended { problem: .Some("No answer") } })
+    assert take(mut state) == .Some(.AskServer { address: "off.test" }) && state.setup.server_version.is_empty() && state.click("setup.next") && state.setup_step() == .Version
+}
+
+test "a world from a newer pack is pointed out" {
+    let state = beginner()
+    let _ = state.click("setup.play.single")
+    state.picked(SETUP_ZIP, ["/w.zip"])
+    assert take(mut state) == .Some(.ReadWorld { path: "/w.zip" })
+    state.hear(TaskEvent { id: WORLD_CHECK, news: .World { found: industrialis.backend.WorldInfo { path: "/w.zip", name: "Base", version: "2.9.3" } } })
+    assert state.setup.world_name == "Base" && !state.world_is_newer()
+    state.setup.version = "2.8.4"
+    assert state.world_is_newer() && state.click("setup.world.new") && !state.world_is_newer()
+}
+
+test "the download starts with the version, and Play waits for it" {
+    let state = beginner()
+    let _ = state.click("setup.play.single")
+    to_step(mut state, .Version)
+    assert state.click("setup.next") && take(mut state) == .Some(.SetUp { version: "2.9.3" }) && state.install_busy
+    state.setup.id = "pack-0"
+    to_step(mut state, .Tweaks)
+    assert state.click("profile.tweak.0.0") && state.setup.tweaks.len() == 1
+    to_step(mut state, .Ready)
+    assert state.click("setup.play") && take(mut state) is .None && state.setup_ending == .Play && !state.click("setup.back") && state.click("setup.later") && state.click("setup.play")
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    state.show_library(sample(1).library)
+    state.end_setup()
+    let .Some(.FinishSetup { setup, version, memory_mb }) = take(mut state) else { assert false; return }
+    assert setup.tweaks.len() == 1 && version == "2.9.3" && memory_mb == 6144 && state.games.lookup("pack-0") == .Some(.Updating)
+    let failed = state.clone()
+    failed.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .Some("The disk is full.") } })
+    assert failed.tab == .Setup && !failed.setup.done && failed.notes.lookup(INSTALL) == .Some("The disk is full.") && failed.click("setup.play") && take(mut failed) is .Some(.FinishSetup { .. })
+    state.hear(TaskEvent { id: INSTALL, news: .Ended { problem: .None } })
+    assert state.setup.done && state.tab == .Home && state.action == .Some(.Play { id: "pack-0" })
+}
+
+test "a setup that was closed goes on where it was, and one that's over starts again" {
+    let state = sample(0)
+    state.setup = industrialis.backend.Setup { step: "look", play: "both", installing: "2.8.4", id: "GTNH-2.8.4", version: "2.8.4" }
+    state.open_setup()
+    assert state.setup_step() == .Look && state.action == .Some(.SetUp { version: "2.8.4" }) && state.setup.id == "GTNH-2.8.4"
+    assert state.click("setup.skip") && state.setup.done && state.tab == .Home
+    state.action = .None
+    assert state.click("setup.open") && state.tab == .Setup && state.setup == industrialis.backend.Setup {}
+    assert memory_choices(8000) == [4096] && memory_choices(16000) == [4096, 6144, 8192, 10240]
+}
