@@ -571,6 +571,26 @@ test "the settings open over a screen, and go back to it" {
     assert state.click("nav.preferences") && state.click("settings.close") && state.tab == .Instances
 }
 
+test "a search finds settings in every section" {
+    let state = sample(1)
+    assert state.click("nav.preferences") && state.click("field.settings_search")
+    for (typed, first) in [("nightly", "Channel"), ("JAVA look", "Java on this computer"), ("maximized", ""), ("  ", "")] {
+        state.field.select_all()
+        state.insert(typed)
+        let found = state.found_settings()
+        assert (if found.is_empty() { "" } else { found[0].1.clone() }) == first
+    }
+    state.framed = true
+    state.field.select_all()
+    state.insert("maximized")
+    let _ = state.press(bloodui.Keystroke.parse("enter")?, 0)
+    assert state.section == .General && state.found_settings().is_empty() && state.focus.is_empty()
+    assert state.click("section.java") && state.click("field.settings_search")
+    state.insert("drive")
+    let _ = state.press(bloodui.Keystroke.parse("escape")?, 0)
+    assert state.found_settings().is_empty() && state.tab == .Preferences && state.section == .Java
+}
+
 test "the launcher's window gets a size it can have" {
     let state = sample(1)
     assert state.click("nav.preferences") && state.field_text(WINDOW_W) == "1100"

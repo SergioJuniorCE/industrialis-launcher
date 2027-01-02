@@ -36,8 +36,9 @@ pub const BACKGROUND_PATH: str = "background_path"
 pub const PRISM_DIR: str = "prism_dir"
 pub const DRIVE_CLIENT: str = "drive_client"
 pub const CLOUD_LIMIT: str = "cloud_limit"
+pub const SETTINGS_SEARCH: str = "settings_search"
 /// Fields that aren't settings. The others are named after the setting they change.
-const LOOSE_FIELDS: Vec<str> = [ACCOUNT_NAME, INSTALL_NAME, INSTALL_GROUP, MOD_PATH, MOD_SEARCH, FIND_MODS, PACK_PATH, ICON_PATH, FILE_SEARCH, PROFILE_NEW, EDIT_FILE, EDIT_KEY, EDIT_VALUE, COPY_NAME, GROUP_NEW, GROUP_NAME, ENV_NEW, LAUNCHER_JAVA, PRISM_DIR, FIND_THEMES, THEME_NAME, WINDOW_W, WINDOW_H, HEX_EYEBROW, HEX_TITLE, HEX_SUBTITLE, DRIVE_CLIENT, CLOUD_LIMIT, LIBRARY_SEARCH, BACKGROUND_PATH, SETUP_SERVER]
+const LOOSE_FIELDS: Vec<str> = [ACCOUNT_NAME, INSTALL_NAME, INSTALL_GROUP, MOD_PATH, MOD_SEARCH, FIND_MODS, PACK_PATH, ICON_PATH, FILE_SEARCH, PROFILE_NEW, EDIT_FILE, EDIT_KEY, EDIT_VALUE, COPY_NAME, GROUP_NEW, GROUP_NAME, ENV_NEW, LAUNCHER_JAVA, PRISM_DIR, FIND_THEMES, THEME_NAME, WINDOW_W, WINDOW_H, HEX_EYEBROW, HEX_TITLE, HEX_SUBTITLE, DRIVE_CLIENT, CLOUD_LIMIT, LIBRARY_SEARCH, BACKGROUND_PATH, SETUP_SERVER, SETTINGS_SEARCH]
 
 /// A setting the player changed that isn't saved yet.
 pub struct Edit {
@@ -106,7 +107,7 @@ pub fn LauncherState.is_on(state: LauncherState, key: str) -> bool { state.saved
 fn LauncherState.locked(state: LauncherState) -> bool { state.edited() is .None || state.games.lookup(state.editing).is_some() }
 
 pub fn LauncherState.can_edit(state: LauncherState, key: str) -> bool {
-    if key == ACCOUNT_NAME || key == LIBRARY_SEARCH || key == BACKGROUND_PATH || key == INSTALL_NAME || key == INSTALL_GROUP || key == MOD_SEARCH || key == FIND_MODS || key == FILE_SEARCH || key == PROFILE_NEW || key == EDIT_FILE || key == EDIT_KEY || key == EDIT_VALUE || key == GROUP_NEW || key == GROUP_NAME || key == LAUNCHER_JAVA || key == PRISM_DIR || key == FIND_THEMES || key == THEME_NAME || key == WINDOW_W || key == WINDOW_H || key == HEX_EYEBROW || key == HEX_TITLE || key == HEX_SUBTITLE || key == DRIVE_CLIENT || key == CLOUD_LIMIT || key.starts_with(COLOR) || key.starts_with("setup_") { return true }
+    if key == ACCOUNT_NAME || key == LIBRARY_SEARCH || key == BACKGROUND_PATH || key == INSTALL_NAME || key == INSTALL_GROUP || key == MOD_SEARCH || key == FIND_MODS || key == FILE_SEARCH || key == PROFILE_NEW || key == EDIT_FILE || key == EDIT_KEY || key == EDIT_VALUE || key == GROUP_NEW || key == GROUP_NAME || key == LAUNCHER_JAVA || key == PRISM_DIR || key == FIND_THEMES || key == THEME_NAME || key == WINDOW_W || key == WINDOW_H || key == HEX_EYEBROW || key == HEX_TITLE || key == HEX_SUBTITLE || key == DRIVE_CLIENT || key == CLOUD_LIMIT || key == SETTINGS_SEARCH || key.starts_with(COLOR) || key.starts_with("setup_") { return true }
     if state.locked() { return false }
     let switch = switch_of(key)
     switch.is_empty() || state.is_on(switch)
@@ -145,6 +146,7 @@ fn LauncherState.leave_field(mut state: LauncherState) {
 fn LauncherState.open_section(mut state: LauncherState, section: Section) {
     state.section = section
     state.go(.Preferences)
+    let _ = state.texts.remove(SETTINGS_SEARCH)
     state.preferences_note = ""
     state.removing = ""
     state.fill_preferences()
@@ -202,7 +204,7 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
     if key.key_char is .Some(text) { return state.typed(state.field.commit(text, now_ns)) }
     let code: i32 = match key.key {
         "enter" => {
-            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (BACKGROUND_PATH, "background.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (DRIVE_CLIENT, "cloud.connect"), (SETUP_SERVER, "setup.next")]
+            let buttons: Vec<(str, str)> = [(ACCOUNT_NAME, "account.add"), (MOD_PATH, "mod.add"), (PACK_PATH, "pack.add"), (ICON_PATH, "icon.set"), (BACKGROUND_PATH, "background.set"), (FILE_SEARCH, "file.find"), (PROFILE_NEW, "profile.new"), (EDIT_VALUE, "profile.add"), (FIND_MODS, "mod.search"), (COPY_NAME, "instance.copy"), (GROUP_NEW, "group.new"), (GROUP_NAME, "group.save"), (ENV_NEW, "env.add"), (PRISM_DIR, "prism.look"), (FIND_THEMES, "theme.search"), (THEME_NAME, "theme.save"), (DRIVE_CLIENT, "cloud.connect"), (SETUP_SERVER, "setup.next"), (SETTINGS_SEARCH, "found.0")]
             for (field, button) in buttons { if state.focus == field {
                 // Clicking puts the field away, but the next match is one more Enter.
                 if field == FILE_SEARCH { let _ = state.click_files("find") } else { let _ = state.click(button) }
@@ -211,7 +213,7 @@ pub fn LauncherState.press(mut state: LauncherState, key: bloodui.Keystroke, now
             state.leave_field()
             return .Handled
         }
-        "escape" => { if state.tab == .Preferences { state.fill_preferences() }; state.leave_field(); return .Handled }
+        "escape" => { if state.focus == SETTINGS_SEARCH { let _ = state.texts.remove(SETTINGS_SEARCH) }; if state.tab == .Preferences { state.fill_preferences() }; state.leave_field(); return .Handled }
         "backspace" => ui.engine.HOST_KEY_BACKSPACE
         "delete" => ui.engine.HOST_KEY_DELETE
         "left" => ui.engine.HOST_KEY_LEFT
@@ -399,6 +401,7 @@ fn LauncherState.typed(mut state: LauncherState, action: ui.FieldAction) -> ui.F
     let text = state.field.value.clone()
     let key = state.focus.clone()
     if state.forge_field(key) is .Some((i, _)) { state.set_forge(i, text); return action }
+    if key == SETTINGS_SEARCH { state.scroll = 0.0 }
     if LOOSE_FIELDS.contains(key) || key.starts_with(COLOR) { state.texts.insert(key, text); return action }
     if setting_value(key, text) is .Some(value) {
         if state.bad_number { state.bad_number = false; state.settings_note = "" }
@@ -640,6 +643,11 @@ fn LauncherState.click_form(mut state: LauncherState, id: str) -> bool {
     if id.starts_with("env.") { return state.click_variables(id[4..id.len()].clone()) }
     if id.starts_with("library.") || id.starts_with("background.") { return state.click_look(id) }
     if id.starts_with("java.") || id.starts_with("theme.") || id.starts_with("window.") || id.starts_with("hex.") || id.starts_with("launcher.") { return state.click_preferences(id) }
+    if id.starts_with("found.") {
+        let found = state.found_settings()
+        for i in 0..found.len() { if id == "found.$i" { state.open_section(found[i].0); return true } }
+        return false
+    }
     if id.starts_with("section.") { if section_of(id[8..id.len()].clone()) is .Some(section) { state.open_section(section); return true } }
     if id.starts_with("cloud.") { return state.click_cloud(id[6..id.len()].clone()) }
     if id.starts_with("prism.") { return state.click_prism(id[6..id.len()].clone()) }

@@ -22,6 +22,41 @@ fn section_of(name: str) -> Option<Section> {
     .None
 }
 
+/// The settings with every word of the search in their name, their section or the words that go with them.
+/// shortcut: a list next to the rows themselves, so a new setting needs a line here too; build it from the rows if one is forgotten
+fn LauncherState.found_settings(state: LauncherState) -> Vec<(Section, str)> {
+    let wanted = [word.clone() for word in state.field_text(SETTINGS_SEARCH).lower().split(" ") if !word.is_empty()]
+    if wanted.is_empty() { return [] }
+    let (framed, hex, drive) = (state.framed, state.hex_on(), state.drive.connected)
+    let all: Vec<(bool, Section, str, str)> = [
+        (true, .General, "Window size", "width height resolution"), (framed, .General, "Start maximized", "window fullscreen"), (true, .General, "Setup", "run again first questions onboarding"), (true, .General, "Launcher's folder", "open files data location"),
+        (true, .Appearance, "Mode", "dark light colors"), (true, .Appearance, "Theme", "colors monochrome industrialis midnight sandstone evangelion"), (true, .Appearance, "More themes", "make your own edit colors vs code open vsx"),
+        (framed, .Appearance, "Window look", "solid frosted glass mica transparent blur"), (framed && state.settings.window_material != .Opaque, .Appearance, "How solid", "opacity transparent glass"),
+        (hex, .Appearance, "Background", "pattern style intensity warning stripes spread side lines mouse stand still animation motion status plates"),
+        (true, .Java, "Default Java", "path jdk runtime"), (true, .Java, "Java on this computer", "look find installed jdk"),
+        (true, .Backups, "Google Drive", "cloud connect disconnect client id sync"), (drive, .Backups, "New backups", "send now upload"), (drive, .Backups, "Backups to keep", "limit number delete"),
+        (true, .Keys, "Launch keys", "shortcuts hotkeys keybinds keyboard play"),
+        (true, .Updates, "This version", "check for updates"), (true, .Updates, "Channel", "stable nightly preview beta"), (true, .Updates, "What changed", "changelog release notes"), (true, .Updates, "All releases", "github download"),
+    ]
+    let found: Vec<(Section, str)> = []
+    for (there, section, name, words) in all {
+        let text = "$name ${section.look().1} $words".lower()
+        if there && [word.clone() for word in wanted if !text.contains(word)].is_empty() { found.push((section, name.clone())) }
+    }
+    found
+}
+
+priv fn found_rows(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
+    let found = state.found_settings()
+    if found.is_empty() { return page.child(lines_in("No settings match.", width - PAGE_PADDING * 2.0, hex_color(t.muted_foreground))) }
+    for i in 0..found.len() {
+        let (section, name) = found[i].clone()
+        page = page.child(row_box(t).id(bloodui.ElementId.new("found.$i")).cursor(.Pointer).hover(faded).child(two_lines(name, section.look().1, t)).child(glyph("chevron-right", 16.0, hex_color(t.muted_foreground))))
+    }
+    page
+}
+
 /// The settings, and what's opened from there.
 fn LauncherState.in_settings(state: LauncherState) -> bool { state.tab == .Preferences || state.tab == .Changelog || state.tab == .FindThemes || state.tab == .EditTheme }
 
@@ -38,10 +73,11 @@ fn settings_over(state: LauncherState, width: f32, height: f32, t: industrialis.
     // Cutting off goes along straight edges, so the corners of the dialog are rounded again here, and only on its side.
     let list = bloodui.div().relative().flex_col().gap(3.0).p(10.0).w(.Px(SECTIONS_WIDTH)).h(.Px(high - 2.0)).flex_shrink_0().rounded(11.0).bg(hex_color(t.card))
         .child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(20.0)).size(.Px(SECTIONS_WIDTH - 20.0), .Px(high - 2.0)).bg(hex_color(t.card)))
-        .child(bloodui.div().items_center().px(10.0).h(.Px(36.0)).flex_shrink_0().child(label("Settings", 15.0, .Bold, hex_color(t.foreground))))
+        .child(bloodui.div().pb(6.0).flex_shrink_0().child(text_field(state, SETTINGS_SEARCH, "Search settings", SECTIONS_WIDTH - 20.0, t)))
+    let searching = !state.field_text(SETTINGS_SEARCH).trim().is_empty()
     for section in [Section.General, .Appearance, .Java, .Backups, .Keys, .Updates] {
         let (id, name, icon) = section.look()
-        let chosen = section == state.section
+        let chosen = section == state.section && !searching
         let color = hex_color(if chosen { t.primary } else { t.muted_foreground })
         let row = bloodui.div().id(bloodui.ElementId.new("section.$id")).items_center().gap(10.0).px(10.0).h(.Px(36.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded)
             .child(glyph(icon, 16.0, color)).child(bloodui.div().flex_1().child(label(name, 13.0, if chosen { .Semibold } else { .Normal }, if chosen { color } else { hex_color(t.foreground) })))
@@ -49,10 +85,10 @@ fn settings_over(state: LauncherState, width: f32, height: f32, t: industrialis.
         list = list.child(if chosen { row.bg(tinted(hex_color(t.primary), hex_color(t.card))) } else { row })
     }
     let room = wide - SECTIONS_WIDTH - 2.0
-    let page = match state.tab { .Changelog => changelog(state, room, t), .FindThemes => find_themes(state, room, t), .EditTheme => edit_theme(state, room, t), _ => preferences(state, room, t) }
-    let name = state.section.look().1
+    let page = if searching { found_rows(state, room, t) } else { match state.tab { .Changelog => changelog(state, room, t), .FindThemes => find_themes(state, room, t), .EditTheme => edit_theme(state, room, t), _ => preferences(state, room, t) } }
+    let name = "Settings  /  ${state.section.look().1}"
     let head = bloodui.div().items_center().px(PAGE_PADDING).h(.Px(DIALOG_HEAD - 1.0)).w(.Px(room)).flex_shrink_0()
-        .child(bloodui.div().flex_1().child(label(match state.tab { .Changelog => "$name  /  What changed", .FindThemes => "$name  /  Get more", .EditTheme => "$name  /  Your own theme", _ => name.clone() }, 14.0, .Semibold, hex_color(t.foreground))))
+        .child(bloodui.div().flex_1().child(label(if searching { "Settings  /  Search" } else { match state.tab { .Changelog => "$name  /  What changed", .FindThemes => "$name  /  Get more", .EditTheme => "$name  /  Your own theme", _ => name.clone() } }, 14.0, .Semibold, hex_color(t.foreground))))
         .child(bloodui.div().id(bloodui.ElementId.new("settings.close")).items_center().justify_center().size(.Px(32.0), .Px(32.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded).child(glyph("x", 16.0, hex_color(t.muted_foreground))))
     let body = bloodui.div().relative().size(.Px(room), .Px(high - DIALOG_HEAD - 2.0)).flex_shrink_0().overflow_hidden()
     // The field goes on behind it, in the same place as on the screen below.
