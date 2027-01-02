@@ -23,7 +23,7 @@ The launcher has been rewritten in Blood and BloodUI. It opens your existing ins
 - Games with "Use other limits" for memory didn't start on Java 17 and newer.
 - Mods you turned off stay off after a pack update.
 - An expired Microsoft sign-in asks you to sign in again.
-- In-app updates work when the temporary folder has a space in its path, from this version on.
+- In-app updates work when the temporary folder has a space in its path.
 
 ## Changed
 
