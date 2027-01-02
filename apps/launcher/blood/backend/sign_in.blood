@@ -57,6 +57,8 @@ pub layer SafeWeb.Curl: SafeWeb needs { std.sys.Process, std.sys.Clock } {
 priv fn curl_config(options: Vec<(str, str)>) -> str {
     let out = "silent\nproto = \"=https\"\nmax-time = 30\nuser-agent = \"IndustrialisLauncher\"\nwrite-out = \"\\n%{http_code}\"\n"
     for (name, value) in options {
+        // Newer curls refuse a switch such as `location` with a value.
+        if value == "true" { out = "$out$name\n"; continue }
         let quoted = value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
         out = "$out$name = \"$quoted\"\n"
     }
