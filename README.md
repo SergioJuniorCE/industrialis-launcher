@@ -31,7 +31,7 @@ It is an unofficial launcher, not affiliated with GT New Horizons or Mojang.
 | macOS Apple Silicon    | `IndustrialisLauncher-macos-arm64.dmg`  | Ad-hoc signed and not notarized; update manually via the DMG.            |
 | Linux x64              | `IndustrialisLauncher-linux-x64.tar.gz` | Needs a graphical desktop, Vulkan, Fontconfig and X11/Wayland libraries. |
 
-Current release: **0.9.0** — see [release notes](apps/launcher/RELEASE_NOTES.md). Nightly and preview builds are published as prereleases on the [Releases page](https://github.com/SergioJuniorCE/industrialis-launcher/releases); pick **Stable**, **Nightly** or **Preview** in **Settings → Updates**.
+Current release: **0.10.0** — see [release notes](apps/launcher/RELEASE_NOTES.md). Nightly and preview builds are published as prereleases on the [Releases page](https://github.com/SergioJuniorCE/industrialis-launcher/releases); pick **Stable**, **Nightly** or **Preview** in **Settings → Updates**.
 
 **Requirements:** Windows 10/11, macOS 15 or later on Apple Silicon, or Linux x64; Java 17+ for current GTNH instances. Online play needs a Microsoft account that owns Minecraft Java Edition.
 
