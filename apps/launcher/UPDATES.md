@@ -2,7 +2,7 @@
 
 Launcher self-updates are separate from instance pack updates. Distribution
 builds check GitHub asynchronously at startup, and show **Update** in the sidebar
-when there is something newer. Settings → Updates offers the
+when there is something newer. Clicking it downloads and installs the update. Settings → Updates offers the
 channel choice, a manual check, status, retry, and the release page; and **All
 releases** opens the changelog in the browser. Updates install only after the user
 confirms.

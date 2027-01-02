@@ -80,15 +80,15 @@ test "a launcher update is downloaded, then waits for what can't be interrupted"
     state.action = .None
     state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Update { channel: .Stable, found: .Available { update: update.clone() } } })
     state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Ended { problem: .None } })
-    assert state.click("nav.update") && state.tab == .Preferences && state.update.is_some()
-    // This copy wasn't installed.
+    // This copy wasn't installed, so it only shows where to get the new one.
+    assert state.click("nav.update") && state.tab == .Preferences && state.action is .None
     assert !state.update_busy && !state.click("launcher.update")
     state.installed = "/app"
     let game = state.library.instances[0].id.clone()
     state.games.insert(game.clone(), .Starting)
     assert state.click("launcher.update") && state.action is .None && !state.update_note.is_empty()
     state.games.insert(game.clone(), .Running)
-    assert state.click("launcher.update") && state.action == .Some(.GetUpdate { update: update.clone() })
+    assert state.click("nav.update") && state.action == .Some(.GetUpdate { update: update.clone() }) && state.update_busy
     state.action = .None
     state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Installer { path: "/t/i.exe" } })
     assert state.action == .Some(.RunInstaller { path: "/t/i.exe", dir: "/app" })
