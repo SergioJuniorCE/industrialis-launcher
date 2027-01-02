@@ -1,0 +1,292 @@
+/// The launcher's own settings, over the screen they were opened from: a list of sections, and the one that's chosen.
+namespace industrialis.app
+
+const SECTIONS_WIDTH: f32 = 190.0
+const DIALOG_MARGIN: f32 = 24.0
+/// With the line under it.
+const DIALOG_HEAD: f32 = 49.0
+
+priv fn Section.look(section: Section) -> (str, str, str) {
+    match section {
+        .General => ("general", "General", "settings")
+        .Appearance => ("appearance", "Appearance", "sun")
+        .Java => ("java", "Java", "terminal")
+        .Backups => ("backups", "Backups", "archive")
+        .Keys => ("keys", "Launch keys", "play")
+        .Updates => ("updates", "Updates", "download")
+    }
+}
+
+fn section_of(name: str) -> Option<Section> {
+    for section in [Section.General, .Appearance, .Java, .Backups, .Keys, .Updates] { if section.look().0 == name { return .Some(section) } }
+    .None
+}
+
+/// The settings with every word of the search in their name, their section or the words that go with them.
+/// shortcut: a list next to the rows themselves, so a new setting needs a line here too; build it from the rows if one is forgotten
+fn LauncherState.found_settings(state: LauncherState) -> Vec<(Section, str)> {
+    let wanted = [word.clone() for word in state.field_text(SETTINGS_SEARCH).lower().split(" ") if !word.is_empty()]
+    if wanted.is_empty() { return [] }
+    let (framed, hex, drive) = (state.framed, state.hex_on(), state.drive.connected)
+    let all: Vec<(bool, Section, str, str)> = [
+        (true, .General, "Window size", "width height resolution"), (framed, .General, "Start maximized", "window fullscreen"), (true, .General, "Setup", "run again first questions onboarding"), (true, .General, "Launcher's folder", "open files data location"),
+        (true, .Appearance, "Mode", "dark light colors"), (true, .Appearance, "Theme", "colors monochrome industrialis midnight sandstone evangelion"), (true, .Appearance, "More themes", "make your own edit colors vs code open vsx"),
+        (framed, .Appearance, "Window look", "solid frosted glass mica transparent blur"), (framed && state.settings.window_material != .Opaque, .Appearance, "How solid", "opacity transparent glass"),
+        (hex, .Appearance, "Background", "pattern style intensity warning stripes spread side lines mouse stand still animation motion status plates"),
+        (true, .Java, "Default Java", "path jdk runtime"), (true, .Java, "Java on this computer", "look find installed jdk"),
+        (true, .Backups, "Google Drive", "cloud connect disconnect client id sync"), (drive, .Backups, "New backups", "send now upload"), (drive, .Backups, "Backups to keep", "limit number delete"),
+        (true, .Keys, "Launch keys", "shortcuts hotkeys keybinds keyboard play"),
+        (true, .Updates, "This version", "check for updates"), (true, .Updates, "Channel", "stable nightly preview beta"), (true, .Updates, "What changed", "changelog release notes"), (true, .Updates, "All releases", "github download"),
+    ]
+    let found: Vec<(Section, str)> = []
+    for (there, section, name, words) in all {
+        let text = "$name ${section.look().1} $words".lower()
+        if there && [word.clone() for word in wanted if !text.contains(word)].is_empty() { found.push((section, name.clone())) }
+    }
+    found
+}
+
+priv fn found_rows(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let page = bloodui.div().flex_col().gap(8.0).p(PAGE_PADDING)
+    let found = state.found_settings()
+    if found.is_empty() { return page.child(lines_in("No settings match.", width - PAGE_PADDING * 2.0, hex_color(t.muted_foreground))) }
+    for i in 0..found.len() {
+        let (section, name) = found[i].clone()
+        page = page.child(row_box(t).id(bloodui.ElementId.new("found.$i")).cursor(.Pointer).hover(faded).child(two_lines(name, section.look().1, t)).child(glyph("chevron-right", 16.0, hex_color(t.muted_foreground))))
+    }
+    page
+}
+
+/// The settings, and what's opened from there.
+fn LauncherState.in_settings(state: LauncherState) -> bool { state.tab == .Preferences || state.tab == .Changelog || state.tab == .FindThemes || state.tab == .EditTheme }
+
+/// How much of the window is above and below what scrolls.
+fn LauncherState.edges(state: LauncherState) -> (f32, f32) {
+    if state.in_settings() { (TOOLBAR_HEIGHT + DIALOG_MARGIN + DIALOG_HEAD, DIALOG_MARGIN) } else { (state.page_top(), state.band_heights().1 + state.footer()) }
+}
+
+/// The window's own bar stays free, to move and close the window.
+fn settings_over(state: LauncherState, width: f32, height: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let wide = std.num.min(width - DIALOG_MARGIN * 2.0, 1120.0)
+    let high = std.num.max(height - TOOLBAR_HEIGHT - DIALOG_MARGIN * 2.0, DIALOG_HEAD + 1.0)
+    let left = (width - wide) / 2.0
+    // Cutting off goes along straight edges, so the corners of the dialog are rounded again here, and only on its side.
+    let list = bloodui.div().relative().flex_col().gap(3.0).p(10.0).w(.Px(SECTIONS_WIDTH)).h(.Px(high - 2.0)).flex_shrink_0().rounded(11.0).bg(hex_color(t.card))
+        .child(bloodui.div().absolute().top(.Px(0.0)).left(.Px(20.0)).size(.Px(SECTIONS_WIDTH - 20.0), .Px(high - 2.0)).bg(hex_color(t.card)))
+        .child(bloodui.div().pb(6.0).flex_shrink_0().child(text_field(state, SETTINGS_SEARCH, "Search settings", SECTIONS_WIDTH - 20.0, t)))
+    let searching = !state.field_text(SETTINGS_SEARCH).trim().is_empty()
+    for section in [Section.General, .Appearance, .Java, .Backups, .Keys, .Updates] {
+        let (id, name, icon) = section.look()
+        let chosen = section == state.section && !searching
+        let color = hex_color(if chosen { t.primary } else { t.muted_foreground })
+        let row = bloodui.div().id(bloodui.ElementId.new("section.$id")).items_center().gap(10.0).px(10.0).h(.Px(36.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded)
+            .child(glyph(icon, 16.0, color)).child(bloodui.div().flex_1().child(label(name, 13.0, if chosen { .Semibold } else { .Normal }, if chosen { color } else { hex_color(t.foreground) })))
+        if section == .Updates && state.update.is_some() { row = row.child(bloodui.div().size(.Px(8.0), .Px(8.0)).rounded(4.0).bg(hex_color(t.primary))) }
+        list = list.child(if chosen { row.bg(tinted(hex_color(t.primary), hex_color(t.card))) } else { row })
+    }
+    let room = wide - SECTIONS_WIDTH - 2.0
+    let page = if searching { found_rows(state, room, t) } else { match state.tab { .Changelog => changelog(state, room, t), .FindThemes => find_themes(state, room, t), .EditTheme => edit_theme(state, room, t), _ => preferences(state, room, t) } }
+    let name = "Settings  /  ${state.section.look().1}"
+    let head = bloodui.div().items_center().px(PAGE_PADDING).h(.Px(DIALOG_HEAD - 1.0)).w(.Px(room)).flex_shrink_0()
+        .child(bloodui.div().flex_1().child(label(if searching { "Settings  /  Search" } else { match state.tab { .Changelog => "$name  /  What changed", .FindThemes => "$name  /  Get more", .EditTheme => "$name  /  Your own theme", _ => name.clone() } }, 14.0, .Semibold, hex_color(t.foreground))))
+        .child(bloodui.div().id(bloodui.ElementId.new("settings.close")).items_center().justify_center().size(.Px(32.0), .Px(32.0)).flex_shrink_0().rounded(6.0).cursor(.Pointer).hover(faded).child(glyph("x", 16.0, hex_color(t.muted_foreground))))
+    let body = bloodui.div().relative().size(.Px(room), .Px(high - DIALOG_HEAD - 2.0)).flex_shrink_0().overflow_hidden()
+    // The field goes on behind it, in the same place as on the screen below.
+    if state.hex_on() {
+        let (above, below) = state.band_heights()
+        body = body.child(bloodui.div().absolute().left(.Px(SIDEBAR_WIDTH - left - SECTIONS_WIDTH - 1.0)).top(.Px(state.page_top() - state.edges().0 - 1.0))
+            .child(hex_stage(state, width - SIDEBAR_WIDTH, std.num.max(height - TOOLBAR_HEIGHT - above - below, 1.0))))
+    }
+    let dialog = bloodui.div().id(bloodui.ElementId.new("settings.box")).absolute().left(.Px(left)).top(.Px(DIALOG_MARGIN)).size(.Px(wide), .Px(high)).rounded(12.0).overflow_hidden().bg(hex_color(t.background)).border(1.0).border_color(hex_color(t.border))
+        .child(list).child(bloodui.div().w(.Px(1.0)).h(.Px(high)).flex_shrink_0().bg(hex_color(t.border)))
+        .child(bloodui.div().flex_col().child(head).child(bloodui.div().h(.Px(1.0)).w(.Px(room)).flex_shrink_0().bg(hex_color(t.border))).child(body.child(scrolled(state, move page, room))))
+    bloodui.div().id(bloodui.ElementId.new("settings.away")).absolute().left(.Px(0.0)).top(.Px(TOOLBAR_HEIGHT)).size(.Px(width), .Px(height - TOOLBAR_HEIGHT)).bg(bloodui.rgba(0x000000A6)).child(dialog)
+}
+
+fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let room = width - PAGE_PADDING * 2.0
+    let shown = bloodui.div().flex_col().gap(24.0).w(.Px(room)).flex_shrink_0()
+    if !state.preferences_note.is_empty() { shown = shown.child(message_in(state.preferences_note, room, hex_color(t.destructive), t)) }
+    shown = match state.section {
+        .General => general(move shown, state, room, t)
+        .Appearance => appearance(move shown, state, room, t)
+        .Java => default_java(move shown, state, room, t)
+        .Backups => google_drive(move shown, state, room, t)
+        .Keys => launch_keys(move shown, state, room, t)
+        .Updates => launcher_update(move shown, state, room, t)
+    }
+    bloodui.div().flex_col().p(PAGE_PADDING).child(shown)
+}
+
+fn rows() -> bloodui.Div { bloodui.div().flex_col().flex_shrink_0() }
+
+/// [[preference]] rows in a box, with their title above it.
+fn group(title: str, move rows: bloodui.Div, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    // Each row starts with a line. The first one's is hidden under the edge of the box.
+    bloodui.div().flex_col().gap(10.0).flex_shrink_0().child(bloodui.div().px(16.0).child(label(title, 16.0, .Semibold, hex_color(t.foreground))))
+        .child(bloodui.div().flex_col().flex_shrink_0().overflow_hidden().rounded(8.0).bg(hex_color(t.card)).border(1.0).border_color(hex_color(t.border)).child(rows.relative().top(.Px(-1.0))))
+}
+
+/// A setting: what it is, and the control for it, which is `taken` wide, on the right. Below it where there's no room.
+fn preference(name: str, hint: str, move control: bloodui.Div, taken: f32, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let beside = room - taken - 50.0 >= 180.0
+    let text = bloodui.div().flex_col().gap(3.0).child(label(name, 14.0, .Semibold, hex_color(t.foreground)))
+    if !hint.is_empty() { for line in wrapped(hint, ((if beside { room - taken - 50.0 } else { room - 34.0 }) / 6.0).to_u64()) { text = text.child(label(line, 12.0, .Normal, hex_color(t.muted_foreground))) } }
+    let row = bloodui.div().px(16.0).py(10.0).flex_shrink_0()
+    row = if beside { row.items_center().gap(16.0).min_h(.Px(56.0)).child(text.flex_1()).child(control) } else { row.flex_col().gap(8.0).child(text).child(bloodui.div().child(control)) }
+    bloodui.div().flex_col().flex_shrink_0().child(bloodui.div().h(.Px(1.0)).w_full().flex_shrink_0().bg(hex_color(t.border))).child(row)
+}
+
+fn button_width(name: str) -> f32 { name.char_count().to_f32() * 7.5 + 30.0 }
+
+/// A [[preference]] with one button.
+fn step(name: str, hint: str, id: str, does: str, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div { preference(name, hint, button(id, does, t), button_width(does), room, t) }
+
+/// A [[preference]] that's on or off.
+fn switch(id: str, name: str, hint: str, on: bool, enabled: bool, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let lit = on && enabled
+    let pill = bloodui.div().id(bloodui.ElementId.new(id.clone())).items_center().w(.Px(40.0)).h(.Px(22.0)).px(3.0).flex_shrink_0().rounded(11.0).cursor(if enabled { .Pointer } else { .Default })
+        .bg(hex_color(if lit { t.primary } else { t.background })).border(1.0).border_color(hex_color(if lit { t.primary } else { t.border }))
+        .child(bloodui.div().size(.Px(14.0), .Px(14.0)).flex_shrink_0().rounded(7.0).bg(hex_color(if lit { t.primary_foreground } else { t.muted_foreground })))
+    preference(name, hint, if on { pill.justify_end() } else { pill }, 40.0, room, t)
+}
+
+/// A [[preference]] with a few values to choose from, each with its id, its name and whether it's the one.
+fn choice(name: str, hint: str, values: Vec<(str, str, bool)>, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let row = bloodui.div().gap(6.0).flex_shrink_0()
+    let taken: f32 = 0.0
+    for (id, shown, chosen) in values { row = row.child(option(id, shown, chosen, t)); taken += button_width(shown) + 6.0 }
+    preference(name, hint, row, taken, room, t)
+}
+
+priv fn general(move shown: bloodui.Div, state: LauncherState, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let size = bloodui.div().items_center().gap(8.0).flex_shrink_0().child(text_field(state, WINDOW_W, "1100", 80.0, t)).child(sentence("×", hex_color(t.muted_foreground))).child(text_field(state, WINDOW_H, "750", 80.0, t))
+    let window = rows().child(preference("Window size", "Width and height the launcher opens with, from its next start on.", size, 190.0, room, t))
+    if state.framed { window = window.child(switch("window.maximized", "Start maximized", "Fills the screen when the launcher opens.", state.settings.window.launch_maximized, true, room, t)) }
+    shown.child(group("Window", window, t)).child(group("Launcher", rows()
+        .child(step("Setup", "Goes through the first questions again and makes another instance. The ones you have stay as they are.", "setup.open", if state.setup.done || state.setup.play.is_empty() { "Run setup again" } else { "Continue the setup" }, room, t))
+        .child(step("Launcher's folder", "Where your instances and settings are kept.", "launcher.folder", "Open", room, t)), t))
+}
+
+priv fn appearance(move shown: bloodui.Div, state: LauncherState, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let light = state.settings.light
+    let presets = state.settings.presets()
+    let chosen: u64 = 0
+    for i in 0..presets.len() { if presets[i].id == industrialis.core.DEFAULT_THEME_PRESET_ID { chosen = i } }
+    for i in 0..presets.len() { if presets[i].id == state.settings.theme_preset { chosen = i } }
+    let themes = rows().child(choice("Mode", "", [("mode.dark", "Dark", !light), ("mode.light", "Light", light)], room, t))
+    let columns: u64 = if room > 640.0 { 4 } else { 3 }
+    let wide = (room - 34.0 - 10.0 * (columns - 1).to_f32()) / columns.to_f32()
+    let grid = bloodui.div().flex_col().gap(10.0).px(16.0).pb(12.0).flex_shrink_0()
+    let row = bloodui.div().gap(10.0).flex_shrink_0()
+    for i in 0..presets.len() {
+        row = row.child(theme_card(i, presets[i], i == chosen, light, wide, t))
+        if (i + 1) % columns == 0 { grid = grid.child(row); row = bloodui.div().gap(10.0).flex_shrink_0() }
+    }
+    themes = themes.child(if presets.len() % columns == 0 { grid } else { grid.child(row) })
+    let now = presets[chosen]
+    if chosen >= industrialis.core.builtin_presets().len() { themes = themes.child(if state.removing == now.id {
+        preference(now.name, "Delete this theme?", bloodui.div().gap(8.0).child(button("theme.confirm.$chosen", "Delete", t).border_color(hex_color(t.destructive))).child(button("theme.keep", "Keep", t)), 150.0, room, t)
+    } else { preference(now.name, now.description, bloodui.div().gap(8.0).child(button("theme.edit.$chosen", "Edit", t)).child(button("theme.delete.$chosen", "Delete", t)), 140.0, room, t) }) }
+    themes = themes.child(preference("More themes", "Choose your own colors, or add themes made for VS Code.", bloodui.div().gap(8.0).flex_shrink_0().child(button("theme.new", "Make your own", t)).child(button("theme.browse", "Get more", t)), 230.0, room, t))
+    shown = shown.child(group("Theme", themes, t))
+    if state.framed {
+        let material = state.settings.window_material
+        let window = rows().child(choice("Window look", "Frosted glass and Mica need Windows 11 22H2 or later.", [("window.look.opaque", "Solid", material == .Opaque), ("window.look.frosted", "Frosted glass", material == .Frosted), ("window.look.mica", "Mica", material == .Mica)], room, t))
+        if material != .Opaque { window = window.child(choice("How solid: ${state.settings.window_tint_opacity}%", "Less lets more of the desktop through.", [("window.clearer", "−", false), ("window.solider", "+", false)], room, t)) }
+        shown = shown.child(group("Window", window, t))
+    }
+    if state.hex_on() { shown.child(hex_controls(state, room, t)) } else { shown }
+}
+
+priv fn bar(left: f32, top: f32, width: f32, height: f32, color: str) -> bloodui.Div { bloodui.div().absolute().left(.Px(left)).top(.Px(top)).w(.Px(width)).h(.Px(height)).rounded(2.0).bg(hex_color(color)) }
+
+/// A small launcher in the theme's colors.
+priv fn theme_card(i: u64, preset: industrialis.core.ThemePreset, chosen: bool, light: bool, wide: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let c = if light { preset.light.clone() } else { preset.dark.clone() }
+    let preview = bloodui.div().relative().w(.Px(wide - 18.0)).h(.Px(74.0)).flex_shrink_0().rounded(5.0).overflow_hidden().bg(hex_color(c.background)).border(1.0).border_color(hex_color(c.border))
+        .child(bar(0.0, 0.0, 20.0, 74.0, c.card)).child(bar(6.0, 8.0, 8.0, 8.0, c.primary)).child(bar(6.0, 22.0, 8.0, 8.0, c.muted_foreground)).child(bar(6.0, 36.0, 8.0, 8.0, c.muted_foreground))
+        .child(bar(32.0, 12.0, 62.0, 7.0, c.foreground)).child(bar(32.0, 26.0, 84.0, 5.0, c.muted_foreground)).child(bar(32.0, 46.0, 40.0, 14.0, c.primary))
+    let name = bloodui.div().items_center().gap(6.0).h(.Px(20.0)).child(bloodui.div().flex_1().child(label(clipped(preset.name, ((wide - 40.0) / 7.5).to_u64()), 13.0, if chosen { .Semibold } else { .Normal }, hex_color(t.foreground))))
+    if chosen { name = name.child(glyph("check", 14.0, hex_color(t.primary))) }
+    let card = bloodui.div().id(bloodui.ElementId.new("theme.use.$i")).flex_col().gap(6.0).p(8.0).w(.Px(wide)).flex_shrink_0().overflow_hidden().rounded(8.0).cursor(.Pointer).hover(faded).border(1.0).border_color(hex_color(if chosen { t.primary } else { t.border }))
+        .child(preview).child(name)
+    if chosen { card.bg(tinted(hex_color(t.primary), hex_color(t.card))) } else { card }
+}
+
+priv fn default_java(move shown: bloodui.Div, state: LauncherState, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let wide = std.num.clamp(room - 340.0, 200.0, 360.0)
+    let java = rows()
+        .child(preference("Default Java", "For instances that don't choose their own. When empty, the launcher finds or downloads one.",
+            bloodui.div().items_center().gap(8.0).flex_shrink_0().child(text_field(state, LAUNCHER_JAVA, "Found by itself", wide, t)).child(browse(state, LAUNCHER_JAVA, t)), wide + 95.0, room, t))
+        .child(step("Java on this computer", if state.java_note.is_empty() { "Lists the ones that are installed, to choose from." } else { state.java_note }, "java.find", "Look for Java", room, t))
+    let saved = state.settings.default_java_path.clone() ?? ""
+    for i in 0..state.javas.len() {
+        let found = state.javas[i]
+        let name = "Java ${found.version}   ${found.vendor}"
+        java = java.child(if found.path == saved { preference(name, found.path, bloodui.div().child(label("In use", 13.0, .Semibold, hex_color(t.primary))), 60.0, room, t) } else { step(name, found.path, "java.use.$i", "Use", room, t) })
+    }
+    shown.child(group("Java", java, t))
+}
+
+/// Whether the steps to connect Google Drive are shown.
+fn LauncherState.drive_steps(state: LauncherState) -> bool { !state.drive.connected && (state.drive_help || !state.drive.client.is_empty()) }
+
+priv fn google_drive(move shown: bloodui.Div, state: LauncherState, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    if state.notes.lookup(CLOUD) is .Some(note) { shown = shown.child(message_in(note, room, hex_color(t.border), t)) }
+    let drive = rows()
+    if state.drive.connected {
+        let about = "An instance's Backups screen says whether its new world backups are sent there."
+        drive = drive.child(if state.cloud_busy { preference("Connected", about, bloodui.div(), 0.0, room, t) } else { step("Connected", about, "cloud.disconnect", "Disconnect", room, t) })
+        if !state.cloud_busy { drive = drive.child(step("New backups", "They are sent every minute while the launcher is open.", "cloud.send", "Send now", room, t)) }
+        return shown.child(group("Google Drive", drive.child(preference("Backups to keep", "For each instance, in Google Drive. Older ones are deleted there.", text_field(state, CLOUD_LIMIT, "10", 80.0, t), 80.0, room, t)), t))
+    }
+    let about = "Keeps the backups the game makes of your worlds in your own Google Drive."
+    if !state.drive_steps() { return shown.child(group("Google Drive", drive.child(step("Not connected", about, "cloud.help", "How to connect", room, t)), t)) }
+    let wide = std.num.clamp(room - 340.0, 200.0, 380.0)
+    let row = bloodui.div().items_center().gap(8.0).flex_shrink_0().child(text_field(state, DRIVE_CLIENT, "Client ID", wide, t))
+    shown.child(group("Google Drive", drive.child(preference("Not connected", about, bloodui.div(), 0.0, room, t))
+        .child(step("1. Get a client ID", "Google gives you one for free. The guide goes through it step by step.", "cloud.guide", "Open the guide", room, t))
+        .child(preference("2. Connect", "Paste the client ID, then allow the launcher in your browser.", if state.cloud_busy { row } else { row.child(button("cloud.connect", "Connect", t)) }, wide + 98.0, room, t)), t))
+}
+
+priv fn launch_keys(move shown: bloodui.Div, state: LauncherState, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let keys = rows().child(preference("Play with a key combination", "They play the first nine instances of the library, in the order shown there.", button("slot.reset", "Back to the usual keys", t), button_width("Back to the usual keys"), room, t))
+    for i in 0..state.settings.instance_shortcuts.len() {
+        let name = if i < state.library.instances.len() { state.library.instances[i].display_name() } else { "No instance yet" }
+        let combination = state.settings.instance_shortcuts[i]
+        let waiting = state.slot_waiting == .Some(i)
+        let row = bloodui.div().items_center().gap(8.0).flex_shrink_0()
+            .child(label(if waiting { "Press the keys, or Esc to stop" } else if combination is .Some(set) { keys_label(set) } else { "No keys" }, 13.0, .Semibold, hex_color(if waiting { t.primary } else if combination.is_some() { t.foreground } else { t.muted_foreground })))
+        if !waiting { row = row.child(button("slot.set.$i", "Change", t)) }
+        if combination.is_some() { row = row.child(button("slot.clear.$i", "Remove", t)) }
+        keys = keys.child(preference("${i + 1}   ${clipped(name, ((room - 320.0) / 8.0).to_u64())}", "", row, 270.0, room, t))
+    }
+    shown.child(group("Launch keys", keys, t))
+}
+
+priv fn launcher_update(move shown: bloodui.Div, state: LauncherState, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+    let muted = hex_color(t.muted_foreground)
+    let said = state.notes.lookup(LAUNCHER_UPDATE) ?? state.update_note
+    if state.update is .Some(update) {
+        let can = !state.installed.is_empty() && !update.url.is_empty()
+        let found = panel("${update.label()} is available", t).border_color(hex_color(t.primary))
+        if update.older { found = found.child(sentence("It is older than the one you have. Your instances and settings are kept.", muted)) }
+        found = found.child(sentence(if can { "The launcher closes, installs it and opens again. Running games stay open." } else { "This copy can't update itself. Get the new one from the release page." }, muted))
+        if !said.is_empty() { found = found.child(lines_in(said, room - 34.0, hex_color(t.foreground))) }
+        if !state.update_busy {
+            let buttons = bloodui.div().items_center().gap(8.0)
+            if can { buttons = buttons.child(button("launcher.update", "Update and restart", t).border_color(hex_color(t.primary))) }
+            found = found.child(buttons.child(button("launcher.page", "Open the release page", t)))
+        }
+        shown = shown.child(if update.notes.is_empty() { found } else { found.child(written_notes(update.notes, room - 34.0, t)) })
+    } else if !said.is_empty() { shown = shown.child(message_in(said, room, hex_color(t.border), t)) }
+    let channel = state.channel()
+    let version = "v${industrialis.core.LAUNCHER_VERSION}   ${industrialis.backend.build_label(industrialis.core.BUILD_TAG)}"
+    shown.child(group("Launcher updates", rows()
+        .child(if state.update_busy { preference("This version", version, bloodui.div(), 0.0, room, t) } else { step("This version", version, "launcher.check", "Check for updates", room, t) })
+        .child(choice("Channel", if channel == .Nightly { "Nightly builds come out before they're finished and may break. You can go back to Stable here at any time." } else { "Which builds the launcher updates to." },
+            [("launcher.channel.stable", "Stable", channel == .Stable), ("launcher.channel.nightly", "Nightly", channel == .Nightly), ("launcher.channel.preview", "Preview", channel == .Preview)], room, t))
+        .child(step("What changed", "The notes of the last releases.", "launcher.changes", "Show", room, t))
+        .child(step("All releases", "On GitHub, in your browser.", "launcher.releases", "Open", room, t)), t))
+}

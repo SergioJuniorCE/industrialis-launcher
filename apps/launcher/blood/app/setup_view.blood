@@ -1,4 +1,4 @@
-/// The launcher's own settings, and importing from Prism.
+/// What changed in the launcher, its themes, what it did, and importing from Prism.
 namespace industrialis.app
 
 fn row_box(t: industrialis.core.ThemeTokens) -> bloodui.Div {
@@ -7,104 +7,6 @@ fn row_box(t: industrialis.core.ThemeTokens) -> bloodui.Div {
 
 fn two_lines(first: str, second: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
     bloodui.div().flex_col().flex_1().gap(2.0).child(label(first, 14.0, .Semibold, hex_color(t.foreground))).child(label(second, 12.0, .Normal, hex_color(t.muted_foreground)))
-}
-
-fn preferences(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
-    let muted = hex_color(t.muted_foreground)
-    let page = bloodui.div().flex_col().gap(12.0).p(PAGE_PADDING)
-    if !state.preferences_note.is_empty() { page = page.child(message(state.preferences_note, hex_color(t.destructive), t)) }
-    let themes = panel("Theme", t).child(sentence("The button at the bottom left switches between dark and light.", muted))
-    let presets = state.settings.presets()
-    let chosen = state.settings.theme_preset.clone()
-    if ![preset.id.clone() for preset in presets].contains(chosen) { chosen = industrialis.core.DEFAULT_THEME_PRESET_ID.clone() }
-    for i in 0..presets.len() {
-        let preset = presets[i]
-        let colors = if state.settings.light { preset.light.clone() } else { preset.dark.clone() }
-        let swatch = bloodui.div().items_center().justify_center().size(.Px(34.0), .Px(34.0)).flex_shrink_0().rounded(6.0).bg(hex_color(colors.background)).border(1.0).border_color(hex_color(colors.border))
-            .child(bloodui.div().size(.Px(14.0), .Px(14.0)).rounded(7.0).bg(hex_color(colors.primary)))
-        let row = row_box(t).id(bloodui.ElementId.new("theme.use.$i")).cursor(.Pointer).hover(faded).child(swatch).child(two_lines(preset.name, preset.description, t))
-        if i >= industrialis.core.builtin_presets().len() {
-            if state.removing == preset.id {
-                themes = themes.child(row_box(t).child(two_lines(preset.name, "Delete this theme?", t)).child(button("theme.confirm.$i", "Delete", t).border_color(hex_color(t.destructive))).child(button("theme.keep", "Keep", t)))
-                continue
-            }
-            if preset.id == chosen { row = row.child(button("theme.edit.$i", "Edit", t)) }
-            row = row.child(button("theme.delete.$i", "Delete", t))
-        }
-        themes = themes.child(if preset.id == chosen { row.bg(tinted(hex_color(t.primary), hex_color(t.card))).border_color(hex_color(t.primary)) } else { row })
-    }
-    themes = themes.child(bloodui.div().items_center().gap(8.0).child(button("theme.new", "Make your own", t)).child(button("theme.browse", "Get more from Open VSX", t)))
-    let java = panel("Default Java", t).child(sentence("For instances that don't choose their own. When empty, the first Java 17 or newer on this computer is used. If there is none, the launcher downloads one.", muted))
-        .child(bloodui.div().items_center().gap(8.0).child(text_field(state, LAUNCHER_JAVA, "Found by itself", std.num.clamp(width - 410.0, 160.0, 620.0), t)).child(browse(state, LAUNCHER_JAVA, t)).child(button("java.save", "Save", t))
-            .child(button("java.find", "Look for Java", t)))
-    if !state.java_note.is_empty() { java = java.child(paragraph(state.java_note, muted)) }
-    let saved = state.settings.default_java_path.clone() ?? ""
-    for i in 0..state.javas.len() {
-        let found = state.javas[i]
-        let row = row_box(t).child(two_lines("Java ${found.version}   ${found.vendor}", found.path, t))
-        java = java.child(if found.path == saved { row.border_color(hex_color(t.primary)) } else { row.child(button("java.use.$i", "Use", t)) })
-    }
-    let keys = panel("Launch keys", t).child(sentence("They play the first nine instances of the library, in the order shown there. Click Change, then press the new keys.", muted))
-    for i in 0..state.settings.instance_shortcuts.len() {
-        let name = if i < state.library.instances.len() { state.library.instances[i].display_name() } else { "No instance yet" }
-        let combination = state.settings.instance_shortcuts[i]
-        let waiting = state.slot_waiting == .Some(i)
-        let row = bloodui.div().items_center().gap(12.0).child(two_lines("${i + 1}   $name", if waiting { "Press the keys, or Esc to stop" } else if combination is .Some(set) { keys_label(set) } else { "No keys" }, t))
-        if !waiting { row = row.child(button("slot.set.$i", "Change", t).h(.Px(28.0))) }
-        keys = keys.child(if combination.is_some() { row.child(button("slot.clear.$i", "Remove", t).h(.Px(28.0))) } else { row })
-    }
-    let window = panel("Window", t).child(sentence("The size the launcher opens with, from its next start on.", muted))
-        .child(bloodui.div().items_end().gap(12.0).child(setting(state, WINDOW_W, "Width", "1100", 150.0, t)).child(setting(state, WINDOW_H, "Height", "750", 150.0, t)).child(button("window.save", "Save", t))
-            .child(button("launcher.folder", "Open the launcher's folder", t)))
-    if state.framed {
-        window = window.child(checkbox("window.maximized", "Start maximized", state.settings.window.launch_maximized, true, t))
-        let looks = bloodui.div().items_center().gap(8.0)
-        for (material, name) in [(industrialis.core.WindowMaterial.Opaque, "Solid"), (.Frosted, "Frosted glass"), (.Mica, "Mica")] { looks = looks.child(option("window.look.${material.name()}", name, state.settings.window_material == material, t)) }
-        if state.settings.window_material != .Opaque { looks = looks.child(button("window.clearer", "Clearer", t)).child(button("window.solider", "More solid", t)).child(sentence("${state.settings.window_tint_opacity}%", muted)) }
-        window = window.child(looks).child(sentence("Frosted glass and Mica need Windows 11 22H2 or later.", muted))
-    }
-    if state.update.is_some() { page = page.child(launcher_update(state, t)) }
-    page = page.child(panel("Setup", t).child(sentence("Goes through the first questions again and makes another instance. The ones you have stay as they are.", muted)).child(bloodui.div().child(button("setup.open", if state.setup.done || state.setup.play.is_empty() { "Run setup again" } else { "Continue the setup" }, t))))
-    page = page.child(themes)
-    if state.hex_on() { page = page.child(hex_controls(state, t)) }
-    if state.update.is_none() { page = page.child(launcher_update(state, t)) }
-    page.child(google_drive(state, width, t)).child(java).child(window).child(keys.child(bloodui.div().child(button("slot.reset", "Back to the usual keys", t))))
-}
-
-fn google_drive(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
-    let muted = hex_color(t.muted_foreground)
-    let shown = panel("Google Drive backups", t).child(sentence(if state.drive.connected { "Connected. An instance's Backups screen says whether its new world backups are sent there." } else { "Keeps the backups the game makes of your worlds in your own Google Drive. The guide explains how to get a client ID." }, muted))
-    if state.notes.lookup(CLOUD) is .Some(note) { shown = shown.child(paragraph(note, muted)) }
-    let row = bloodui.div().items_center().gap(8.0)
-    if !state.drive.connected { row = row.child(text_field(state, DRIVE_CLIENT, "Client ID of your Google OAuth desktop app", std.num.clamp(width - 300.0, 160.0, 620.0), t)) }
-    if !state.cloud_busy { row = if state.drive.connected { row.child(button("cloud.send", "Send new backups now", t)).child(button("cloud.disconnect", "Disconnect", t)) } else { row.child(button("cloud.connect", "Connect", t)) } }
-    shown.child(row.child(button("cloud.guide", "Setup guide", t)))
-        .child(bloodui.div().items_end().gap(12.0).child(setting(state, CLOUD_LIMIT, "Backups to keep there for each instance", "10", 260.0, t)).child(button("cloud.limit", "Save", t)))
-}
-
-fn launcher_update(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
-    let muted = hex_color(t.muted_foreground)
-    let shown = panel("Launcher updates", t).child(sentence("You have v${industrialis.core.LAUNCHER_VERSION}   ${industrialis.backend.build_label(industrialis.core.BUILD_TAG)}", muted))
-    let channels = bloodui.div().items_center().gap(8.0)
-    for (channel, name) in [(industrialis.core.UpdateChannel.Stable, "Stable"), (.Nightly, "Nightly"), (.Preview, "Preview")] { channels = channels.child(option("launcher.channel.${channel.name()}", name, channel == state.channel(), t)) }
-    shown = shown.child(channels)
-    if state.channel() == .Nightly { shown = shown.child(sentence("Nightly builds come out before they're finished and may break. You can go back to Stable here at any time.", muted)) }
-    if state.update is .Some(update) {
-        shown = shown.child(label("${update.label()} is available", 14.0, .Semibold, hex_color(t.primary)))
-        if update.older { shown = shown.child(sentence("It is older than the one you have. Your instances and settings are kept.", muted)) }
-        shown = shown.child(sentence(if state.installed.is_empty() || update.url.is_empty() { "This copy can't update itself. Get the new one from the release page." } else { "The launcher closes, installs it and opens again. Running games stay open." }, muted))
-    }
-    let said = state.notes.lookup(LAUNCHER_UPDATE) ?? state.update_note
-    if !said.is_empty() { shown = shown.child(paragraph(said, muted)) }
-    if state.update_busy { return shown }
-    let buttons = bloodui.div().items_center().gap(8.0)
-    if state.update is .Some(update) {
-        if !state.installed.is_empty() && !update.url.is_empty() { buttons = buttons.child(button("launcher.update", "Update and restart", t).border_color(hex_color(t.primary))) }
-        buttons = buttons.child(button("launcher.page", "Open the release page", t))
-    }
-    shown = shown.child(buttons.child(button("launcher.check", "Check for updates", t)).child(button("launcher.changes", "What changed", t)).child(button("launcher.releases", "All releases", t)))
-    if state.update is .Some(update) { if !update.notes.is_empty() { shown = shown.child(written_notes(update.notes, t)) } }
-    shown
 }
 
 /// A release's notes as lines, each with whether it's a heading. GitHub writes them in Markdown.
@@ -122,14 +24,14 @@ fn note_lines(notes: str) -> Vec<(str, bool)> {
     lines
 }
 
-priv fn written_notes(notes: str, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+fn written_notes(notes: str, room: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
     let shown = bloodui.div().flex_col().gap(6.0).flex_shrink_0()
-    for (line, heading) in note_lines(notes) { shown = shown.child(paragraph(line.clone(), hex_color(if heading { t.foreground } else { t.muted_foreground }))) }
+    for (line, heading) in note_lines(notes) { shown = shown.child(lines_in(line, room, hex_color(if heading { t.foreground } else { t.muted_foreground }))) }
     shown
 }
 
 /// The notes of the last releases.
-fn changelog(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.Div {
+fn changelog(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens) -> bloodui.Div {
     let muted = hex_color(t.muted_foreground)
     let page = bloodui.div().flex_col().gap(12.0).p(PAGE_PADDING).child(bloodui.div().items_center().gap(12.0).child(label("What changed", 20.0, .Bold, hex_color(t.foreground))).child(button("nav.preferences", "Back to settings", t)))
     if state.releases.is_empty() { return page.child(sentence(state.notes.lookup(RELEASES) ?? if state.releases_of is .None { "Getting the releases…" } else { "Nothing has been released there yet." }, muted)) }
@@ -137,7 +39,7 @@ fn changelog(state: LauncherState, t: industrialis.core.ThemeTokens) -> bloodui.
         let note = state.releases[i]
         let box = panel(note.label, t)
         if note.notes.is_empty() { box = box.child(sentence("No notes.", muted)) }
-        box = box.child(written_notes(note.notes, t))
+        box = box.child(written_notes(note.notes, width - PAGE_PADDING * 2.0 - 34.0, t))
         page = page.child(box.child(bloodui.div().child(button("launcher.note.$i", "Open the release page", t))))
     }
     page
@@ -167,7 +69,7 @@ fn edit_theme(state: LauncherState, width: f32, t: industrialis.core.ThemeTokens
         .child(sentence("The launcher shows the colors as you type. These are the ones for $mode mode.", muted))
         .child(bloodui.div().items_center().gap(8.0).py(4.0).flex_shrink_0().child(text_field(state, THEME_NAME, "Name of the theme", 320.0, t)).child(button("theme.save", "Save", t).border_color(hex_color(t.primary))).child(button("theme.cancel", "Cancel", t)))
     if !state.preferences_note.is_empty() { page = page.child(message(state.preferences_note, hex_color(t.destructive), t)) }
-    let columns: u64 = if width > 1000.0 { 3 } else { 2 }
+    let columns: u64 = std.num.clamp((width - 24.0) / 276.0, 1.0, 3.0).to_u64()
     let row = bloodui.div().gap(16.0).flex_shrink_0()
     let count: u64 = 0
     for (key, value) in state.theme_colors().pairs() {

@@ -3,6 +3,10 @@ namespace industrialis.app
 @derive(Copy, Eq)
 pub enum Tab { Setup, Home, Instances, Install, Prism, Accounts, Preferences, Settings, Mods, FindMods, Packs, Files, Profiles, Backups, Log, Tasks, FindThemes, EditTheme, Changelog }
 
+/// The parts of the launcher's own settings.
+@derive(Copy, Eq)
+pub enum Section { General, Appearance, Java, Backups, Keys, Updates }
+
 @derive(Copy, Eq)
 pub enum GameStatus { Starting, Running, Stopping, Updating }
 
@@ -206,6 +210,8 @@ pub struct LauncherState {
     pub backups: Vec<industrialis.backend.WorldBackup> = []
     pub backups_note: str = ""
     pub drive: industrialis.backend.DriveAccount = industrialis.backend.DriveAccount {}
+    /// The player asked how to connect it.
+    pub drive_help: bool = false
     pub cloud_busy: bool = false
     /// The backups in Google Drive of the instance `cloud_of`, or of none when they have to be asked for.
     pub cloud: Vec<industrialis.backend.CloudBackup> = []
@@ -228,6 +234,14 @@ pub struct LauncherState {
     pub edits: Vec<Edit> = []
     /// Saving the edits failed, so they wait for another change.
     pub edits_refused: bool = false
+    pub section: Section = .General
+    /// The screen the settings were opened from, which stays under them, and how far it was scrolled.
+    pub under: Tab = .Home
+    pub under_scroll: f32 = 0.0
+    /// Set on the copy that draws that screen: what's over it.
+    pub covered_by: Option<Tab> = .None
+    /// Fields of the launcher's settings that were left, waiting to be saved by the main loop.
+    pub saving: Vec<Action> = []
     /// The name of the field being typed in, or empty.
     pub focus: str = ""
     pub field: ui.TextField = ui.TextField {}
@@ -265,7 +279,22 @@ pub struct LauncherState {
 }
 
 /// Every screen starts at its top.
-fn LauncherState.go(mut state: LauncherState, tab: Tab) { state.tab = tab; state.scroll = 0.0; state.slot_waiting = .None; state.play_next = "" }
+fn LauncherState.go(mut state: LauncherState, tab: Tab) {
+    let was = state.in_settings()
+    let (under, scroll) = (state.tab, state.scroll)
+    state.tab = tab
+    if !was && state.in_settings() { state.under = under; state.under_scroll = scroll }
+    state.scroll = 0.0
+    state.slot_waiting = .None
+    state.play_next = ""
+}
+
+/// Back to the screen the settings were opened from.
+fn LauncherState.close_settings(mut state: LauncherState) {
+    let (under, scroll) = (state.under, state.under_scroll)
+    state.go(under)
+    state.scroll = scroll
+}
 
 priv fn LauncherState.open_for_selected(mut state: LauncherState, tab: Tab) -> bool {
     if state.selected >= state.library.instances.len() { return false }
@@ -329,15 +358,12 @@ pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
         "nav.instances" => { state.go(.Instances); state.look_note = ""; state.group_step = .None; state.group_note = "" }
         "nav.accounts" => { state.go(.Accounts); state.account_note = "" }
         "nav.tasks" => state.go(.Tasks)
+        "settings.close" => state.close_settings()
+        // A click beside them isn't meant to throw away a theme.
+        "settings.away" => { if state.tab == .EditTheme { return false }; state.close_settings() }
         "nav.preferences" | "nav.update" => {
-            state.go(.Preferences)
-            state.preferences_note = ""
-            state.texts.insert(LAUNCHER_JAVA.clone(), state.settings.default_java_path.clone() ?? "")
-            state.texts.insert(DRIVE_CLIENT.clone(), state.drive.client.clone())
-            state.texts.insert(CLOUD_LIMIT.clone(), "${state.settings.backup_retention_limit}")
-            state.texts.insert(WINDOW_W.clone(), "${state.settings.window.window_width}")
-            state.texts.insert(WINDOW_H.clone(), "${state.settings.window.window_height}")
-            for (name, line) in [(HEX_EYEBROW, state.settings.hex_field.eyebrow.clone()), (HEX_TITLE, state.settings.hex_field.title.clone()), (HEX_SUBTITLE, state.settings.hex_field.subtitle.clone())] { state.texts.insert(name.clone(), line.clone()) }
+            let section = if id == "nav.update" { Section.Updates } else { state.section }
+            state.open_section(section)
             // Settings shows how far it is, or why it can't.
             if id == "nav.update" { let _ = state.click_update("launcher.update") }
         }
@@ -404,6 +430,7 @@ pub fn LauncherState.click(mut state: LauncherState, id: str) -> bool {
             if state.selected >= count || !state.can_update(state.library.instances[state.selected]) { return false }
             state.open_versions(state.library.instances[state.selected].id.clone())
         }
+        "mode.dark" | "mode.light" => state.save_theme = .Some(id == "mode.light")
         "theme" => state.save_theme = .Some(!state.settings.light)
         "home.previous" => { if count == 0 { return false }; state.selected = (state.selected + count - 1) % count }
         "home.next" => { if count == 0 { return false }; state.selected = (state.selected + 1) % count }
@@ -548,12 +575,7 @@ fn LauncherState.click_cloud(mut state: LauncherState, name: str) -> bool {
     let id = state.editing.clone()
     match name {
         "guide" => { state.action = .Some(.OpenPage { url: "https://github.com/SergioJuniorCE/industrialis-launcher/blob/master/docs/cloud-backups.md" }); return true }
-        "limit" => {
-            let limit = std.num.parse_u64(state.field_text(CLOUD_LIMIT).trim()) catch { _ => 0 }
-            if limit < 1 || limit > 1000 { state.preferences_note = "Keep between 1 and 1000 backups."; return true }
-            state.action = .Some(.SaveCloudLimit { limit })
-            return true
-        }
+        "help" => { state.drive_help = true; return true }
         "connect" => return state.use_cloud(.Connect { client: state.field_text(DRIVE_CLIENT) })
         "disconnect" => { if state.cloud_busy { return false }; state.action = .Some(.DisconnectDrive); return true }
         "send" => return state.use_cloud(.Send)
@@ -846,6 +868,6 @@ pub fn hex_color(value: str) -> bloodui.Rgba {
 pub fn LauncherState.tokens(state: LauncherState) -> industrialis.core.ThemeTokens {
     let tokens = state.settings.tokens()
     // The whole launcher shows what's being made.
-    if state.tab == .EditTheme { for (key, value) in state.theme_colors().pairs() { if industrialis.core.validate_hex_color(value) { let _ = tokens.set(key, value) } } }
+    if state.tab == .EditTheme || state.covered_by == .Some(.EditTheme) { for (key, value) in state.theme_colors().pairs() { if industrialis.core.validate_hex_color(value) { let _ = tokens.set(key, value) } } }
     tokens
 }

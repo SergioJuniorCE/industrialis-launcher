@@ -491,7 +491,7 @@ fn editor(state: LauncherState, file: OpenFile, width: f32, height: f32, t: indu
             .child(bloodui.div().w(.Px(EDITOR_SIDE)).flex_shrink_0().px(12.0).child(label("${i + 1}", 11.0, .Normal, muted))).child(line)
         body = body.child(if here { row.bg(hex_color(t.background)) } else { row })
     }
-    let end = bloodui.div().id(bloodui.ElementId.new("page.end")).absolute().top(.Px(8.0 + total.to_f32() * LOG_ROW - state.scroll)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT))
+    let end = bloodui.div().id(bloodui.ElementId.new(state.end_id())).absolute().top(.Px(8.0 + total.to_f32() * LOG_ROW - state.scroll)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT))
     bloodui.div().flex_col().w(.Px(width)).h(.Px(height)).child(head).child(body.child(end))
 }
 
@@ -524,5 +524,5 @@ priv fn forge_rows(state: LauncherState, settings: Vec<industrialis.core.ForgeFi
         top += height
     }
     if top + state.scroll <= 12.0 { body = body.child(bloodui.div().p(PAGE_PADDING).child(sentence("Nothing matches.", muted))) }
-    body.child(bloodui.div().id(bloodui.ElementId.new("page.end")).absolute().top(.Px(top)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT)))
+    body.child(bloodui.div().id(bloodui.ElementId.new(state.end_id())).absolute().top(.Px(top)).left(.Px(0.0)).w(.Px(width)).h(.Px(END_HEIGHT)))
 }

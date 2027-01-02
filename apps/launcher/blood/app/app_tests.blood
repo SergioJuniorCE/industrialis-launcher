@@ -81,7 +81,7 @@ test "a launcher update is downloaded, then waits for what can't be interrupted"
     state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Update { channel: .Stable, found: .Available { update: update.clone() } } })
     state.hear(TaskEvent { id: LAUNCHER_UPDATE, news: .Ended { problem: .None } })
     // This copy wasn't installed, so it only shows where to get the new one.
-    assert state.click("nav.update") && state.tab == .Preferences && state.action is .None
+    assert state.click("nav.update") && state.tab == .Preferences && state.section == .Updates && state.action is .None
     assert !state.update_busy && !state.click("launcher.update")
     state.installed = "/app"
     let game = state.library.instances[0].id.clone()
@@ -545,16 +545,73 @@ test "a theme is made with a live preview, and others are fetched one at a time"
     assert state.new_themes.len() == 1 && state.click("theme.get.0") && !state.click("theme.edit.0") && !state.click("theme.delete.0")
 }
 
+test "the settings open over a screen, and go back to it" {
+    let cx = bloodui.TestAppContext.new()
+    defer cx.close()
+    let bounds = bloodui.Bounds.new(bloodui.point(bloodui.px(0.0), bloodui.px(0.0)), bloodui.size(bloodui.px(1280.0), bloodui.px(800.0)))
+    let window = cx.open_window(bloodui.WindowOptions { bounds: .Windowed(bounds), title: "" })?
+    let state = sample(2)
+    assert state.click("nav.instances")
+    state.scroll = 30.0
+    assert state.click("nav.preferences") && state.click("section.keys")
+    // On the dialog, where there's nothing to click.
+    click_at(mut cx, window, mut state, 200.0, 700.0)?
+    assert state.tab == .Preferences
+    // Scrolling a short section goes back to its start, whatever is under it.
+    let _ = state.click("section.general")
+    state.scroll = 400.0
+    let paint = cx.render_window(window, state.view(1280.0, 800.0))?
+    assert state.settle_scroll(paint.hitboxes, 800.0) == .Some(0.0)
+    state.scroll = 0.0
+    // Over the sidebar's Home button, which the settings cover.
+    click_at(mut cx, window, mut state, 41.0, 100.0)?
+    assert state.tab == .Instances && state.scroll == 30.0
+    assert state.click("nav.preferences") && state.click("theme.new") && !state.click("settings.away") && state.tab == .EditTheme
+    for left in [Tab.Preferences, .Instances] { let _ = state.press(bloodui.Keystroke.parse("escape")?, 0); assert state.tab == left }
+    assert state.click("nav.preferences") && state.click("settings.close") && state.tab == .Instances
+}
+
+test "a search finds settings in every section" {
+    let state = sample(1)
+    assert state.click("nav.preferences") && state.click("field.settings_search")
+    for (typed, first) in [("nightly", "Channel"), ("JAVA look", "Java on this computer"), ("maximized", ""), ("  ", "")] {
+        state.field.select_all()
+        state.insert(typed)
+        let found = state.found_settings()
+        assert (if found.is_empty() { "" } else { found[0].1.clone() }) == first
+    }
+    state.framed = true
+    state.field.select_all()
+    state.insert("maximized")
+    let _ = state.press(bloodui.Keystroke.parse("enter")?, 0)
+    assert state.section == .General && state.found_settings().is_empty() && state.focus.is_empty()
+    assert state.click("section.java") && state.click("field.settings_search")
+    state.insert("drive")
+    let _ = state.press(bloodui.Keystroke.parse("escape")?, 0)
+    assert state.found_settings().is_empty() && state.tab == .Preferences && state.section == .Java
+}
+
 test "the launcher's window gets a size it can have" {
     let state = sample(1)
     assert state.click("nav.preferences") && state.field_text(WINDOW_W) == "1100"
-    for (typed, works) in [("10", false), ("wide", false), ("1280", true)] {
-        state.action = .None
-        state.texts.insert(WINDOW_W.clone(), typed.clone())
-        assert state.click("window.save") && state.action.is_some() == works && state.preferences_note.is_empty() == works
+    for (typed, works) in [("10", false), ("wide", false), ("1100", true), ("1280", true)] {
+        assert state.click("field.launcher_width")
+        state.insert(typed)
+        // Leaving the field saves it, with what the click does itself.
+        assert state.click("window.maximized") && state.saving.is_empty() == (typed != "1280") && state.preferences_note.is_empty() == works
+        assert state.field_text(WINDOW_W) == if typed == "1280" { "1280" } else { "1100" }
         state.preferences_note = ""
     }
-    assert state.action == .Some(.SaveWindow { window: industrialis.core.LauncherWindowSettings { window_width: 1280 } })
+    assert state.saving == [.SaveWindow { window: industrialis.core.LauncherWindowSettings { window_width: 1280 } }]
+    assert state.click("field.launcher_height")
+    state.insert("900")
+    let _ = state.press(bloodui.Keystroke.parse("escape")?, 0)
+    assert state.saving.len() == 1 && state.field_text(WINDOW_H) == "750"
+    // Closing the window saves it too.
+    assert state.click("field.launcher_height")
+    state.insert("900")
+    assert state.may_close() && state.saving.len() == 2
+    assert state.action == .Some(.SaveWindow { window: industrialis.core.LauncherWindowSettings { window_width: 1280, launch_maximized: true } })
 }
 
 test "config profiles are made, changed, applied and deleted" {
@@ -655,8 +712,9 @@ test "the field's settings are only there with its theme" {
     let long = ""
     for _ in 0..50 { long = "${long}é" }
     state.insert(long)
-    assert state.click("hex.text")
-    let .Some(.SaveHex { hex }) = state.action.clone() else { assert false; return }
+    let _ = state.press(bloodui.Keystroke.parse("enter")?, 0)
+    assert state.saving.len() == 1
+    let hex = state.settings.hex_field.clone()
     assert hex.title.char_count() == 40 && plate_lines(hex)[0] == "KESTREL-04" && plate_lines(hex)[2] == "LOAD AT 95% OF LIMIT"
     assert state.click("hex.intensity.10")
     let .Some(.SaveHex { hex: hotter }) = state.action.clone() else { assert false; return }
@@ -671,8 +729,12 @@ test "backups in Google Drive are listed, fetched and deleted one at a time" {
     state.hear(TaskEvent { id: CLOUD, news: .Drive { account: industrialis.backend.DriveAccount { client: "c", connected: true } } })
     state.hear(TaskEvent { id: CLOUD, news: .Ended { problem: .None } })
     state.action = .None
-    state.texts.insert(CLOUD_LIMIT.clone(), "0")
-    assert state.click("cloud.limit") && state.action is .None && !state.preferences_note.is_empty()
+    for (typed, saves) in [("0", false), ("25", true)] {
+        assert state.click("field.cloud_limit")
+        state.insert(typed)
+        assert state.click("section.backups") && state.section == .Backups && state.saving.is_empty() != saves
+    }
+    assert state.saving == [.SaveCloudLimit { limit: 25 }]
     assert state.click("nav.home") && state.click("home.backups") && state.action == .Some(.ListBackups { id: id.clone() })
     state.action = .None
     state.list_cloud()

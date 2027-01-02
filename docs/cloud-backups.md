@@ -85,7 +85,7 @@ and [OAuth client guidance](https://support.google.com/cloud/answer/15549257).
 ### 5. Connect Industrialis Launcher
 
 1. Open Industrialis Launcher.
-2. Open **Settings** and scroll to **Google Drive backups**.
+2. Open **Settings → Backups** and select **How to connect**.
 3. Paste the Google OAuth Desktop app **Client ID**.
 4. Select **Connect**.
 5. In the browser window, sign in with the Google account where you want to
